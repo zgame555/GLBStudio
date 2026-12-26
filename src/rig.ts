@@ -257,15 +257,16 @@ function knightExtremities(
   }
 }
 
-// Bilateral rigid armor plates on Anime Fantasy (Pauldrons, Gauntlets, Greaves)
+// Bilateral rigid limb plates on Anime Fantasy (Gauntlets, Greaves)
 // split cleanly onto Left (+X) and Right (-X) limb bones regardless of bone naming.
+// Note: Pauldrons use a soft Chest+UpperArm split in computeHumanoidVertexPlans so raising
+// arms lifts shoulders naturally without stabbing into the neck.
 function animeFantasyBindings(
   m: Model,
   lookup: ReturnType<typeof buildJointLookup>,
   labels: Int32Array,
 ) {
   const bilateral: Record<string, string> = {
-    Pauldrons: 'UpperArm',
     Gauntlets: 'LowerArm',
     Greaves: 'LowerLeg',
   }
@@ -289,7 +290,7 @@ function animeFantasyBindings(
   }
 }
 
-function attachment(label: string, lookup: ReturnType<typeof buildJointLookup>): number {
+function attachment(label: string, lookup: ReturnType<typeof buildJointLookup>, isAnime = false): number {
   const side = /(?:left|(?:^|[_. -])l(?:$|[_. -])|ซ้าย)/i.test(label)
     ? '_L'
     : /(?:right|(?:^|[_. -])r(?:$|[_. -])|ขวา)/i.test(label)
@@ -300,7 +301,8 @@ function attachment(label: string, lookup: ReturnType<typeof buildJointLookup>):
   else if (/sword|blade|weapon|dagger|axe|bow|spear|hammer|staff|gun|wand|ดาบ|อาวุธ/i.test(label))
     target = 'Hand' + (side || '_R')
   else if (/helm|hood|visor|hair|hat\b|face|head|หมวก|ทรงผม/i.test(label)) target = 'Head'
-  else if (/breastplate|chest|cuirass|cape|wings?|เกราะอก/i.test(label)) target = 'Chest'
+  else if (!isAnime && /breastplate|chest|cuirass|เกราะอก/i.test(label)) target = 'Chest'
+  else if (/cape|wings?/i.test(label)) target = 'Chest'
   else if (/belt|tassets|waist|เข็มขัด/i.test(label)) target = 'Hips'
   else if (side) {
     if (/pauldron|shoulder|upperarm/i.test(label)) target = 'UpperArm' + side
@@ -319,7 +321,7 @@ function weightFunction(joints: Joint[], lookup: ReturnType<typeof buildJointLoo
   const points = joints.map((j) => new T.Vector3(...j.point))
   const box = new T.Box3().setFromPoints(points)
   const scale = Math.max(1e-6, box.getSize(new T.Vector3()).length())
-  const soft = (scale * 0.036) ** 2
+  const soft = (scale * 0.045) ** 2
   const segments = points.map(() => [] as { a: T.Vector3; d: T.Vector3; inv: number }[])
   function add(i: number, end: T.Vector3) {
     const a = points[i],
@@ -426,16 +428,28 @@ function weightFunction(joints: Joint[], lookup: ReturnType<typeof buildJointLoo
   }
 }
 
+type ExplicitSkin = { bones: number[]; weights: number[] }
+type VertexSkinPlan = Set<number> | ExplicitSkin | null
+
+function smoothstep(e0: number, e1: number, x: number): number {
+  const denom = e1 - e0
+  if (Math.abs(denom) < 1e-8) return x >= e1 ? 1 : 0
+  const t = Math.max(0, Math.min(1, (x - e0) / denom))
+  return t * t * (3 - 2 * t)
+}
+
 /**
- * Classify connected mesh shells of a humanoid model into anatomical bone sets so
- * arms never pull the ribcage, torso never pulls arms, and left/right legs stay cleanly isolated.
+ * Classify connected mesh shells of a humanoid model into anatomical bone sets or analytical
+ * skin weights so arms never pull the ribcage/skirt, pauldrons lift cleanly without stabbing the
+ * neck, flared skirts drape smoothly over lifted thighs, and left/right limbs stay isolated.
  */
 function computeHumanoidVertexMasks(
   source: T.BufferGeometry,
   world: T.Matrix4,
   lookup: ReturnType<typeof buildJointLookup>,
   joints: Joint[],
-): (Set<number> | null)[] | null {
+  nodeName = '',
+): VertexSkinPlan[] | null {
   const hips = lookup.resolve('Hips')
   const chest = lookup.resolve('Chest')
   const shL = lookup.resolve('UpperArm_L')
@@ -461,8 +475,6 @@ function computeHumanoidVertexMasks(
     return s
   }
   const SPINE_SET = makeSet('Hips', 'Spine', 'Chest', 'Neck', 'Head')
-  const PELVIS_L_SET = makeSet('Hips', 'Spine', 'UpperLeg_L')
-  const PELVIS_R_SET = makeSet('Hips', 'Spine', 'UpperLeg_R')
   const PELVIS_C_SET = makeSet('Hips', 'Spine')
   const ARM_L_SET = makeSet('Chest', 'UpperArm_L', 'LowerArm_L', 'Hand_L')
   const ARM_R_SET = makeSet('Chest', 'UpperArm_R', 'LowerArm_R', 'Hand_R')
@@ -475,6 +487,22 @@ function computeHumanoidVertexMasks(
 
   const pos = source.getAttribute('position')
   const nVerts = pos.count
+  const cx = joints[hips].point[0]
+
+  // Bilateral Pauldrons: uniform per-side 55% UpperArm + 45% Chest so shoulder plates stay rigid
+  // (zero stretching) yet glide smoothly above the shoulder without flipping into the neck/jaw.
+  if (/^pauldrons?$/i.test(nodeName)) {
+    const plans = new Array<VertexSkinPlan>(nVerts)
+    const pt = new T.Vector3()
+    const leftPlan: ExplicitSkin = { bones: [shL, chest], weights: [0.55, 0.45] }
+    const rightPlan: ExplicitSkin = { bones: [shR, chest], weights: [0.55, 0.45] }
+    for (let i = 0; i < nVerts; i++) {
+      pt.fromBufferAttribute(pos, i).applyMatrix4(world)
+      plans[i] = pt.x >= cx ? leftPlan : rightPlan
+    }
+    return plans
+  }
+
   const parent = new Int32Array(nVerts)
   for (let i = 0; i < nVerts; i++) parent[i] = i
   const find = (i: number): number => {
@@ -542,8 +570,8 @@ function computeHumanoidVertexMasks(
     if (worldZ[i] > b.maxZ) b.maxZ = worldZ[i]
   }
 
-  const cx = joints[hips].point[0]
   const hipsY = joints[hips].point[1]
+  const legY = (joints[legL].point[1] + joints[legR].point[1]) * 0.5
   const shHalf = Math.abs(joints[shL].point[0] - joints[shR].point[0]) * 0.5
   const elbL = lookup.resolve('LowerArm_L')
   const handL = lookup.resolve('Hand_L')
@@ -555,7 +583,6 @@ function computeHumanoidVertexMasks(
   const footR = lookup.resolve('Foot_R')
   const elbY = elbL !== undefined ? joints[elbL].point[1] : hipsY + shHalf * 0.6
   const footY = footL !== undefined ? joints[footL].point[1] : hipsY * 0.08
-  const midTol = Math.max(0.008, shHalf * 0.06)
 
   const distSqToRoles = (x: number, y: number, z: number, indices: (number | undefined)[]) => {
     let best = Infinity
@@ -568,7 +595,7 @@ function computeHumanoidVertexMasks(
     return best
   }
 
-  const shellKind = new Map<number, 'pelvis' | Set<number> | null>()
+  const shellKind = new Map<number, 'pelvis' | 'skirt' | Set<number> | null>()
   const sideOverlap = Math.max(0.018, shHalf * 0.14)
   const sideReach = Math.max(0.055, shHalf * 0.42)
   for (const [rootId, b] of shellBox) {
@@ -594,40 +621,66 @@ function computeHumanoidVertexMasks(
         shellKind.set(rootId, b.maxY < footY + shHalf * 0.55 ? FOOT_R_SET : LEG_R_SET)
       }
     } else {
-      // Center-straddling shell: Torso vs Pelvis/Briefs/Skirt vs Monolithic full-body
-      const spansArms = b.maxX - b.minX > shHalf * 2.55
+      // Center-straddling shell: ONLY treat as monolithic full-body when it reaches upper-body
+      // shoulder/arm height; flared skirts below the waist must NEVER receive Arm/Hand weights!
+      const spansArms = b.maxY > hipsY + shHalf * 1.15 && b.maxX - b.minX > shHalf * 2.55
       if (spansArms) {
-        shellKind.set(rootId, null) // fall back to per-vertex spatial guards
+        shellKind.set(rootId, null)
       } else if (b.maxY > hipsY + shHalf * 0.85) {
         shellKind.set(rootId, SPINE_SET)
+      } else if (b.minY < hipsY - shHalf * 1.1 && b.maxX - b.minX > shHalf * 1.45) {
+        shellKind.set(rootId, 'skirt')
       } else {
         shellKind.set(rootId, 'pelvis')
       }
     }
   }
 
-  const skirtFlareY = hipsY - shHalf * 0.9
-  const masks = new Array<Set<number> | null>(nVerts)
+  const plans = new Array<VertexSkinPlan>(nVerts)
   for (let i = 0; i < nVerts; i++) {
-    const k = shellKind.get(find(i)) ?? null
-    if (k === 'pelvis') {
-      // Keep briefs/waistband securely on Hips+Spine so raising a leg never tears the pelvis centerline;
-      // only lower hanging skirt flare below the crotch follows ipsilateral thighs.
-      if (worldY[i] < skirtFlareY) {
-        masks[i] =
-          worldX[i] > cx + midTol
-            ? PELVIS_L_SET
-            : worldX[i] < cx - midTol
-              ? PELVIS_R_SET
-              : PELVIS_C_SET
+    const rootId = find(i)
+    const k = shellKind.get(rootId) ?? null
+    if (k === 'skirt') {
+      const b = shellBox.get(rootId)!
+      // Analytical continuous skirt drape: waistband above hip pivot stays 100% locked to Hips
+      // (never shoots up above the belt!), while lower pleats follow UpperLeg_L/R smoothly with
+      // zero seam tearing across x = 0 and zero Arm/Hand pull!
+      const startY = legY - shHalf * 0.1
+      const tY = smoothstep(startY, b.minY, worldY[i])
+      if (tY <= 1e-4) {
+        plans[i] = PELVIS_C_SET
       } else {
-        masks[i] = PELVIS_C_SET
+        const dx = worldX[i] - cx
+        const blendHalf = Math.max(0.045, shHalf * 0.34)
+        const sideL = smoothstep(-blendHalf, blendHalf, dx)
+        const sideR = smoothstep(blendHalf, -blendHalf, dx)
+        const legFollow = 0.97 * Math.pow(tY, 0.5)
+        const rawL = legFollow * sideL
+        const rawR = legFollow * sideR
+        const wL = rawL > 0.003 ? rawL : 0
+        const wR = rawR > 0.003 ? rawR : 0
+        const wH = Math.max(0.03, 1 - (wL + wR))
+        const sum = wH + wL + wR
+        const bones: number[] = [hips]
+        const weights: number[] = [wH / sum]
+        if (wL > 0) {
+          bones.push(legL)
+          weights.push(wL / sum)
+        }
+        if (wR > 0) {
+          bones.push(legR)
+          weights.push(wR / sum)
+        }
+        plans[i] = { bones, weights }
       }
+    } else if (k === 'pelvis') {
+      // Keep briefs/waistband securely on Hips+Spine so raising a leg never tears the pelvis centerline.
+      plans[i] = PELVIS_C_SET
     } else {
-      masks[i] = k
+      plans[i] = k
     }
   }
-  return masks
+  return plans
 }
 
 type Attribute = T.BufferAttribute | T.InterleavedBufferAttribute
@@ -652,7 +705,7 @@ function bindGeometry(
   assignments: Int32Array,
   smooth: ReturnType<typeof weightFunction>,
   jointCount: number,
-  vertexMasks?: (Set<number> | null)[] | null,
+  vertexMasks?: VertexSkinPlan[] | null,
 ) {
   const pos = source.getAttribute('position'),
     first = new Int32Array(pos.count).fill(-2)
@@ -702,13 +755,21 @@ function bindGeometry(
       joints[i * 4] = label
       weights[i * 4] = 1
     } else {
-      smooth(
-        pt.fromBufferAttribute(pos, srcIdx).applyMatrix4(world),
-        i * 4,
-        joints,
-        weights,
-        vertexMasks?.[srcIdx] ?? null,
-      )
+      const plan = vertexMasks?.[srcIdx] ?? null
+      if (plan && !(plan instanceof Set)) {
+        for (let k = 0; k < plan.bones.length && k < 4; k++) {
+          joints[i * 4 + k] = plan.bones[k]
+          weights[i * 4 + k] = plan.weights[k]
+        }
+      } else {
+        smooth(
+          pt.fromBufferAttribute(pos, srcIdx).applyMatrix4(world),
+          i * 4,
+          joints,
+          weights,
+          plan,
+        )
+      }
     }
   }
   g.setAttribute('skinIndex', new T.BufferAttribute(joints, 4))
@@ -737,10 +798,11 @@ export function rigModel(m: Model, joints: Joint[], bindings: Int32Array, parts:
   const lookup = buildJointLookup(joints)
   const labels = bindings.slice()
   for (const i of labels) if (i < -1 || i >= joints.length) throw Error('Invalid joint binding')
+  const isAnime = Boolean(animeFantasyGender(m))
   if (isKnight(m)) knightExtremities(m, lookup, labels)
-  if (animeFantasyGender(m)) animeFantasyBindings(m, lookup, labels)
+  if (isAnime) animeFantasyBindings(m, lookup, labels)
   for (const part of parts) {
-    const target = attachment(part.name, lookup)
+    const target = attachment(part.name, lookup, isAnime)
     if (target >= 0) for (const i of part.ids) if (labels[i] === -1) labels[i] = target
   }
   const matrices = worldMatrices(m.gltf.scene)
@@ -758,13 +820,15 @@ export function rigModel(m: Model, joints: Joint[], bindings: Int32Array, parts:
     if (src instanceof T.Mesh) {
       const s = byMesh.get(src)!
       const patch = labels.subarray(s.start, s.start + s.n)
-      const inferred = attachment(s.node.name, lookup)
+      const inferred = attachment(s.node.name, lookup, isAnime)
       if (inferred >= 0) for (let i = 0; i < patch.length; i++) if (patch[i] === -1) patch[i] = inferred
       const mat = matrices.get(src)!
       if (!Number.isFinite(mat.determinant()) || mat.determinant() === 0)
         throw Error('Zero scale is not bindable: ' + src.name)
       const hasSmooth = patch.some((v) => v === -1)
-      const vertexMasks = hasSmooth ? computeHumanoidVertexMasks(src.geometry, mat, lookup, joints) : null
+      const vertexMasks = hasSmooth
+        ? computeHumanoidVertexMasks(src.geometry, mat, lookup, joints, s.node.name)
+        : null
       const g = bindGeometry(src.geometry, mat, patch, smooth, joints.length, vertexMasks)
       vertices += g.attributes.position.count
       const mesh = new T.SkinnedMesh(g, src.material)

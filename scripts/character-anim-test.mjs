@@ -364,17 +364,33 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
     starterParts,
   )
 
-  // Verify bilateral rigid armor splitting (Pauldrons -> UpperArm_L / UpperArm_R) & rigid weapon binding
+  // Verify bilateral armor splitting (Pauldrons soft Chest+UpperArm split, rigid Gauntlets/Greaves/Weapons)
   for (const modelTest of [animeRigged, animeMixamo]) {
     const pauldronSrc = modelTest.sources.find((s) => s.node.name === 'Pauldrons')
     const si = pauldronSrc.mesh.geometry.getAttribute('skinIndex')
     const sw = pauldronSrc.mesh.geometry.getAttribute('skinWeight')
     const bonesUsed = new Set()
     for (let i = 0; i < si.count; i++) {
-      assert.ok(Math.abs(sw.getX(i) - 1) < 1e-4, `${gender} Pauldrons must be 100% rigid per side`)
+      const w0 = sw.getX(i)
+      const w1 = sw.getY(i)
+      assert.ok(
+        Math.abs(w0 - 0.55) < 1e-3 && Math.abs(w1 - 0.45) < 1e-3,
+        `${gender} Pauldrons must use soft 55% UpperArm + 45% Chest blend (got ${w0.toFixed(2)}, ${w1.toFixed(2)})`,
+      )
       bonesUsed.add(si.getX(i))
+      bonesUsed.add(si.getY(i))
     }
-    assert.equal(bonesUsed.size, 2, `${gender} Pauldrons must bind left & right halves to UpperArm_L/R`)
+    assert.equal(bonesUsed.size, 3, `${gender} Pauldrons must span UpperArm_L, UpperArm_R, and Chest`)
+
+    const greaveSrc = modelTest.sources.find((s) => s.node.name === 'Greaves')
+    const gSi = greaveSrc.mesh.geometry.getAttribute('skinIndex')
+    const gSw = greaveSrc.mesh.geometry.getAttribute('skinWeight')
+    const greaveBones = new Set()
+    for (let i = 0; i < gSi.count; i++) {
+      assert.ok(Math.abs(gSw.getX(i) - 1) < 1e-4, `${gender} Greaves must be 100% rigid per side`)
+      greaveBones.add(gSi.getX(i))
+    }
+    assert.equal(greaveBones.size, 2, `${gender} Greaves must bind left & right halves to LowerLeg_L/R`)
 
     const swordSrc = modelTest.sources.find((s) => s.node.name === 'Fantasy_Sword')
     const sSw = swordSrc.mesh.geometry.getAttribute('skinWeight')
@@ -428,24 +444,57 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
     }
     assert.ok(ribVertsChecked >= 60 && leftLegChecked >= 60)
 
-    // Verify NO Underwear vertex ever receives Arm/Hand bone weights (no floating underwear discs!)
+    // Verify NO Underwear or Trousers/Skirt or Chest_Armor vertex ever receives Arm/Hand weights!
     const legIndices = new Set(
       bonesList
         .map((b, idx) => (/Leg|Foot/i.test(b.name) ? idx : -1))
         .filter((idx) => idx >= 0),
     )
-    for (const uSrc of modelTest.sources.filter((s) => s.node.name === 'Underwear')) {
-      const uSi = uSrc.mesh.geometry.getAttribute('skinIndex')
-      const uSw = uSrc.mesh.geometry.getAttribute('skinWeight')
-      for (let i = 0; i < uSi.count; i++) {
-        for (let k = 0; k < 4; k++) {
-          const w = uSw.getComponent(i, k)
-          const bi = uSi.getComponent(i, k)
-          if (w > 1e-3) {
-            assert.ok(!armIndices.has(bi), `${gender} Underwear vertex leaked weight ${w.toFixed(2)} to arm bone ${bonesList[bi].name}`)
+    for (const partName of ['Underwear', 'Trousers', 'Chest_Armor']) {
+      for (const pSrc of modelTest.sources.filter((s) => s.node.name === partName)) {
+        const pPos = pSrc.mesh.geometry.getAttribute('position')
+        const pSi = pSrc.mesh.geometry.getAttribute('skinIndex')
+        const pSw = pSrc.mesh.geometry.getAttribute('skinWeight')
+        for (let i = 0; i < pSi.count; i++) {
+          for (let k = 0; k < 4; k++) {
+            const w = pSw.getComponent(i, k)
+            const bi = pSi.getComponent(i, k)
+            if (w > 1e-3) {
+              assert.ok(
+                !armIndices.has(bi),
+                `${gender} ${partName} vertex leaked weight ${w.toFixed(2)} to arm bone ${bonesList[bi].name}`,
+              )
+              // Female Pleated Skirt waistband above hip pivot must stay anchored to Hips/Spine (never flip above belt!)
+              if (gender === 'female' && partName === 'Trousers' && pPos.getY(i) >= 0.84) {
+                assert.ok(
+                  !legIndices.has(bi),
+                  `female skirt waistband (${pPos.getY(i).toFixed(2)}) leaked weight ${w.toFixed(2)} to leg bone ${bonesList[bi].name}`,
+                )
+              }
+            }
           }
         }
       }
+    }
+    // Verify Female Pleated Skirt lower pleats smoothly follow UpperLeg_L/R
+    if (gender === 'female') {
+      let skirtHemLegWeighted = 0
+      for (const pSrc of modelTest.sources.filter((s) => s.node.name === 'Trousers')) {
+        const pPos = pSrc.mesh.geometry.getAttribute('position')
+        const pSi = pSrc.mesh.geometry.getAttribute('skinIndex')
+        const pSw = pSrc.mesh.geometry.getAttribute('skinWeight')
+        for (let i = 0; i < pPos.count; i++) {
+          if (pPos.getY(i) < 0.62 && Math.abs(pPos.getX(i)) > 0.12) {
+            for (let k = 0; k < 4; k++) {
+              if (legIndices.has(pSi.getComponent(i, k)) && pSw.getComponent(i, k) > 0.4) {
+                skirtHemLegWeighted++
+                break
+              }
+            }
+          }
+        }
+      }
+      assert.ok(skirtHemLegWeighted >= 20, 'Female pleated skirt hem must follow UpperLeg bones smoothly')
     }
     // Verify ALL Body finger/hand vertices (outer side |x| > 0.24) never get Leg weights (no detached floating fingers!)
     let handVertsChecked = 0
