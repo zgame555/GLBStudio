@@ -1,50 +1,54 @@
 # GLB Parts Studio
 
-เครื่องมือแยกชิ้นส่วนโมเดล GLB และจัดท่าในเบราว์เซอร์ ประมวลผลในเครื่อง ใช้ WebGL 2 โดยไม่ต้องอัปโหลดโมเดล หน้าจอเริ่มต้นเป็นภาษาไทย เปลี่ยนภาษาได้จากเมนู TH ขวาบน โปรแกรมจำภาษาในเบราว์เซอร์ที่อนุญาตให้เก็บข้อมูล
+[English](README.md) | [ไทย](README.th.md) | [简体中文](README.zh.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
-## เปิดใช้งาน
+A browser-based GLB model part splitter and posing tool powered by WebGL 2. Everything runs locally on your machine with zero model uploads. The default UI language is Thai and can be switched from the top-right language menu (`TH` / `EN` / `ZH` / `JA` / `KO`), with your preference saved in browser storage.
 
-เปิดไฟล์ `dist/index.html` ใน Chrome หรือ Edge ได้ทันที ไฟล์นี้รวมตัวอ่านโมเดล เว็บไซต์ และอัศวินตัวอย่างไว้แล้ว ใช้แบบออฟไลน์ได้ เบราว์เซอร์บนจอแคบมีปุ่มเปิดรายการและคุณสมบัติที่ขอบบนของภาพ 3D แนะนำให้ใช้จอใหญ่กับเมาส์เมื่อแก้รายละเอียด
+![GLB Parts Studio](docs/screenshot.jpg)
 
-## แยกชิ้นส่วน
+## Quick Start
 
-1. ลาก GLB ลงบนพื้นที่ทำงานหรือกดเปิดไฟล์ GLB ถ้าต้องการทดลองให้เลือก Sword ในรายการซ้ายทันที
-2. กดส่งออกที่เลือก .glb เพื่อรับไฟล์ชิ้นเดียว หรือ Shift คลิกหลายชิ้น แล้วกดส่งออกด้านบนและเลือกแยกไฟล์เฉพาะที่เลือก ระบบจะสร้าง ZIP พร้อม manifest.json
-3. หากชุดเกราะอยู่ใน Mesh เดียวกับตัวละคร กดแยกชิ้นส่วนอัตโนมัติแล้วลองตามวัสดุ หรือตามผิวที่แยกจากกัน ตรวจจำนวนกลุ่มก่อนยืนยัน
-4. หากผิวติดกันจริง กด B เพื่อระบายหรือ L ใช้บ่วง เลือกเพิ่มด้วย Shift ลบด้วย Alt หรือ Option คลิกขวาลากเพื่อหมุนในโหมดระบาย กด N เพื่อย้ายหน้าที่เลือกไปชิ้นใหม่ ตั้งชื่อและยืนยัน ส่วนที่เหลือยังอยู่ในชิ้นเดิม
-5. กด I แยกดู กด F โฟกัส กด R จัดภาพให้พอดี กด V กลับโหมดเลือกชิ้นส่วน กด Ctrl หรือ Command ร่วมกับ Z เพื่อย้อนการแก้ชิ้นส่วน
-6. เมนูข้อมูลโมเดลข้างหัวข้อชิ้นส่วนใช้ดาวน์โหลดไฟล์ต้นฉบับและรูปภาพที่ฝังอยู่ได้ เมื่อมีภาพในโมเดล
+Open `dist/index.html` directly in Chrome or Edge. This single-file bundle already includes the model viewer, web UI, and the built-in knight sample model, and works completely offline. On narrow screens, buttons at the top edge of the 3D viewport toggle the parts list and inspector panels. A large screen with a mouse is recommended for detailed editing.
 
-เก็บจุดหมุนที่ตำแหน่งเดิมเมื่อต้องการนำทุกชิ้นกลับมาประกอบที่พิกัดเดียวกัน โหมดจุดจับให้เลือกตำแหน่งด้วยการคลิกอาวุธที่เป็นชิ้นนิ่ง หากชิ้นยังมี Skin และเลือกเก็บกระดูก โปรแกรมจะคงจุดหมุนเดิม ชิ้นที่ซ่อนยังถูกส่งออกเมื่อเลือกทุกชิ้น พื้นผิวที่ใช้ภาพร่วมกันจะเก็บภาพเต็มเพื่อรักษา UV
+## Splitting Parts
 
-## โครงกระดูกและท่าทาง
+1. Drag and drop a `.glb` file onto the workspace or click **Open GLB**. To try it right away, select **Sword** from the left parts list.
+2. Click **Export selected .glb** for a single file, or Shift-click multiple parts and use **Export** at the top to export selected parts as separate files in a ZIP archive with `manifest.json`.
+3. If armor or accessories share a single mesh with the character, click **Auto split** and try splitting by **Material** or **Loose parts** (disconnected islands), then check the group count before confirming.
+4. For connected geometry, press `B` for **Brush** or `L` for **Lasso**. Hold `Shift` to add to the selection, `Alt`/`Option` to subtract, and right-drag to orbit while painting. Press `N` to move selected faces to a new part, name it, and confirm—the remaining faces stay in the original part.
+5. Shortcuts: `I` to isolate, `F` to focus, `R` to reset camera fit, `V` to return to part selection mode, and `Ctrl+Z` / `Cmd+Z` to undo part edits.
+6. Use the model info menu next to the **Model parts** heading to download the original file or embedded textures (when present).
 
-- อัศวินที่เปิดมากับเว็บเป็นโมเดลนิ่ง เลือกแท็บกระดูกและท่า แล้วกดสร้างโครงมนุษย์เพื่อเพิ่ม 17 ข้อต่อ ลองตั้งการ์ด กดคืนท่า หรือเลือกข้อต่อบนภาพแล้วลากเพื่อหมุน ปรับองศาละเอียดด้วยแกน X Y Z ในแผงขวา
-- สำหรับโมเดลอื่นที่ยังไม่มีกระดูก โปรแกรมประมาณตำแหน่งและน้ำหนักจากสัดส่วนโดยสมมติว่าตัวยืน แกน Y ขึ้น และหันทาง +Z หากรูปร่างต่างจากมนุษย์ให้เริ่มจากกระดูกหลัก เลือกแก้โครงกระดูกแล้วเพิ่มกระดูกลูก ปรับตำแหน่งท่าพักเป็นพิกัดของโมเดล เลือกกระดูกแม่จากรายการก่อนหน้า แล้วกดยืนยัน
-- ผูกอาวุธโดยเลือก Sword จากรายการซ้าย เลือก Hand_R แล้วกดผูกที่เลือก 100% ทำเช่นเดียวกับ Shield และ Hand_L ส่วนที่ผูกจะแข็งตามกระดูกนั้นทั้งชิ้น การผูกใหม่หรือแก้โครงจะคืนท่าเริ่มต้น
-- โมเดลที่มี Skin มาแล้วจะใช้โครงเดิม เลือกและหมุนข้อต่อได้ การสร้างโครงใหม่ แก้ลำดับกระดูก และกำหนดน้ำหนักเองใช้กับโครงที่สร้างขึ้นในรอบการทำงานนี้
-- กดทั้งตัวพร้อมกระดูกเพื่อเก็บโครงและท่าที่จัดไว้ หรือกดทั้งตัวตรึงท่านี้เพื่อเก็บรูปทรงนิ่ง หากต้องการแยกเฉพาะชิ้น ให้กลับไปแท็บคุณสมบัติแล้วเลือกเก็บโครงกระดูกหรือปิดเพื่อใช้รูปทรงนิ่ง การเล่นคลิปใช้ดูตัวอย่าง ส่วนการจัดท่าใช้การหมุนที่กำหนดด้วยตัวเอง
-- ส่งออกก่อนปิดหน้าเว็บหรือเปิดโมเดลใหม่ โปรแกรมไม่บันทึกโปรเจกต์อัตโนมัติ
+Keep the pivot at the origin when you plan to reassemble exported parts at the same world coordinates. Use **Anchor** mode to pick a grip/pivot point by clicking on a static weapon. If a part still has a skin and you choose to keep its skeleton, the original pivot is preserved. Hidden parts are still included when exporting all parts. Shared textures preserve the full image to keep UVs intact.
 
-## การลากเมาส์และกดลูกศร
+## Skeleton & Posing
 
-1. เข้าแท็บกระดูกและท่า ถ้าโมเดลยังไม่มีโครง ให้กดสร้างโครงมนุษย์ก่อน เลือกเครื่องมือลูกศรด้วย V
-2. ชี้ที่ใบดาบจนเห็น Hand_R ลากด้วยปุ่มซ้ายเพื่อหมุนรอบข้อมือ จับได้ตลอดใบดาบ ในโมเดลอื่นโปรแกรมเลือกกระดูกตามน้ำหนักของผิวที่คลิก
-3. กด Shift ค้างแล้วลากดาบเพื่อขยับทั้งแขน โปรแกรมจะงอศอกและคงมุมข้อมือในพิกัดโลกให้เมื่อโครงสร้างรองรับ สามารถเลือกโหมดขยับแขนขาหรือลากจุดข้อมือหรือข้อเท้าโดยตรง ระยะการลากจำกัดด้วยความยาวแขนหรือขา โครงที่ไม่มีกระดูกแม่สองท่อนหรือชื่อข้อต่อที่โปรแกรมรู้จักจะใช้การหมุนแทน
-4. คลิกข้อต่อหรือเลือกชื่อ เช่น Hand_R จากรายการ แล้วกด ↑ ↓ เพื่อเลื่อนแกน Y กด ← → เพื่อเลื่อนแกน X และ Alt หรือ Option ร่วมกับ ↑ ↓ เพื่อเลื่อนแกน Z ใช้ปุ่มบนแผงขวาได้เช่นกัน ระยะปกติเท่ากับ 1/400 ของด้านยาวสุดของกล่องครอบโมเดล กด Shift เพื่อขยับเป็น 5 เท่า กดค้างเพื่อเลื่อนต่อเนื่อง
-5. การใช้ลูกศรในโหมดท่าทางจะเลื่อนกระดูกกับลูกทั้งหมดโดยคงมุมเดิมไว้ ความยาวช่วงกระดูกกับข้อต่อแม่จึงเปลี่ยนได้ หากต้องการรักษาความยาวแขนให้ใช้ Shift แล้วลากแทน ขณะเปิดแก้โครงกระดูก ลูกศรจะเปลี่ยนค่าตำแหน่งท่าพักและรอให้กดยืนยัน ขณะกำลังพิมพ์หรือปรับตัวเลข ลูกศรทำงานในช่องนั้น
-6. ลากพื้นที่ว่างเพื่อหมุนกล้อง กด Esc ขณะลากเพื่อยกเลิก กด Ctrl หรือ Command ร่วมกับ Z เพื่อย้อนการขยับหนึ่งครั้ง กดคืนท่าเพื่อกลับตำแหน่งและมุมเริ่มต้น
-7. ส่งออกทั้งตัวพร้อมกระดูกเพื่อจัดท่าต่อ หรือเลือกทั้งตัวตรึงท่านี้เพื่อสร้างโมเดลนิ่ง หากต้องการแยกเฉพาะดาบให้ไปแท็บคุณสมบัติแล้วส่งออกที่เลือก
+- The built-in knight opens as a static model. Switch to the **Rig & Pose** tab and click **Create human rig** to add 17 joints. Try the **Guard** preset, **Rest**, or click and drag joints directly in the viewport. Fine-tune angles with the `X`, `Y`, and `Z` sliders on the right panel.
+- For other unrigged models, joint positions and weights are estimated from proportions assuming an upright pose (`+Y` up, facing `+Z`). For non-humanoid models, start from a root bone, open **Edit skeleton**, add child bones, set rest positions in model coordinates, select the parent bone from the list, and confirm.
+- Bind weapons by selecting `Sword` in the left list, selecting `Hand_R`, and clicking **Bind at 100%** (repeat for `Shield` and `Hand_L`). Bound parts move rigidly with that bone. Rebinding or editing the skeleton resets the current pose.
+- Models that already have a skin use their existing skeleton; you can select and rotate joints directly. Creating a new rig, editing bone hierarchy, and manual weight binding apply to rigs created in the current session.
+- Click **Full rigged GLB .glb** to keep the skeleton and pose, or **Bake static pose .glb** to export a posed static mesh. To export a single part, switch back to the **Inspector** tab and choose whether to keep its skeleton or bake it as static. Animation clips are for preview; posing uses manual joint rotations.
+- Export your work before closing the page or opening a new model—projects are not auto-saved.
 
-## ขอบเขต
+## Dragging & Arrow Keys
 
-รองรับ GLB 2.0 แบบฝังทรัพยากรในไฟล์เดียว ใช้ฉากหลักและรูปทรงสามเหลี่ยม สูงสุด 4 น้ำหนักต่อจุด ไม่รับเส้น จุด หรือ GPU instances โดยตรง การแยกอัตโนมัติอาศัยโครงสร้างเรขาคณิตและข้อมูลในไฟล์ ขอบตัดตามสามเหลี่ยมอาจเปิดอยู่ โปรแกรมไม่สร้างร่างกายส่วนที่ไม่มีอยู่ใต้เกราะ การเลือกด้วยแปรงมองผิวโปร่งใสเป็นผิวทึบ ควรตรวจผลก่อนนำเข้าเกม โดยเฉพาะผิวเชื่อม ชุดคลุม และอุปกรณ์หลายชั้น
+1. Open the **Rig & Pose** tab (create a human rig first if unrigged) and choose the select/arrow tool with `V`.
+2. Hover over the sword blade until `Hand_R` highlights, then left-drag to rotate around the wrist from anywhere along the blade. On other models, the tool picks the bone with the strongest skin weight at the clicked surface.
+3. Hold `Shift` and drag the sword to move the entire arm—the elbow bends automatically while preserving wrist orientation in world space when supported by the rig. You can also switch to **Limb** mode or drag wrist/ankle joints directly. Drag distance is constrained by limb length; rigs without a two-bone parent chain or recognized joint names fall back to rotation.
+4. Click a joint or select one (e.g., `Hand_R`) from the dropdown, then press `↑`/`↓` to nudge along `Y`, `←`/`→` along `X`, and `Alt`/`Option` + `↑`/`↓` along `Z` (or use the buttons on the right panel). Default step is `1/400` of the longest bounding-box axis; hold `Shift` for `5×` step, or hold keys for continuous nudging.
+5. Using arrow keys in pose mode translates the bone and all its children while keeping their orientations, which can change parent bone segment lengths. Use `Shift`-drag to preserve arm length. While **Edit skeleton** is open, arrow keys adjust rest positions pending confirmation. When typing or adjusting number inputs, arrow keys operate inside that input.
+6. Drag empty space to orbit the camera, press `Esc` while dragging to cancel, press `Ctrl+Z` / `Cmd+Z` to undo the last move, and click **Rest** to reset positions and angles.
+7. Export **Full rigged GLB .glb** to continue posing later, **Bake static pose .glb** for a static posed mesh, or switch to **Inspector** to export just the sword.
 
-## สำหรับผู้พัฒนา
+## Limitations
 
-ใช้ Node.js 22.15 ขึ้นไป ติดตั้งด้วย `npm install` รัน `npm run dev` เพื่อเปิด Vite และ `npm run build` เพื่อสร้าง HTML ไฟล์เดียวใน dist ส่วน `index.html` ที่รากโครงการเป็นไฟล์สำหรับ Vite ถ้าข้ามระบบปฏิบัติการและ npm ติดตั้ง native dependency ของ Rollup หรือ esbuild ไม่ครบ ให้สร้าง lockfile ใหม่จาก package.json ในสำเนาโครงการว่างบนเครื่องเป้าหมาย
+Supports single-file GLB 2.0 with embedded resources, using the main scene and triangle meshes with up to 4 bone weights per vertex. Lines, points, and GPU instancing are not directly supported. Auto-splitting relies on geometry topology and embedded metadata; cuts along triangles may leave open edges, and the tool does not generate hidden body geometry beneath armor. Brush selection treats transparent surfaces as opaque. Always inspect exported models before importing into a game engine—especially skinned meshes, capes, and layered gear.
 
-- `npm test` ตรวจ topology, brush, box, lasso, การแยก mesh, morph, skin, ภาพ PNG, ZIP, ชื่อไฟล์ซ้ำ, ตำแหน่งและการหมุนหลังส่งออก โดยเปิด GLB กลับและตรวจด้วย glTF Validator
-- `node --import tsx scripts/sample.mjs` สร้างตัวอย่างใน examples และตรวจไฟล์รายชิ้นทั้ง 14 ชิ้น
-- `node scripts/knight.mjs` สร้างโมเดลตัวอย่างต้นฉบับอีกครั้ง
-- ใช้ Three.js 0.180.0 ตาม package.json เพราะตัวส่งออกใช้ GLTFExporter ของรุ่นนี้เพื่อรักษาไบต์ของภาพ PNG และ JPEG ในกรณีที่รองรับ
+## For Developers
+
+Requires Node.js `>= 22.15`. Install dependencies with `npm install`, run `npm run dev` to start Vite, and `npm run build` to build the single-file HTML bundle in `dist/`. The root `index.html` is the Vite entry point. If moving across operating systems where Rollup or esbuild native dependencies are incomplete, regenerate `package-lock.json` from `package.json` on the target machine.
+
+- `npm test` — tests topology, brush, box, lasso, mesh splitting, morphs, skinning, PNGs, ZIP export, duplicate filenames, and post-export transforms by re-opening GLBs and validating with `gltf-validator`.
+- `node --import tsx scripts/sample.mjs` — generates samples in `examples/` and validates all 14 individual part files.
+- `node scripts/knight.mjs` — regenerates the built-in sample knight model.
+- Uses Three.js `0.180.0` as pinned in `package.json`, as the exporter relies on this version's `GLTFExporter` to preserve original PNG and JPEG bytes where supported.
