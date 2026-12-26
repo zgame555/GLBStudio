@@ -188,7 +188,7 @@ export function Pose({
 
   // Procedural Character Animations intensity & category filter
   const [animIntensity, setAnimIntensity] = useState(100)
-  const [animCat, setAnimCat] = useState<'all' | 'motion' | 'emotion'>('all')
+  const [animCat, setAnimCat] = useState<'all' | 'motion' | 'emotion' | 'reaction'>('all')
 
   // Weight paint controls
   const [wMode, setWMode] = useState<WeightBrushMode>('add')
@@ -1085,6 +1085,7 @@ export function Pose({
                       ['combat', t('ต่อสู้', 'Combat')],
                       ['action', t('เคลื่อนไหว', 'Action')],
                       ['emotion', t('ความรู้สึก', 'Emotion')],
+                      ['reaction', t('ถูกกระทำ / นอน', 'React & Lie')],
                     ] as const
                   ).map(([key, label]) => (
                     <button
@@ -1192,12 +1193,13 @@ export function Pose({
                     onChange={(e) => setAnimIntensity(+e.target.value)}
                   />
                 </label>
-                <div className="poseCats three">
+                <div className="poseCats five">
                   {(
                     [
                       ['all', t('ทั้งหมด', 'All')],
                       ['motion', t('การเคลื่อนไหว', 'Motion')],
                       ['emotion', t('ความรู้สึก', 'Emotion')],
+                      ['reaction', t('ถูกกระทำ / นอน', 'React & Lie')],
                     ] as const
                   ).map(([key, label]) => (
                     <button

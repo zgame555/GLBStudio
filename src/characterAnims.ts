@@ -19,10 +19,17 @@ export type CharacterAnimId =
   | 'surprised'
   | 'laugh'
   | 'bow'
+  | 'hit'
+  | 'knockback'
+  | 'fall'
+  | 'dizzy'
+  | 'hurtIdle'
+  | 'sleep'
+  | 'sleepSide'
 
 export interface CharacterAnimSpec {
   id: CharacterAnimId
-  category: 'motion' | 'emotion'
+  category: 'motion' | 'emotion' | 'reaction'
   labelTh: string
   labelEn: string
   defaultDuration: number
@@ -44,6 +51,13 @@ export const CHARACTER_ANIMS: CharacterAnimSpec[] = [
   { id: 'surprised', category: 'emotion', labelTh: 'ตกใจผงะ', labelEn: 'Surprised Jump', defaultDuration: 1.3, loop: true },
   { id: 'laugh', category: 'emotion', labelTh: 'หัวเราะ', labelEn: 'Laughing', defaultDuration: 1.5, loop: true },
   { id: 'bow', category: 'emotion', labelTh: 'โค้งขอบคุณ', labelEn: 'Thankful Bow', defaultDuration: 1.8, loop: true },
+  { id: 'hit', category: 'reaction', labelTh: 'ถูกโจมตี', labelEn: 'Hit React', defaultDuration: 0.85, loop: true },
+  { id: 'knockback', category: 'reaction', labelTh: 'กระเด็นถอย', labelEn: 'Knockback', defaultDuration: 1.15, loop: true },
+  { id: 'fall', category: 'reaction', labelTh: 'ล้มลงพื้น', labelEn: 'Knockdown Fall', defaultDuration: 1.7, loop: true },
+  { id: 'dizzy', category: 'reaction', labelTh: 'มึนงงโซเซ', labelEn: 'Stunned Dizzy', defaultDuration: 2.0, loop: true },
+  { id: 'hurtIdle', category: 'reaction', labelTh: 'บาดเจ็บยืนหอบ', labelEn: 'Injured Idle', defaultDuration: 2.2, loop: true },
+  { id: 'sleep', category: 'reaction', labelTh: 'นอนหงายหลับ', labelEn: 'Lying Sleep', defaultDuration: 2.8, loop: true },
+  { id: 'sleepSide', category: 'reaction', labelTh: 'นอนตะแคงหลับ', labelEn: 'Side Sleep', defaultDuration: 2.8, loop: true },
 ]
 
 interface FramePose {
@@ -382,6 +396,169 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         leftLowerLeg: [6 * bend * s, 0, 0],
         rightUpperLeg: [-26 * bend * s, 0, -2 * s],
         rightLowerLeg: [6 * bend * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'hit') {
+    const impact = bell(u, 0.22, 0.22)
+    return {
+      hipsY: (-0.06 * impact) * s,
+      hipsZ: (-0.14 * impact) * s,
+      rotations: {
+        hips: [(-14 * impact) * s, 10 * impact * s, -4 * impact * s],
+        spine: [(-16 * impact) * s, 6 * impact * s, -3 * impact * s],
+        spine2: [(-20 * impact) * s, 8 * impact * s, -4 * impact * s],
+        neck: [(-12 * impact) * s, -6 * impact * s, 4 * impact * s],
+        head: [(-22 * impact) * s, -8 * impact * s, 6 * impact * s],
+        leftUpperArm: [(16 * impact) * s, -12 * impact * s, (10 + 36 * impact) * s],
+        leftLowerArm: [(-14 - 22 * impact) * s, 0, 8 * impact * s],
+        rightUpperArm: [(18 * impact) * s, 12 * impact * s, (-10 - 38 * impact) * s],
+        rightLowerArm: [(-14 - 22 * impact) * s, 0, -8 * impact * s],
+        leftUpperLeg: [(-18 * impact) * s, 4 * impact * s, (3 + 6 * impact) * s],
+        leftLowerLeg: [(32 * impact) * s, 0, 0],
+        rightUpperLeg: [(12 * impact) * s, -4 * impact * s, (-3 - 6 * impact) * s],
+        rightLowerLeg: [(22 * impact) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'knockback') {
+    const push = smoothstep(0.04, 0.24, u) * (1 - smoothstep(0.62, 0.96, u))
+    const jolt = bell(u, 0.2, 0.18)
+    return {
+      hipsY: (-0.09 * push + 0.04 * jolt) * s,
+      hipsZ: (-0.34 * push) * s,
+      rotations: {
+        hips: [(-18 * push - 6 * jolt) * s, -12 * push * s, 8 * push * s],
+        spine: [(-14 * push) * s, 6 * push * s, -6 * push * s],
+        spine2: [(-18 * push) * s, 8 * push * s, -8 * push * s],
+        head: [(-16 * push) * s, -6 * push * s, 10 * push * s],
+        leftUpperArm: [(-12 * push + 16 * jolt) * s, -10 * push * s, (10 + 48 * push) * s],
+        leftLowerArm: [(-18 - 22 * push) * s, 0, 12 * push * s],
+        rightUpperArm: [(20 * push + 16 * jolt) * s, 10 * push * s, (-10 - 44 * push) * s],
+        rightLowerArm: [(-18 - 24 * push) * s, 0, -10 * push * s],
+        leftUpperLeg: [(-34 * push) * s, 8 * push * s, (4 + 10 * push) * s],
+        leftLowerLeg: [(48 * push) * s, 0, 0],
+        rightUpperLeg: [(24 * push) * s, -8 * push * s, (-4 - 8 * push) * s],
+        rightLowerLeg: [(30 * push) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'fall') {
+    // Hit recoil -> drop backward onto back (-90 deg X) -> hold on floor -> stand back up for seamless loop
+    const down = smoothstep(0.08, 0.38, u) * (1 - smoothstep(0.72, 0.98, u))
+    const bounce = bell(u, 0.42, 0.08)
+    return {
+      hipsY: -0.82 * down + 0.05 * bounce * s,
+      hipsZ: -0.26 * down * Math.min(s, 1.35),
+      rotations: {
+        hips: [-90 * down, 0, 6 * down * s],
+        spine: [(4 * down - 10 * bounce) * s, 0, -4 * down * s],
+        spine2: [(4 * down - 12 * bounce) * s, 0, -4 * down * s],
+        neck: [(6 * down) * s, 12 * down * s, 8 * down * s],
+        head: [(8 * down - 14 * bounce) * s, 18 * down * s, 12 * down * s],
+        leftUpperArm: [(6 * down) * s, 0, (10 + 48 * down + 14 * bounce) * s],
+        leftLowerArm: [(-14 * down) * s, 0, 12 * down * s],
+        rightUpperArm: [(8 * down) * s, 0, (-10 - 44 * down - 14 * bounce) * s],
+        rightLowerArm: [(-16 * down) * s, 0, -12 * down * s],
+        leftUpperLeg: [(-6 * down - 18 * bounce) * s, 8 * down * s, (3 + 10 * down) * s],
+        leftLowerLeg: [(16 * down + 24 * bounce) * s, 0, 0],
+        rightUpperLeg: [(-4 * down - 12 * bounce) * s, -6 * down * s, (-3 - 8 * down) * s],
+        rightLowerLeg: [(10 * down + 18 * bounce) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'dizzy') {
+    const swayX = Math.sin(p)
+    const swayZ = Math.cos(p)
+    return {
+      hipsY: (-0.06 + Math.sin(p * 2) * 0.02) * s,
+      hipsX: swayX * 0.07 * s,
+      hipsZ: swayZ * 0.04 * s,
+      rotations: {
+        hips: [(4 + swayZ * 6) * s, swayX * 10 * s, -swayX * 10 * s],
+        spine: [(8 + swayZ * 6) * s, -swayX * 6 * s, swayX * 12 * s],
+        spine2: [(10 + swayZ * 6) * s, -swayX * 8 * s, swayX * 12 * s],
+        neck: [(12 - swayZ * 6) * s, swayX * 10 * s, -swayX * 14 * s],
+        head: [(16 - swayZ * 8) * s, swayX * 14 * s, -swayX * 18 * s],
+        leftUpperArm: [(12 + swayZ * 10) * s, 6 * s, (16 + swayX * 10) * s],
+        leftLowerArm: [-24 * s, 0, 6 * s],
+        rightUpperArm: [(12 - swayZ * 10) * s, -6 * s, (-16 + swayX * 10) * s],
+        rightLowerArm: [-24 * s, 0, -6 * s],
+        leftUpperLeg: [(-12 + swayZ * 6) * s, -4 * s, 6 * s],
+        leftLowerLeg: [(24 + Math.max(0, -swayX) * 10) * s, 0, 0],
+        rightUpperLeg: [(-12 - swayZ * 6) * s, 4 * s, -6 * s],
+        rightLowerLeg: [(24 + Math.max(0, swayX) * 10) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'hurtIdle') {
+    const gasp = Math.sin(p * 2)
+    const sway = Math.sin(p)
+    return {
+      hipsY: (-0.11 + gasp * 0.018) * s,
+      rotations: {
+        hips: [(12 - gasp * 2) * s, -8 * s, (6 + sway * 2) * s],
+        spine: [(16 - gasp * 4) * s, 4 * s, -4 * s],
+        spine2: [(18 - gasp * 6) * s, 6 * s, -4 * s],
+        neck: [(12 - gasp * 3) * s, 0, 4 * s],
+        head: [(18 - gasp * 4) * s, -4 * s, (8 + sway * 3) * s],
+        leftUpperArm: [(-26 + gasp * 3) * s, 24 * s, 10 * s],
+        leftLowerArm: [(-78 + gasp * 4) * s, 22 * s, -8 * s],
+        rightUpperArm: [(12 - gasp * 3) * s, -6 * s, (-12 - gasp * 3) * s],
+        rightLowerArm: [-22 * s, 0, -4 * s],
+        leftUpperLeg: [(-22 + gasp * 2) * s, 4 * s, 6 * s],
+        leftLowerLeg: [(38 - gasp * 3) * s, 0, 0],
+        rightUpperLeg: [(-14 + gasp * 2) * s, -4 * s, -6 * s],
+        rightLowerLeg: [(30 - gasp * 3) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'sleep') {
+    const breath = Math.sin(p)
+    return {
+      hipsY: -0.82,
+      rotations: {
+        hips: [-90, 0, 0],
+        spine: [(2 + breath * 2.5) * s, 0, 0],
+        spine2: [(2 + breath * 4) * s, 0, 0],
+        neck: [(4 - breath * 1.5) * s, 4 * s, 2 * s],
+        head: [(6 - breath * 2) * s, (8 + breath * 2) * s, 4 * s],
+        leftUpperArm: [(4 + breath * 2) * s, 0, (18 + breath * 3) * s],
+        leftLowerArm: [-12 * s, 0, 6 * s],
+        rightUpperArm: [(4 + breath * 2) * s, 0, (-18 - breath * 3) * s],
+        rightLowerArm: [-12 * s, 0, -6 * s],
+        leftUpperLeg: [-2 * s, 4 * s, 5 * s],
+        leftLowerLeg: [(6 + breath * 1.5) * s, 0, 0],
+        rightUpperLeg: [-2 * s, -4 * s, -5 * s],
+        rightLowerLeg: [(6 + breath * 1.5) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'sleepSide') {
+    const breath = Math.sin(p)
+    return {
+      hipsY: -0.78,
+      rotations: {
+        hips: [0, 0, 90],
+        spine: [8 + breath * 2 * s, 0, -4],
+        spine2: [10 + breath * 3.5 * s, 0, -4],
+        neck: [6 - breath * 1.5 * s, -6, 6],
+        head: [10 - breath * 2 * s, -8, 10],
+        rightUpperArm: [-26, 0, -118],
+        rightLowerArm: [-78, 0, -16],
+        leftUpperArm: [-28 + breath * 3 * s, 22, 10 + breath * 3 * s],
+        leftLowerArm: [-54, 14, -8],
+        leftUpperLeg: [-40 + breath * 2 * s, -6, -4],
+        leftLowerLeg: [64 - breath * 2 * s, 0, 0],
+        rightUpperLeg: [-26, 4, 4],
+        rightLowerLeg: [48, 0, 0],
       },
     }
   }

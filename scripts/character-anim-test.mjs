@@ -62,14 +62,16 @@ function collectBones(model) {
   }
 }
 
-// --- 1. Pose Library (all 25 presets including 10 emotion poses) on GLBStudio & Mixamo skeletons ---
+// --- 1. Pose Library (all 37 presets including 10 emotion & 12 reaction/lying poses) on GLBStudio & Mixamo skeletons ---
 const kRig = collectBones(knight)
 const mRig = collectBones(mixamoKnight)
-assert.equal(POSE_PRESETS.length, 25)
+assert.equal(POSE_PRESETS.length, 37)
 const emotionPoses = POSE_PRESETS.filter((p) => p.category === 'emotion')
 assert.equal(emotionPoses.length, 10)
+const reactionPoses = POSE_PRESETS.filter((p) => p.category === 'reaction')
+assert.equal(reactionPoses.length, 12)
 
-// Verify VRM expression matching for emotion poses (both VRM 0.x and VRM 1.0 naming)
+// Verify VRM expression matching for emotion & reaction poses (both VRM 0.x and VRM 1.0 naming)
 const mockVrm = {
   version: '1.0',
   title: 'Test',
@@ -81,6 +83,8 @@ const mockVrm = {
     { name: 'Sorrow', preset: 'sorrow', binds: [] },
     { name: 'angry', preset: 'angry', binds: [] },
     { name: 'aa', preset: 'aa', binds: [] },
+    { name: 'blink', preset: 'blink', binds: [] },
+    { name: 'surprised', preset: 'surprised', binds: [] },
   ],
 }
 const happyPreset = POSE_PRESETS.find((p) => p.id === 'happy')
@@ -90,6 +94,12 @@ const sadPreset = POSE_PRESETS.find((p) => p.id === 'sad')
 assert.equal(resolvePoseVrmWeights(sadPreset, mockVrm, 1).Sorrow, 1)
 const laughPreset = POSE_PRESETS.find((p) => p.id === 'laugh')
 assert.equal(resolvePoseVrmWeights(laughPreset, mockVrm, 1).aa, 0.7)
+const lieBackPreset = POSE_PRESETS.find((p) => p.id === 'lieBack')
+assert.equal(resolvePoseVrmWeights(lieBackPreset, mockVrm, 1).blink, 0.95)
+const koPreset = POSE_PRESETS.find((p) => p.id === 'knockedOut')
+assert.equal(resolvePoseVrmWeights(koPreset, mockVrm, 1).blink, 1)
+const hitGutPreset = POSE_PRESETS.find((p) => p.id === 'hitGut')
+assert.ok(resolvePoseVrmWeights(hitGutPreset, mockVrm, 1).Sorrow > 0.5)
 
 for (const preset of POSE_PRESETS) {
   for (const rig of [kRig, mRig]) {
@@ -117,6 +127,19 @@ const jumpPose = evaluatePosePreset(
 )
 assert.ok(jumpPose.positions[0] && jumpPose.positions[0].y > kRig.home[0].y, 'Jump raises hips')
 
+// Lying & knockdown poses lower hips close to floor and rotate body ~90 degrees
+for (const lieId of ['lieBack', 'lieSide', 'lieProne', 'knockedOut']) {
+  const lp = evaluatePosePreset(
+    POSE_PRESETS.find((p) => p.id === lieId),
+    kRig.bones,
+    kRig.initial,
+    kRig.home,
+  )
+  assert.ok(lp.positions[0] && lp.positions[0].y < kRig.home[0].y - 0.5, `${lieId} drops hips to floor`)
+  const maxHipRot = Math.max(...lp.rotation[0].map((v) => Math.abs(v)))
+  assert.ok(maxHipRot >= 85 && maxHipRot <= 95, `${lieId} should rotate hips ~90 deg, got ${maxHipRot}`)
+}
+
 // Pose Blending (0% vs 50% vs 100%)
 const tposePreset = POSE_PRESETS.find((p) => p.id === 'tpose')
 const armLIdx = kRig.bones.findIndex((b) => b.name === 'UpperArm_L')
@@ -134,9 +157,10 @@ const restored = applyCustomPose(captured, kRig.bones, kRig.home, 1)
 assert.ok(Math.abs(restored.rotation[armLIdx][2] - crouchPose.rotation[armLIdx][2]) < 0.05)
 console.log(`Pose library (${POSE_PRESETS.length} presets), blending, and custom pose save/load passed`)
 
-// --- 2. Procedural Character Animations (all 14 clips including 6 emotion animations) ---
-assert.equal(CHARACTER_ANIMS.length, 14)
+// --- 2. Procedural Character Animations (all 21 clips including 6 emotion & 7 reaction/sleep animations) ---
+assert.equal(CHARACTER_ANIMS.length, 21)
 assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'emotion').length, 6)
+assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'reaction').length, 7)
 const generatedClips = []
 
 for (const spec of CHARACTER_ANIMS) {
@@ -188,6 +212,14 @@ assert.ok(
   'Higher intensity must produce wider stride amplitude',
 )
 
+// Floor-contact pitch on Knockdown Fall stays bounded (~90 deg) even at high intensity
+const fallStrong = generateCharacterAnimation(knight, 'fall', { intensity: 1.5 })
+const fallMaxRad = maxAngle(fallStrong, 'Hips.quaternion')
+assert.ok(
+  fallMaxRad > (80 * Math.PI) / 180 && fallMaxRad < (102 * Math.PI) / 180,
+  `Expected bounded ~90 deg floor pitch on fall at 1.5x intensity, got ${((fallMaxRad * 180) / Math.PI).toFixed(1)} deg`,
+)
+
 // --- 3. Clip Tools: Reverse, Mirror L<->R, Easing (Smooth/Step/Linear), Rename ---
 const slashClip = generatedClips.find((c) => c.name === 'Slash')
 const renamed = renameClip(slashClip, 'PowerSlash')
@@ -231,6 +263,9 @@ const exportSet = [
   generatedClips.find((c) => c.name === 'Slash'),
   generatedClips.find((c) => c.name === 'Happy Cheer'),
   generatedClips.find((c) => c.name === 'Angry Stomp'),
+  generatedClips.find((c) => c.name === 'Hit React'),
+  generatedClips.find((c) => c.name === 'Knockdown Fall'),
+  generatedClips.find((c) => c.name === 'Lying Sleep'),
   smoothed,
 ]
 for (const preset of ['standard', 'godot', 'unity']) {
@@ -250,4 +285,4 @@ for (const preset of ['standard', 'godot', 'unity']) {
   assert.equal(loaded.animations.length, exportSet.length)
 }
 
-console.log('Procedural character animations (14 presets incl. 6 emotions), clip tools (reverse/mirror/easing), and GLB exports passed')
+console.log('Procedural character animations (21 presets incl. 6 emotions & 7 reaction/sleep), clip tools (reverse/mirror/easing), and GLB exports passed')
