@@ -35,6 +35,7 @@ import {
   Footprints,
   Ghost,
   PlaySquare,
+  Search,
 } from 'lucide-react'
 import { Model, Part } from './model'
 import { Joint, humanoid, rigModel } from './rig'
@@ -70,7 +71,7 @@ import {
   type PoseCategory,
   type PosePreset,
 } from './poses'
-import { CHARACTER_ANIMS, type CharacterAnimId } from './characterAnims'
+import { CHARACTER_ANIMS, type CharacterAnimCategory, type CharacterAnimId } from './characterAnims'
 import {
   EQUIPMENT_SLOTS,
   resolveSlotBone,
@@ -179,6 +180,7 @@ export function Pose({
 
   // Character Pose Library & Custom Poses
   const [poseCat, setPoseCat] = useState<'all' | PoseCategory>('all')
+  const [poseQuery, setPoseQuery] = useState('')
   const [activePresetId, setActivePresetId] = useState<string>('')
   const [poseBlend, setPoseBlend] = useState(100)
   const blendStart = useRef<{ rotation: Angles[]; positions: (Vector3 | undefined)[] } | null>(null)
@@ -188,7 +190,7 @@ export function Pose({
 
   // Procedural Character Animations intensity & category filter
   const [animIntensity, setAnimIntensity] = useState(100)
-  const [animCat, setAnimCat] = useState<'all' | 'motion' | 'emotion' | 'reaction'>('all')
+  const [animCat, setAnimCat] = useState<'all' | CharacterAnimCategory>('all')
 
   // Weight paint controls
   const [wMode, setWMode] = useState<WeightBrushMode>('add')
@@ -726,10 +728,17 @@ export function Pose({
     v.thumbDirty = true
   }
 
-  const visiblePresets = useMemo(
-    () => (poseCat === 'all' ? POSE_PRESETS : POSE_PRESETS.filter((p) => p.category === poseCat)),
-    [poseCat],
-  )
+  const visiblePresets = useMemo(() => {
+    const baseList = poseCat === 'all' ? POSE_PRESETS : POSE_PRESETS.filter((p) => p.category === poseCat)
+    const q = poseQuery.trim().toLowerCase()
+    if (!q) return baseList
+    return baseList.filter(
+      (p) =>
+        p.labelTh.toLowerCase().includes(q) ||
+        p.labelEn.toLowerCase().includes(q) ||
+        translate(lang, p.labelTh, p.labelEn).toLowerCase().includes(q),
+    )
+  }, [poseCat, poseQuery, lang])
   const visibleAnims = useMemo(
     () => (animCat === 'all' ? CHARACTER_ANIMS : CHARACTER_ANIMS.filter((a) => a.category === animCat)),
     [animCat],
@@ -1076,6 +1085,16 @@ export function Pose({
                 <div className="sectionLabel">
                   <PersonStanding />
                   <h3>{t('คลังท่าทางตัวละคร', 'Character poses')}</h3>
+                  <div className="flex" />
+                  <small>{visiblePresets.length}</small>
+                </div>
+                <div className="poseSearch">
+                  <Search />
+                  <input
+                    placeholder={t('ค้นหาท่า...', 'Search poses...')}
+                    value={poseQuery}
+                    onChange={(e) => setPoseQuery(e.target.value)}
+                  />
                 </div>
                 <div className="poseCats five">
                   {(
@@ -1086,6 +1105,9 @@ export function Pose({
                       ['action', t('เคลื่อนไหว', 'Action')],
                       ['emotion', t('ความรู้สึก', 'Emotion')],
                       ['reaction', t('ถูกกระทำ / นอน', 'React & Lie')],
+                      ['mmo', t('MMO / สกิล', 'MMO & RPG')],
+                      ['martial', t('ศิลปะต่อสู้', 'Martial Arts')],
+                      ['fitness', t('ออกกำลังกาย', 'Fitness')],
                     ] as const
                   ).map(([key, label]) => (
                     <button
@@ -1178,6 +1200,8 @@ export function Pose({
                 <div className="sectionLabel">
                   <Sparkles />
                   <h3>{t('แอนิเมชันตัวละคร', 'Character animations')}</h3>
+                  <div className="flex" />
+                  <small>{visibleAnims.length}</small>
                 </div>
                 <label className="texSlider" style={{ marginTop: 6 }}>
                   <div>
@@ -1200,6 +1224,9 @@ export function Pose({
                       ['motion', t('การเคลื่อนไหว', 'Motion')],
                       ['emotion', t('ความรู้สึก', 'Emotion')],
                       ['reaction', t('ถูกกระทำ / นอน', 'React & Lie')],
+                      ['mmo', t('MMO / สกิล', 'MMO & RPG')],
+                      ['martial', t('ศิลปะต่อสู้', 'Martial Arts')],
+                      ['fitness', t('ออกกำลังกาย', 'Fitness')],
                     ] as const
                   ).map(([key, label]) => (
                     <button

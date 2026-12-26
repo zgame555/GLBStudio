@@ -62,14 +62,15 @@ function collectBones(model) {
   }
 }
 
-// --- 1. Pose Library (all 37 presets including 10 emotion & 12 reaction/lying poses) on GLBStudio & Mixamo skeletons ---
+// --- 1. Pose Library (all 70 presets incl. Emotion, React & Lie, MMO, Martial Arts, Fitness) on GLBStudio & Mixamo skeletons ---
 const kRig = collectBones(knight)
 const mRig = collectBones(mixamoKnight)
-assert.equal(POSE_PRESETS.length, 37)
-const emotionPoses = POSE_PRESETS.filter((p) => p.category === 'emotion')
-assert.equal(emotionPoses.length, 10)
-const reactionPoses = POSE_PRESETS.filter((p) => p.category === 'reaction')
-assert.equal(reactionPoses.length, 12)
+assert.equal(POSE_PRESETS.length, 70)
+assert.equal(POSE_PRESETS.filter((p) => p.category === 'emotion').length, 10)
+assert.equal(POSE_PRESETS.filter((p) => p.category === 'reaction').length, 12)
+assert.equal(POSE_PRESETS.filter((p) => p.category === 'mmo').length, 13)
+assert.equal(POSE_PRESETS.filter((p) => p.category === 'martial').length, 12)
+assert.equal(POSE_PRESETS.filter((p) => p.category === 'fitness').length, 8)
 
 // Verify VRM expression matching for emotion & reaction poses (both VRM 0.x and VRM 1.0 naming)
 const mockVrm = {
@@ -127,18 +128,25 @@ const jumpPose = evaluatePosePreset(
 )
 assert.ok(jumpPose.positions[0] && jumpPose.positions[0].y > kRig.home[0].y, 'Jump raises hips')
 
-// Lying & knockdown poses lower hips close to floor and rotate body ~90 degrees
-for (const lieId of ['lieBack', 'lieSide', 'lieProne', 'knockedOut']) {
+// Lying, knockdown & floor fitness poses lower hips close to floor and rotate body ~78-90 degrees
+for (const lieId of ['lieBack', 'lieSide', 'lieProne', 'knockedOut', 'pushUp', 'plank', 'sitUp']) {
   const lp = evaluatePosePreset(
     POSE_PRESETS.find((p) => p.id === lieId),
     kRig.bones,
     kRig.initial,
     kRig.home,
   )
-  assert.ok(lp.positions[0] && lp.positions[0].y < kRig.home[0].y - 0.5, `${lieId} drops hips to floor`)
+  assert.ok(lp.positions[0] && lp.positions[0].y < kRig.home[0].y - 0.35, `${lieId} drops hips toward floor`)
   const maxHipRot = Math.max(...lp.rotation[0].map((v) => Math.abs(v)))
-  assert.ok(maxHipRot >= 85 && maxHipRot <= 95, `${lieId} should rotate hips ~90 deg, got ${maxHipRot}`)
+  assert.ok(maxHipRot >= 75 && maxHipRot <= 95, `${lieId} should rotate hips ~78-90 deg, got ${maxHipRot}`)
 }
+const meditatePose = evaluatePosePreset(
+  POSE_PRESETS.find((p) => p.id === 'meditate'),
+  kRig.bones,
+  kRig.initial,
+  kRig.home,
+)
+assert.ok(meditatePose.positions[0] && meditatePose.positions[0].y < kRig.home[0].y - 0.4, 'Meditate sits low')
 
 // Pose Blending (0% vs 50% vs 100%)
 const tposePreset = POSE_PRESETS.find((p) => p.id === 'tpose')
@@ -157,10 +165,13 @@ const restored = applyCustomPose(captured, kRig.bones, kRig.home, 1)
 assert.ok(Math.abs(restored.rotation[armLIdx][2] - crouchPose.rotation[armLIdx][2]) < 0.05)
 console.log(`Pose library (${POSE_PRESETS.length} presets), blending, and custom pose save/load passed`)
 
-// --- 2. Procedural Character Animations (all 21 clips including 6 emotion & 7 reaction/sleep animations) ---
-assert.equal(CHARACTER_ANIMS.length, 21)
+// --- 2. Procedural Character Animations (all 41 clips incl. Emotion, React & Lie, MMO, Martial Arts, Fitness) ---
+assert.equal(CHARACTER_ANIMS.length, 41)
 assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'emotion').length, 6)
 assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'reaction').length, 7)
+assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'mmo').length, 9)
+assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'martial').length, 6)
+assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'fitness').length, 5)
 const generatedClips = []
 
 for (const spec of CHARACTER_ANIMS) {
@@ -212,13 +223,15 @@ assert.ok(
   'Higher intensity must produce wider stride amplitude',
 )
 
-// Floor-contact pitch on Knockdown Fall stays bounded (~90 deg) even at high intensity
-const fallStrong = generateCharacterAnimation(knight, 'fall', { intensity: 1.5 })
-const fallMaxRad = maxAngle(fallStrong, 'Hips.quaternion')
-assert.ok(
-  fallMaxRad > (80 * Math.PI) / 180 && fallMaxRad < (102 * Math.PI) / 180,
-  `Expected bounded ~90 deg floor pitch on fall at 1.5x intensity, got ${((fallMaxRad * 180) / Math.PI).toFixed(1)} deg`,
-)
+// Floor-contact pitch on Knockdown Fall, Push-Ups & Sit-Ups stays bounded (~78-95 deg) even at high intensity
+for (const floorAnimId of ['fall', 'pushUpAnim', 'sitUpAnim']) {
+  const strongClip = generateCharacterAnimation(knight, floorAnimId, { intensity: 1.5 })
+  const maxRad = maxAngle(strongClip, 'Hips.quaternion')
+  assert.ok(
+    maxRad > (72 * Math.PI) / 180 && maxRad < (102 * Math.PI) / 180,
+    `Expected bounded floor pitch on ${floorAnimId} at 1.5x intensity, got ${((maxRad * 180) / Math.PI).toFixed(1)} deg`,
+  )
+}
 
 // --- 3. Clip Tools: Reverse, Mirror L<->R, Easing (Smooth/Step/Linear), Rename ---
 const slashClip = generatedClips.find((c) => c.name === 'Slash')
@@ -266,6 +279,11 @@ const exportSet = [
   generatedClips.find((c) => c.name === 'Hit React'),
   generatedClips.find((c) => c.name === 'Knockdown Fall'),
   generatedClips.find((c) => c.name === 'Lying Sleep'),
+  generatedClips.find((c) => c.name === 'Sword Dance'),
+  generatedClips.find((c) => c.name === 'Cast Spell'),
+  generatedClips.find((c) => c.name === 'Muay Thai Combo'),
+  generatedClips.find((c) => c.name === 'Kung Fu Form'),
+  generatedClips.find((c) => c.name === 'Push-Ups'),
   smoothed,
 ]
 for (const preset of ['standard', 'godot', 'unity']) {
@@ -285,4 +303,4 @@ for (const preset of ['standard', 'godot', 'unity']) {
   assert.equal(loaded.animations.length, exportSet.length)
 }
 
-console.log('Procedural character animations (21 presets incl. 6 emotions & 7 reaction/sleep), clip tools (reverse/mirror/easing), and GLB exports passed')
+console.log('Procedural character animations (41 presets incl. Emotion, React & Lie, MMO, Martial Arts & Fitness), clip tools, and GLB exports passed')

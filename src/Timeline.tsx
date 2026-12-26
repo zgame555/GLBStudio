@@ -36,7 +36,7 @@ import {
   upsertPoseKeyframe,
   type ClipEasingMode,
 } from './animation'
-import { CHARACTER_ANIMS, type CharacterAnimId } from './characterAnims'
+import { CHARACTER_ANIMS, type CharacterAnimCategory, type CharacterAnimId } from './characterAnims'
 
 export interface TimelineProps {
   clips: T.AnimationClip[]
@@ -384,19 +384,33 @@ export function Timeline({
       </div>
       {showPresets && hasBones && (
         <div className="tlPresetMenu">
-          {CHARACTER_ANIMS.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              onClick={() => {
-                setShowPresets(false)
-                onGenerateAnim(a.id)
-              }}
-            >
-              <Play className="small" />
-              <span>{t(a.labelTh, a.labelEn)}</span>
-              <small>{a.defaultDuration}s</small>
-            </button>
+          {(
+            [
+              ['motion', t('การเคลื่อนไหว', 'Motion')],
+              ['mmo', t('MMO / สกิล', 'MMO & RPG')],
+              ['martial', t('ศิลปะต่อสู้', 'Martial Arts')],
+              ['fitness', t('ออกกำลังกาย', 'Fitness')],
+              ['emotion', t('ความรู้สึก', 'Emotion')],
+              ['reaction', t('ถูกกระทำ / นอน', 'React & Lie')],
+            ] as [CharacterAnimCategory, string][]
+          ).map(([cat, title]) => (
+            <div key={cat} className="tlPresetGroup">
+              <div className="tlPresetHead">{title}</div>
+              {CHARACTER_ANIMS.filter((a) => a.category === cat).map((a) => (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => {
+                    setShowPresets(false)
+                    onGenerateAnim(a.id)
+                  }}
+                >
+                  <Play className="small" />
+                  <span>{t(a.labelTh, a.labelEn)}</span>
+                  <small>{a.defaultDuration}s</small>
+                </button>
+              ))}
+            </div>
           ))}
         </div>
       )}

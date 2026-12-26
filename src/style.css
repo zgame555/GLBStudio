@@ -2141,11 +2141,43 @@ canvas.view:focus {
   background: #393055;
   color: #cab9ff;
 }
+.poseSearch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  padding: 0 8px;
+  height: 30px;
+  border-radius: 7px;
+  background: #101117;
+  border: 1px solid var(--line);
+}
+.poseSearch svg {
+  width: 13px;
+  height: 13px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.poseSearch input {
+  border: 0;
+  background: none;
+  padding: 0;
+  height: 28px;
+  font-size: 12px;
+  flex: 1;
+}
+.poseSearch input:focus {
+  outline: none;
+  box-shadow: none;
+}
 .poseGrid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 5px;
   margin-top: 8px;
+  max-height: 248px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 .poseGrid button {
   height: 31px;
@@ -2231,15 +2263,29 @@ canvas.view:focus {
   position: absolute;
   bottom: calc(100% + 8px);
   right: 0;
-  width: 196px;
+  width: 224px;
+  max-height: 360px;
+  overflow-y: auto;
   display: grid;
-  gap: 3px;
-  padding: 6px;
+  gap: 6px;
+  padding: 7px;
   background: #1c1d26;
   border: 1px solid var(--line2);
   border-radius: 10px;
   box-shadow: 0 8px 28px #0809109c;
   z-index: 12;
+}
+.tlPresetGroup {
+  display: grid;
+  gap: 2px;
+}
+.tlPresetHead {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 3px 6px 2px;
 }
 .tlPresetMenu button {
   height: 31px;
