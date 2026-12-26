@@ -8,6 +8,11 @@ import {
   type FingerCurls,
   type HandGestureId,
 } from './handPoses'
+import {
+  applyHandContactToPoseAngles,
+  type HandContactSpec,
+  type HandTargetsSpec,
+} from './handContact'
 
 export type PoseCategory =
   | 'base'
@@ -35,6 +40,10 @@ export interface PosePreset {
   vrmExpressions?: Record<string, number>
   /** Optional hand/finger gesture (auto-applied to articulated 5-finger rigs; defaults to 'relax'). */
   handGesture?: HandGestureId | { left?: HandGestureId | FingerCurls; right?: HandGestureId | FingerCurls }
+  /** Optional exact 2-bone hand-to-hand contact solver (palms together, clasped, salute, or two-handed grip). */
+  handsTogether?: HandContactSpec
+  /** Optional exact 2-bone body-landmark targets (e.g. hand to mouth for drinking/eating, chin, forehead). */
+  handTargets?: HandTargetsSpec
 }
 
 export interface CustomPose {
@@ -441,12 +450,10 @@ export const POSE_PRESETS: PosePreset[] = [
       spine2: [-4, -8, 8],
       neck: [4, -4, -8],
       head: [6, -6, -14],
-      leftUpperArm: [-52, -26, 24],
-      leftLowerArm: [-96, -18, -18],
-      leftHand: [0, -56, -12],
-      rightUpperArm: [-52, 26, -24],
-      rightLowerArm: [-96, 18, 18],
-      rightHand: [0, 56, 12],
+      leftUpperArm: [-46, -24, 22],
+      leftLowerArm: [-98, -22, -22],
+      rightUpperArm: [-46, 24, -22],
+      rightLowerArm: [-98, 22, 22],
       leftUpperLeg: [-14, -10, 4],
       leftLowerLeg: [24, 0, 0],
       rightUpperLeg: [-18, 10, -6],
@@ -455,7 +462,16 @@ export const POSE_PRESETS: PosePreset[] = [
     },
     hipsOffsetY: -0.06,
     vrmExpressions: { happy: 1, joy: 1 },
-    handGesture: 'open',
+    handGesture: {
+      left: { thumb: 0.25, index: 0.35, middle: 0.38, ring: 0.42, pinky: 0.45, spread: -0.05 },
+      right: { thumb: 0.25, index: 0.35, middle: 0.38, ring: 0.42, pinky: 0.45, spread: -0.05 },
+    },
+    handsTogether: {
+      mode: 'clasp',
+      gap: 0.028,
+      anchor: { ref: 'shoulders', up: -0.02, forward: 0.23 },
+      fingerDir: [0, 0.72, 0.69],
+    },
   },
   {
     id: 'fingerPoint',
@@ -666,9 +682,9 @@ export const POSE_PRESETS: PosePreset[] = [
       spine2: [6, 10, -4],
       neck: [8, 8, -8],
       head: [12, 12, -12],
-      leftUpperArm: [-32, -26, 6],
+      leftUpperArm: [-28, -22, 14],
       leftLowerArm: [-78, -24, -18],
-      rightUpperArm: [-32, 26, -6],
+      rightUpperArm: [-28, 22, -14],
       rightLowerArm: [-78, 24, 18],
       leftUpperLeg: [-4, -12, -2],
       leftLowerLeg: [10, 0, 0],
@@ -677,7 +693,16 @@ export const POSE_PRESETS: PosePreset[] = [
     },
     hipsOffsetY: -0.02,
     vrmExpressions: { happy: 0.45, relaxed: 0.55 },
-    handGesture: 'relax',
+    handGesture: {
+      left: { thumb: 0.2, index: 0.25, middle: 0.28, ring: 0.3, pinky: 0.32, spread: -0.1 },
+      right: { thumb: 0.2, index: 0.25, middle: 0.28, ring: 0.3, pinky: 0.32, spread: -0.1 },
+    },
+    handsTogether: {
+      mode: 'clasp',
+      gap: 0.026,
+      anchor: { ref: 'shoulders', up: -0.26, forward: 0.23 },
+      fingerDir: [0, -0.32, 0.95],
+    },
   },
   {
     id: 'laugh',
@@ -724,6 +749,17 @@ export const POSE_PRESETS: PosePreset[] = [
     },
     vrmExpressions: { surprised: 0.35 },
     handGesture: { left: 'relax', right: 'point' },
+    handTargets: {
+      right: {
+        ref: 'head',
+        right: -0.075,
+        up: -0.03,
+        forward: 0.145,
+        fingerDir: [0.55, 0.72, -0.42],
+        palmDir: [0.35, 0.25, -0.9],
+        elbowPole: [-0.55, -0.78, 0.28],
+      },
+    },
   },
   {
     id: 'proud',
@@ -782,10 +818,10 @@ export const POSE_PRESETS: PosePreset[] = [
       spine2: [22, 0, 0],
       neck: [12, 0, 0],
       head: [14, 0, 0],
-      leftUpperArm: [-24, 8, 4],
-      leftLowerArm: [-10, 0, 0],
-      rightUpperArm: [-24, -8, -4],
-      rightLowerArm: [-10, 0, 0],
+      leftUpperArm: [-24, -16, 14],
+      leftLowerArm: [-44, -18, -10],
+      rightUpperArm: [-24, 16, -14],
+      rightLowerArm: [-44, 18, 10],
       leftUpperLeg: [-26, 0, 2],
       leftLowerLeg: [6, 0, 0],
       rightUpperLeg: [-26, 0, -2],
@@ -793,6 +829,81 @@ export const POSE_PRESETS: PosePreset[] = [
     },
     hipsOffsetY: -0.08,
     vrmExpressions: { relaxed: 0.7, blink: 0.55 },
+    handGesture: {
+      left: { thumb: 0.08, index: 0.1, middle: 0.12, ring: 0.14, pinky: 0.16, spread: -0.14 },
+      right: { thumb: 0.08, index: 0.1, middle: 0.12, ring: 0.14, pinky: 0.16, spread: -0.14 },
+    },
+    handsTogether: {
+      mode: 'clasp',
+      gap: 0.024,
+      anchor: { ref: 'hips', up: 0.08, forward: 0.21 },
+      fingerDir: [0, -0.78, 0.62],
+    },
+  },
+  {
+    id: 'wai',
+    category: 'emotion',
+    labelTh: 'พนมมือ / ไหว้',
+    labelEn: 'Wai / Namaste',
+    rotations: {
+      hips: [2, 0, 0],
+      spine: [4, 0, 0],
+      spine2: [6, 0, 0],
+      neck: [10, 0, 0],
+      head: [14, 0, 0],
+      leftUpperArm: [-32, -20, 22],
+      leftLowerArm: [-96, -24, -22],
+      rightUpperArm: [-32, 20, -22],
+      rightLowerArm: [-96, 24, 22],
+      leftUpperLeg: [-2, 4, 2],
+      leftLowerLeg: [4, 0, 0],
+      rightUpperLeg: [-2, -4, -2],
+      rightLowerLeg: [4, 0, 0],
+    },
+    vrmExpressions: { happy: 0.5, relaxed: 0.7 },
+    handGesture: {
+      left: { thumb: 0.02, index: 0, middle: 0, ring: 0, pinky: 0, spread: -0.18 },
+      right: { thumb: 0.02, index: 0, middle: 0, ring: 0, pinky: 0, spread: -0.18 },
+    },
+    handsTogether: {
+      mode: 'palms',
+      gap: 0.028,
+      anchor: { ref: 'shoulders', up: -0.09, forward: 0.24 },
+      fingerDir: [0, 0.9, 0.44],
+    },
+  },
+  {
+    id: 'claspHands',
+    category: 'emotion',
+    labelTh: 'กุมมืออ้อนวอน',
+    labelEn: 'Clasped Hands',
+    rotations: {
+      hips: [-2, 6, -3],
+      spine: [2, -4, 3],
+      spine2: [4, -4, 4],
+      neck: [4, -4, 8],
+      head: [8, -6, 12],
+      leftUpperArm: [-40, -22, 18],
+      leftLowerArm: [-96, -24, -20],
+      rightUpperArm: [-40, 22, -18],
+      rightLowerArm: [-96, 24, 20],
+      leftUpperLeg: [-6, -6, 3],
+      leftLowerLeg: [12, 0, 0],
+      rightUpperLeg: [4, 6, -3],
+      rightLowerLeg: [10, 0, 0],
+    },
+    hipsOffsetY: -0.02,
+    vrmExpressions: { happy: 0.55, surprised: 0.25 },
+    handGesture: {
+      left: { thumb: 0.35, index: 0.48, middle: 0.52, ring: 0.56, pinky: 0.6, spread: -0.08 },
+      right: { thumb: 0.35, index: 0.48, middle: 0.52, ring: 0.56, pinky: 0.6, spread: -0.08 },
+    },
+    handsTogether: {
+      mode: 'clasp',
+      gap: 0.026,
+      anchor: { ref: 'shoulders', up: -0.06, forward: 0.23 },
+      fingerDir: [0, 0.76, 0.65],
+    },
   },
   // --- Hit-Reaction, Knockdown, Lying Down & Status Poses ---
   {
@@ -869,6 +980,12 @@ export const POSE_PRESETS: PosePreset[] = [
     hipsOffsetZ: -0.08,
     vrmExpressions: { sad: 0.8, blink: 0.85 },
     handGesture: 'fist',
+    handsTogether: {
+      mode: 'clasp',
+      gap: 0.036,
+      anchor: { ref: 'hips', up: 0.14, forward: 0.2 },
+      fingerDir: [0, -0.3, 0.95],
+    },
   },
   {
     id: 'blockImpact',
@@ -943,6 +1060,17 @@ export const POSE_PRESETS: PosePreset[] = [
     hipsOffsetY: -0.06,
     vrmExpressions: { sad: 0.5, blink: 0.7 },
     handGesture: 'open',
+    handTargets: {
+      right: {
+        ref: 'head',
+        right: -0.095,
+        up: 0.135,
+        forward: 0.145,
+        fingerDir: [0.78, 0.45, -0.42],
+        palmDir: [0.35, -0.2, -0.92],
+        elbowPole: [-0.75, -0.5, 0.4],
+      },
+    },
   },
   {
     id: 'kneelHurt',
@@ -1183,6 +1311,7 @@ export const POSE_PRESETS: PosePreset[] = [
     hipsOffsetY: -0.07,
     vrmExpressions: { angry: 0.3 },
     handGesture: { left: 'grip', right: 'point' },
+    handsTogether: { mode: 'grip', gap: 0.032 },
   },
   {
     id: 'swapWeapon',
@@ -1216,8 +1345,8 @@ export const POSE_PRESETS: PosePreset[] = [
       hips: [-2, 8, -3],
       spine: [-6, -4, 2],
       spine2: [-8, -4, 2],
-      neck: [-14, 0, 0],
-      head: [-22, 4, 4],
+      neck: [-12, 0, 0],
+      head: [-18, 4, 4],
       rightUpperArm: [-66, 36, 4],
       rightLowerArm: [-108, 26, 26],
       rightHand: [18, 0, 12],
@@ -1230,6 +1359,17 @@ export const POSE_PRESETS: PosePreset[] = [
     },
     vrmExpressions: { aa: 0.35, blink: 0.4 },
     handGesture: { left: 'relax', right: 'grip' },
+    handTargets: {
+      right: {
+        ref: 'head',
+        right: -0.045,
+        up: 0.015,
+        forward: 0.185,
+        fingerDir: [0.68, 0.52, -0.52],
+        palmDir: [0.28, 0.42, -0.86],
+        elbowPole: [-0.62, -0.72, 0.32],
+      },
+    },
   },
   {
     id: 'drinkWater',
@@ -1254,6 +1394,17 @@ export const POSE_PRESETS: PosePreset[] = [
     },
     vrmExpressions: { relaxed: 0.65 },
     handGesture: { left: 'relax', right: 'grip' },
+    handTargets: {
+      right: {
+        ref: 'head',
+        right: -0.045,
+        up: 0.01,
+        forward: 0.185,
+        fingerDir: [0.72, 0.38, -0.58],
+        palmDir: [0.25, 0.3, -0.92],
+        elbowPole: [-0.58, -0.76, 0.28],
+      },
+    },
   },
   {
     id: 'eatFood',
@@ -1265,7 +1416,7 @@ export const POSE_PRESETS: PosePreset[] = [
       spine: [6, 4, 0],
       spine2: [6, 4, 0],
       neck: [6, 0, 0],
-      head: [12, 4, 2],
+      head: [10, 4, 2],
       leftUpperArm: [-42, -26, 10],
       leftLowerArm: [-84, -24, -12],
       leftHand: [0, -34, 14],
@@ -1278,6 +1429,26 @@ export const POSE_PRESETS: PosePreset[] = [
     },
     vrmExpressions: { happy: 0.6, aa: 0.45 },
     handGesture: { left: 'open', right: 'grip' },
+    handTargets: {
+      left: {
+        ref: 'shoulders',
+        right: 0.04,
+        up: -0.17,
+        forward: 0.25,
+        fingerDir: [-0.35, 0.22, 0.91],
+        palmDir: [-0.15, 0.94, -0.3],
+        elbowPole: [0.65, -0.72, 0.2],
+      },
+      right: {
+        ref: 'head',
+        right: -0.05,
+        up: 0.005,
+        forward: 0.18,
+        fingerDir: [0.76, 0.36, -0.54],
+        palmDir: [0.2, 0.25, -0.95],
+        elbowPole: [-0.6, -0.74, 0.3],
+      },
+    },
   },
   {
     id: 'meditate',
@@ -1290,12 +1461,10 @@ export const POSE_PRESETS: PosePreset[] = [
       spine2: [-2, 0, 0],
       neck: [4, 0, 0],
       head: [6, 0, 0],
-      leftUpperArm: [-24, -16, 18],
-      leftLowerArm: [-52, -16, -8],
-      leftHand: [-10, -48, 12],
-      rightUpperArm: [-24, 16, -18],
-      rightLowerArm: [-52, 16, 8],
-      rightHand: [-10, 48, -12],
+      leftUpperArm: [-20, -14, 18],
+      leftLowerArm: [-68, -22, -16],
+      rightUpperArm: [-20, 14, -18],
+      rightLowerArm: [-68, 22, 16],
       leftUpperLeg: [-80, 38, 30],
       leftLowerLeg: [116, -10, 0],
       rightUpperLeg: [-80, -38, -30],
@@ -1303,7 +1472,16 @@ export const POSE_PRESETS: PosePreset[] = [
     },
     hipsOffsetY: -0.62,
     vrmExpressions: { relaxed: 0.9, blink: 1 },
-    handGesture: 'open',
+    handGesture: {
+      left: { thumb: 0.12, index: 0.14, middle: 0.16, ring: 0.18, pinky: 0.2, spread: -0.12 },
+      right: { thumb: 0.12, index: 0.14, middle: 0.16, ring: 0.18, pinky: 0.2, spread: -0.12 },
+    },
+    handsTogether: {
+      mode: 'clasp',
+      gap: 0.026,
+      anchor: { ref: 'hips', up: 0.09, forward: 0.24 },
+      fingerDir: [0, 0.14, 0.99],
+    },
   },
   {
     id: 'taunt',
@@ -1366,12 +1544,10 @@ export const POSE_PRESETS: PosePreset[] = [
       spine2: [12, 0, 0],
       neck: [12, 0, 0],
       head: [18, 0, 0],
-      leftUpperArm: [-44, -32, 4],
-      leftLowerArm: [-92, -36, -34],
-      leftHand: [-18, 0, -22],
-      rightUpperArm: [-44, 32, -4],
-      rightLowerArm: [-92, 36, 34],
-      rightHand: [-18, 0, 22],
+      leftUpperArm: [-36, -22, 18],
+      leftLowerArm: [-96, -24, -22],
+      rightUpperArm: [-36, 22, -18],
+      rightLowerArm: [-96, 24, 22],
       leftUpperLeg: [-78, 6, 8],
       leftLowerLeg: [104, 0, 0],
       leftFoot: [-20, 0, 0],
@@ -1382,8 +1558,14 @@ export const POSE_PRESETS: PosePreset[] = [
     hipsOffsetY: -0.42,
     vrmExpressions: { relaxed: 0.7, blink: 0.85 },
     handGesture: {
-      left: { thumb: 0.05, index: 0, middle: 0, ring: 0, pinky: 0, spread: -0.15 },
-      right: { thumb: 0.05, index: 0, middle: 0, ring: 0, pinky: 0, spread: -0.15 },
+      left: { thumb: 0.02, index: 0, middle: 0, ring: 0, pinky: 0, spread: -0.18 },
+      right: { thumb: 0.02, index: 0, middle: 0, ring: 0, pinky: 0, spread: -0.18 },
+    },
+    handsTogether: {
+      mode: 'palms',
+      gap: 0.028,
+      anchor: { ref: 'shoulders', up: -0.12, forward: 0.25 },
+      fingerDir: [0, 0.88, 0.48],
     },
   },
   {
@@ -1714,6 +1896,39 @@ export const POSE_PRESETS: PosePreset[] = [
     vrmExpressions: { angry: 0.6 },
     handGesture: 'grip',
   },
+  {
+    id: 'kungFuSalute',
+    category: 'martial',
+    labelTh: 'คารวะกังฟู',
+    labelEn: 'Martial Salute',
+    rotations: {
+      hips: [4, 0, 0],
+      spine: [4, 0, 0],
+      spine2: [4, 0, 0],
+      neck: [6, 0, 0],
+      head: [8, 0, 0],
+      leftUpperArm: [-40, -18, 34],
+      leftLowerArm: [-92, -22, -16],
+      rightUpperArm: [-40, 18, -34],
+      rightLowerArm: [-92, 22, 16],
+      leftUpperLeg: [-14, 12, 10],
+      leftLowerLeg: [22, 0, 0],
+      rightUpperLeg: [-14, -12, -10],
+      rightLowerLeg: [22, 0, 0],
+    },
+    hipsOffsetY: -0.06,
+    vrmExpressions: { relaxed: 0.65 },
+    handGesture: {
+      left: { thumb: 0.06, index: 0, middle: 0, ring: 0, pinky: 0, spread: -0.16 },
+      right: 'fist',
+    },
+    handsTogether: {
+      mode: 'salute',
+      gap: 0.082,
+      anchor: { ref: 'shoulders', up: -0.1, forward: 0.28 },
+      fingerDir: [0, 0.94, 0.34],
+    },
+  },
   // --- Fitness, Exercise & Yoga ---
   {
     id: 'pushUp',
@@ -1846,9 +2061,9 @@ export const POSE_PRESETS: PosePreset[] = [
       spine: [-2, 0, 0],
       spine2: [-2, 0, 0],
       leftUpperArm: [-10, 0, 148],
-      leftLowerArm: [-10, 0, -56],
+      leftLowerArm: [-10, 0, 44],
       rightUpperArm: [-10, 0, -148],
-      rightLowerArm: [-10, 0, 56],
+      rightLowerArm: [-10, 0, -44],
       leftUpperLeg: [-2, 0, 2],
       leftLowerLeg: [4, 0, 0],
       rightUpperLeg: [-36, -44, -44],
@@ -1856,7 +2071,16 @@ export const POSE_PRESETS: PosePreset[] = [
       rightFoot: [24, 0, 0],
     },
     vrmExpressions: { relaxed: 0.85 },
-    handGesture: 'open',
+    handGesture: {
+      left: { thumb: 0.02, index: 0, middle: 0, ring: 0, pinky: 0, spread: -0.18 },
+      right: { thumb: 0.02, index: 0, middle: 0, ring: 0, pinky: 0, spread: -0.18 },
+    },
+    handsTogether: {
+      mode: 'palms',
+      gap: 0.028,
+      anchor: { ref: 'head', up: 0.36, forward: 0.02 },
+      fingerDir: [0, 1, 0],
+    },
   },
   {
     id: 'yogaWarrior',
@@ -1894,9 +2118,9 @@ export const POSE_PRESETS: PosePreset[] = [
       neck: [-10, 0, 0],
       head: [-14, 0, 0],
       leftUpperArm: [-12, 0, 162],
-      leftLowerArm: [-8, 0, -12],
+      leftLowerArm: [-8, 0, 18],
       rightUpperArm: [-12, 0, -162],
-      rightLowerArm: [-8, 0, 12],
+      rightLowerArm: [-8, 0, -18],
       leftUpperLeg: [0, 4, 4],
       leftFoot: [24, 0, 0],
       rightUpperLeg: [0, -4, -4],
@@ -1904,6 +2128,16 @@ export const POSE_PRESETS: PosePreset[] = [
     },
     hipsOffsetY: 0.05,
     vrmExpressions: { relaxed: 0.75 },
+    handGesture: {
+      left: { thumb: 0.35, index: 0.45, middle: 0.48, ring: 0.5, pinky: 0.52, spread: -0.05 },
+      right: { thumb: 0.35, index: 0.45, middle: 0.48, ring: 0.5, pinky: 0.52, spread: -0.05 },
+    },
+    handsTogether: {
+      mode: 'clasp',
+      gap: 0.026,
+      anchor: { ref: 'head', up: 0.44, forward: 0 },
+      fingerDir: [0, 1, 0],
+    },
   },
 ]
 
@@ -1955,10 +2189,43 @@ export function canonicalEulerToBoneDelta(
   return [T.MathUtils.radToDeg(e.x), T.MathUtils.radToDeg(e.y), T.MathUtils.radToDeg(e.z)]
 }
 
-/** Measure approximate skeleton hip height in world space for proportional hips translation offsets. */
-export function measureHipHeight(bones: T.Bone[], canonMap: Map<T.Bone, CanonicalBone>): number {
+/** Measure approximate standing rest-pose skeleton hip height in world space for proportional offsets. */
+export function measureHipHeight(
+  bones: T.Bone[],
+  canonMap: Map<T.Bone, CanonicalBone>,
+  initial?: T.Quaternion[],
+  home?: T.Vector3[],
+): number {
   if (!bones.length) return 1
-  const pts = bones.map((b) => new T.Vector3().setFromMatrixPosition(b.matrixWorld))
+  let pts: T.Vector3[]
+  if (initial && home && initial.length === bones.length && home.length === bones.length) {
+    // Compute rest-pose world positions without mutating live bones so height is invariant even after Lie/Meditate!
+    const boneToIdx = new Map<T.Object3D, number>()
+    bones.forEach((b, i) => boneToIdx.set(b, i))
+    const mats: T.Matrix4[] = new Array(bones.length)
+    const tmp = new T.Matrix4()
+    const resolve = (i: number) => {
+      if (mats[i]) return
+      const b = bones[i]
+      tmp.compose(home[i], initial[i], b.scale)
+      const p = b.parent
+      const pIdx = p ? boneToIdx.get(p) : undefined
+      if (pIdx !== undefined) {
+        resolve(pIdx)
+        mats[i] = mats[pIdx].clone().multiply(tmp)
+      } else if (p) {
+        mats[i] = p.matrixWorld.clone().multiply(tmp)
+      } else {
+        mats[i] = tmp.clone()
+      }
+    }
+    pts = bones.map((_, i) => {
+      resolve(i)
+      return new T.Vector3().setFromMatrixPosition(mats[i])
+    })
+  } else {
+    pts = bones.map((b) => new T.Vector3().setFromMatrixPosition(b.matrixWorld))
+  }
   const box = new T.Box3().setFromPoints(pts)
   let hipsIdx = bones.findIndex((b) => canonMap.get(b) === 'hips')
   if (hipsIdx < 0) hipsIdx = 0
@@ -1986,16 +2253,15 @@ export function evaluatePosePreset(
   const canonMap = mapSkeletonToCanonical(bones, options.vrm)
   const restWorld = computeRestWorldQuaternions(bones, initial)
   const flipFacing = options.vrm?.version === '0.x'
-  const hipHeight = measureHipHeight(bones, canonMap)
+  const hipHeight = measureHipHeight(bones, canonMap, initial, home)
   const tPoseArm = isTPoseRestArms(bones, canonMap)
   const fingerRots =
     preset.id === 'rest'
       ? {}
       : buildBothHandsCanonicalRotations(preset.handGesture ?? 'relax', tPoseArm)
 
-  const rotation: Angles[] = bones.map((bone, i) => {
+  let targetAngles: Angles[] = bones.map((bone, i) => {
     const canon = canonMap.get(bone)
-    let targetDeg: Angles = [0, 0, 0]
     if (canon) {
       const spec =
         preset.rotations[canon] ??
@@ -2004,9 +2270,45 @@ export function evaluatePosePreset(
           ? (preset.rotations.spine2.map((v) => v * 0.5) as Angles)
           : undefined)
       if (spec) {
-        targetDeg = canonicalEulerToBoneDelta(spec, restWorld[i], flipFacing)
+        return canonicalEulerToBoneDelta(spec, restWorld[i], flipFacing)
       }
     }
+    return [0, 0, 0] as Angles
+  })
+
+  const targetPositions: (T.Vector3 | undefined)[] = bones.map((bone, i) => {
+    const canon = canonMap.get(bone)
+    if (canon === 'hips' && (preset.hipsOffsetY || preset.hipsOffsetZ)) {
+      const worldDelta = new T.Vector3(
+        0,
+        (preset.hipsOffsetY ?? 0) * hipHeight,
+        (preset.hipsOffsetZ ?? 0) * hipHeight * (flipFacing ? -1 : 1),
+      )
+      // Transform world delta into hips parent local space
+      const parentMat = bone.parent ? bone.parent.matrixWorld.clone() : new T.Matrix4()
+      const invLinear = new T.Matrix3().setFromMatrix4(parentMat).invert()
+      const localDelta = worldDelta.applyMatrix3(invLinear)
+      return home[i].clone().add(localDelta)
+    }
+    return undefined
+  })
+
+  if (preset.handsTogether || preset.handTargets) {
+    targetAngles = applyHandContactToPoseAngles(
+      bones,
+      initial,
+      home,
+      canonMap,
+      targetAngles,
+      targetPositions,
+      hipHeight,
+      preset.handsTogether,
+      preset.handTargets,
+    )
+  }
+
+  const rotation: Angles[] = bones.map((_, i) => {
+    const targetDeg = targetAngles[i]
     if (blend >= 0.999 || !options.currentAngles) return targetDeg
     const cur = options.currentAngles[i] ?? ([0, 0, 0] as Angles)
     const qCur = new T.Quaternion().setFromEuler(
@@ -2025,20 +2327,10 @@ export function evaluatePosePreset(
     return [T.MathUtils.radToDeg(e.x), T.MathUtils.radToDeg(e.y), T.MathUtils.radToDeg(e.z)]
   })
 
-  const positions: (T.Vector3 | undefined)[] = bones.map((bone, i) => {
-    const canon = canonMap.get(bone)
+  const positions: (T.Vector3 | undefined)[] = bones.map((_, i) => {
     const curPos = options.currentLocations?.[i]
-    if (canon === 'hips' && (preset.hipsOffsetY || preset.hipsOffsetZ)) {
-      const worldDelta = new T.Vector3(
-        0,
-        (preset.hipsOffsetY ?? 0) * hipHeight,
-        (preset.hipsOffsetZ ?? 0) * hipHeight * (flipFacing ? -1 : 1),
-      )
-      // Transform world delta into hips parent local space
-      const parentMat = bone.parent ? bone.parent.matrixWorld.clone() : new T.Matrix4()
-      const invLinear = new T.Matrix3().setFromMatrix4(parentMat).invert()
-      const localDelta = worldDelta.applyMatrix3(invLinear)
-      const targetPos = home[i].clone().add(localDelta)
+    const targetPos = targetPositions[i]
+    if (targetPos) {
       if (blend >= 0.999 || !options.currentLocations) return targetPos
       return (curPos ?? home[i]).clone().lerp(targetPos, blend)
     }

@@ -74,15 +74,15 @@ function collectBones(model) {
   }
 }
 
-// --- 1. Pose Library (all 78 presets incl. Dance/Audition, Emotion, React & Lie, MMO, Martial Arts, Fitness) on GLBStudio & Mixamo skeletons ---
+// --- 1. Pose Library (all 81 presets incl. Dance/Audition, Emotion, React & Lie, MMO, Martial Arts, Fitness) on GLBStudio & Mixamo skeletons ---
 const kRig = collectBones(knight)
 const mRig = collectBones(mixamoKnight)
-assert.equal(POSE_PRESETS.length, 78)
+assert.equal(POSE_PRESETS.length, 81)
 assert.equal(POSE_PRESETS.filter((p) => p.category === 'dance').length, 8)
-assert.equal(POSE_PRESETS.filter((p) => p.category === 'emotion').length, 10)
+assert.equal(POSE_PRESETS.filter((p) => p.category === 'emotion').length, 12)
 assert.equal(POSE_PRESETS.filter((p) => p.category === 'reaction').length, 12)
 assert.equal(POSE_PRESETS.filter((p) => p.category === 'mmo').length, 13)
-assert.equal(POSE_PRESETS.filter((p) => p.category === 'martial').length, 12)
+assert.equal(POSE_PRESETS.filter((p) => p.category === 'martial').length, 13)
 assert.equal(POSE_PRESETS.filter((p) => p.category === 'fitness').length, 8)
 
 // Verify VRM expression matching for emotion & reaction poses (both VRM 0.x and VRM 1.0 naming)
@@ -178,10 +178,10 @@ const restored = applyCustomPose(captured, kRig.bones, kRig.home, 1)
 assert.ok(Math.abs(restored.rotation[armLIdx][2] - crouchPose.rotation[armLIdx][2]) < 0.05)
 console.log(`Pose library (${POSE_PRESETS.length} presets), blending, and custom pose save/load passed`)
 
-// --- 2. Procedural Character Animations (all 46 clips incl. Audition Dance, Emotion, React & Lie, MMO, Martial Arts, Fitness) ---
-assert.equal(CHARACTER_ANIMS.length, 46)
+// --- 2. Procedural Character Animations (all 48 clips incl. Audition Dance, Emotion, React & Lie, MMO, Martial Arts, Fitness) ---
+assert.equal(CHARACTER_ANIMS.length, 48)
 assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'dance').length, 6)
-assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'emotion').length, 6)
+assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'emotion').length, 8)
 assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'reaction').length, 7)
 assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'mmo').length, 9)
 assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'martial').length, 6)
@@ -273,6 +273,36 @@ const upperFrontLegDeg = (maxAngle(upperClip, 'UpperLeg_L.quaternion') * 180) / 
 const kickRightLegDeg = (maxAngle(kickClip, 'UpperLeg_R.quaternion') * 180) / Math.PI
 assert.ok(upperFrontLegDeg >= 55, `Expected full Uppercut front-leg lunge (>=55 deg), got ${upperFrontLegDeg.toFixed(1)} deg`)
 assert.ok(kickRightLegDeg >= 95, `Expected full high Martial Kick extension (>=95 deg), got ${kickRightLegDeg.toFixed(1)} deg`)
+
+// Human-actor arm/hand swing & wrist follow-through checks across action, combat, emotion & fitness clips
+const trackSpanDeg = (clip, trackName) => {
+  const tr = clip.tracks.find((t) => t.name === trackName)
+  if (!tr) return 0
+  const n = tr.times.length
+  const qs = []
+  for (let i = 0; i < n; i++) {
+    qs.push(new T.Quaternion(tr.values[i * 4], tr.values[i * 4 + 1], tr.values[i * 4 + 2], tr.values[i * 4 + 3]))
+  }
+  let best = 0
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      best = Math.max(best, (qs[i].angleTo(qs[j]) * 180) / Math.PI)
+    }
+  }
+  return best
+}
+assert.ok(trackSpanDeg(kickClip, 'UpperArm_R.quaternion') >= 45, 'Martial Kick must actively whip kicking-side arm as counterbalance')
+assert.ok(trackSpanDeg(upperClip, 'UpperArm_L.quaternion') >= 22, 'Uppercut must dynamically retract lead left arm instead of freezing it')
+for (const swingId of ['walk', 'run', 'jump', 'wave', 'cheer', 'laugh', 'dizzy', 'squatAnim', 'muayThai', 'taiChi']) {
+  const c = generateCharacterAnimation(knight, swingId, {
+    initialQuaternions: kRig.initial,
+    homePositions: kRig.home,
+  })
+  const wristR = trackSpanDeg(c, 'Hand_R.quaternion')
+  const armR = trackSpanDeg(c, 'UpperArm_R.quaternion')
+  assert.ok(armR >= 22, `${swingId} must have expressive actor-like arm swing (>=22 deg), got ${armR.toFixed(1)} deg`)
+  assert.ok(wristR >= 12, `${swingId} must have natural wrist follow-through (>=12 deg), got ${wristR.toFixed(1)} deg`)
+}
 
 // --- 3. Clip Tools: Reverse, Mirror L<->R, Easing (Smooth/Step/Linear), Rename ---
 const slashClip = generatedClips.find((c) => c.name === 'Slash')
@@ -597,6 +627,130 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
       animeWave.tracks.some((tr) => tr.name === 'Middle2_L.quaternion'),
     'Audition dance animations must animate articulated finger bones',
   )
+
+  // Hand-to-hand contact verification (palms together, clasped, salute, two-handed grip) on BOTH Male & Female rigs
+  const applyAndMeasureHands = (poseId) => {
+    const out = evaluatePosePreset(
+      POSE_PRESETS.find((p) => p.id === poseId),
+      aRig.bones,
+      aRig.initial,
+      aRig.home,
+    )
+    aRig.bones.forEach((b, i) => {
+      const a = out.rotation[i]
+      b.quaternion
+        .copy(aRig.initial[i])
+        .multiply(
+          new T.Quaternion().setFromEuler(
+            new T.Euler((a[0] * Math.PI) / 180, (a[1] * Math.PI) / 180, (a[2] * Math.PI) / 180, 'XYZ'),
+          ),
+        )
+      b.position.copy(out.positions[i] ?? aRig.home[i])
+    })
+    animeRigged.gltf.scene.updateMatrixWorld(true)
+    const bp = (n) => new T.Vector3().setFromMatrixPosition(aRig.bones.find((b) => b.name === n).matrixWorld)
+    const hL = bp('Hand_L'), hR = bp('Hand_R')
+    const m1L = bp('Middle1_L'), m1R = bp('Middle1_R')
+    const fL = m1L.clone().sub(hL).normalize()
+    const tL = bp('Index1_L').sub(bp('Pinky1_L')).normalize()
+    const fR = m1R.clone().sub(hR).normalize()
+    const tR = bp('Index1_R').sub(bp('Pinky1_R')).normalize()
+    const palmL = new T.Vector3().crossVectors(fL, tL).normalize()
+    const palmR = new T.Vector3().crossVectors(tR, fR).normalize()
+    return { wristDist: hL.distanceTo(hR), palmDist: m1L.distanceTo(m1R), palmDot: palmL.dot(palmR) }
+  }
+
+  for (const palmPoseId of ['wai', 'prayKneel', 'yogaTree']) {
+    const m = applyAndMeasureHands(palmPoseId)
+    assert.ok(m.wristDist < 0.04, `${gender} ${palmPoseId} wrists should meet (<4cm), got ${(m.wristDist * 100).toFixed(1)}cm`)
+    assert.ok(m.palmDot < -0.95, `${gender} ${palmPoseId} palms must face each other, got dot=${m.palmDot.toFixed(2)}`)
+  }
+  for (const claspPoseId of ['claspHands', 'meditate', 'shy', 'bow', 'hitGut', 'cuteHeart', 'stretchUp', 'gunAim']) {
+    const m = applyAndMeasureHands(claspPoseId)
+    assert.ok(m.wristDist < 0.05, `${gender} ${claspPoseId} hands should touch (<5cm), got ${(m.wristDist * 100).toFixed(1)}cm`)
+  }
+  const saluteM = applyAndMeasureHands('kungFuSalute')
+  assert.ok(saluteM.palmDist < 0.05, `${gender} kungFuSalute fist must press left palm (<5cm), got ${(saluteM.palmDist * 100).toFixed(1)}cm`)
+
+  // Idempotency check: switching directly from Lie on Back -> Wai keeps exact standing palm contact
+  applyAndMeasureHands('lieBack')
+  const waiAfterLie = applyAndMeasureHands('wai')
+  assert.ok(waiAfterLie.wristDist < 0.04 && waiAfterLie.palmDot < -0.95, `${gender} Wai after Lie must preserve exact palm contact`)
+
+  // Hand-to-mouth proximity check on Drink Potion, Drink Water, Eat Food poses & Drink/Eat animations
+  aRig.bones.forEach((b, i) => {
+    b.quaternion.copy(aRig.initial[i])
+    b.position.copy(aRig.home[i])
+  })
+  animeRigged.gltf.scene.updateMatrixWorld(true)
+  const headRestQ = new T.Quaternion().setFromRotationMatrix(aRig.bones.find((b) => b.name === 'Head').matrixWorld)
+  const hipH = new T.Vector3().setFromMatrixPosition(aRig.bones.find((b) => b.name === 'Hips').matrixWorld).y -
+    new T.Vector3().setFromMatrixPosition(aRig.bones.find((b) => b.name === 'Foot_L').matrixWorld).y
+  const mouthRelHead = new T.Vector3(0, 0.05 * hipH, 0.123 * hipH)
+  const measureRightHandToMouth = () => {
+    animeRigged.gltf.scene.updateMatrixWorld(true)
+    const bp = (n) => new T.Vector3().setFromMatrixPosition(aRig.bones.find((b) => b.name === n).matrixWorld)
+    const headQ = new T.Quaternion().setFromRotationMatrix(aRig.bones.find((b) => b.name === 'Head').matrixWorld)
+    const mouthW = bp('Head').add(mouthRelHead.clone().applyQuaternion(headQ.clone().multiply(headRestQ.clone().invert())))
+    return bp('Index1_R').distanceTo(mouthW)
+  }
+  for (const mouthPoseId of ['drinkPotion', 'drinkWater', 'eatFood']) {
+    applyAndMeasureHands(mouthPoseId)
+    const dMouth = measureRightHandToMouth()
+    assert.ok(dMouth < 0.06, `${gender} ${mouthPoseId} right hand must reach mouth (<6cm), got ${(dMouth * 100).toFixed(1)}cm`)
+  }
+  aRig.bones.forEach((b, i) => {
+    b.quaternion.copy(aRig.initial[i])
+    b.position.copy(aRig.home[i])
+  })
+  animeRigged.gltf.scene.updateMatrixWorld(true)
+  for (const [animId, normT] of [
+    ['drink', 0.42],
+    ['eat', 0.34],
+  ]) {
+    const clip = generateCharacterAnimation(animeRigged, animId, {
+      initialQuaternions: aRig.initial,
+      homePositions: aRig.home,
+    })
+    const mixer = new T.AnimationMixer(animeRigged.gltf.scene)
+    mixer.clipAction(clip).play()
+    mixer.setTime(clip.duration * normT)
+    const dMouth = measureRightHandToMouth()
+    assert.ok(dMouth < 0.06, `${gender} ${animId} @${normT} right hand must reach mouth (<6cm), got ${(dMouth * 100).toFixed(1)}cm`)
+    mixer.stopAllAction()
+  }
+
+  // Restore rest pose before clip/export verification
+  aRig.bones.forEach((b, i) => {
+    b.quaternion.copy(aRig.initial[i])
+    b.position.copy(aRig.home[i])
+  })
+  animeRigged.gltf.scene.updateMatrixWorld(true)
+
+  // Verify animated palm contact on Clapping, Pray/Wai, and Jumping Jacks
+  for (const [animId, normT] of [
+    ['clap', 0.125],
+    ['prayWai', 0.5],
+    ['jumpingJacks', 0.5],
+  ]) {
+    const clip = generateCharacterAnimation(animeRigged, animId, {
+      initialQuaternions: aRig.initial,
+      homePositions: aRig.home,
+    })
+    const mixer = new T.AnimationMixer(animeRigged.gltf.scene)
+    mixer.clipAction(clip).play()
+    mixer.setTime(clip.duration * normT)
+    animeRigged.gltf.scene.updateMatrixWorld(true)
+    const hL = new T.Vector3().setFromMatrixPosition(aRig.bones.find((b) => b.name === 'Hand_L').matrixWorld)
+    const hR = new T.Vector3().setFromMatrixPosition(aRig.bones.find((b) => b.name === 'Hand_R').matrixWorld)
+    assert.ok(hL.distanceTo(hR) < 0.04, `${gender} ${animId} @${normT} palms must touch (<4cm), got ${(hL.distanceTo(hR) * 100).toFixed(1)}cm`)
+    mixer.stopAllAction()
+  }
+  aRig.bones.forEach((b, i) => {
+    b.quaternion.copy(aRig.initial[i])
+    b.position.copy(aRig.home[i])
+  })
+  animeRigged.gltf.scene.updateMatrixWorld(true)
 
   // WYSIWYG outfit export: Base Underwear vs Armored preset (validated by gltf-validator)
   const baseVisibleIds = concat(starterParts.filter((p) => !p.hidden).map((p) => p.ids))
