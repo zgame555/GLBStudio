@@ -1,0 +1,401 @@
+import * as T from 'three'
+import type { Model, Part } from './model'
+
+export interface Joint {
+  name: string
+  parent: number
+  /** Model space, before any viewport or exploded-view transforms. */
+  point: [number, number, number]
+}
+
+function worldMatrices(root: T.Object3D) {
+  const world = new Map<T.Object3D, T.Matrix4>()
+  root.traverse((o) => {
+    const local = o.matrixAutoUpdate
+      ? new T.Matrix4().compose(o.position, o.quaternion, o.scale)
+      : o.matrix.clone()
+    if (o !== root && o.parent) local.premultiply(world.get(o.parent)!)
+    world.set(o, local)
+  })
+  return world
+}
+
+function isKnight(m: Model) {
+  const names = new Set(m.sources.map((s) => s.node.name))
+  return [
+    'Helmet',
+    'Breastplate',
+    'Pauldron_R',
+    'Gauntlet_L',
+    'Greave_R',
+    'Tassets',
+    'Sword',
+    'Shield',
+  ].every((n) => names.has(n))
+}
+
+/** A Y-up, front-facing starting template. All landmarks can be adjusted before binding. */
+export function humanoid(m: Model): Joint[] {
+  const demo = isKnight(m)
+  const matrices = worldMatrices(m.gltf.scene)
+  const bbox = new T.Box3(),
+    body = new T.Box3(),
+    p = new T.Vector3()
+  for (const s of m.sources) {
+    const mat = matrices.get(s.mesh)!
+    const pos = s.mesh.geometry.getAttribute('position')
+    const exclude = /shield|sword|weapon|wings?|cape|staff|blade|spear|bow|axe|dagger|gun/i.test(
+      s.node.name,
+    )
+    for (let i = 0; i < pos.count; ++i) {
+      p.fromBufferAttribute(pos, i).applyMatrix4(mat)
+      bbox.expandByPoint(p)
+      if (!exclude) body.expandByPoint(p)
+    }
+  }
+  const box = body.isEmpty() ? bbox : body
+  const center = box.getCenter(new T.Vector3()),
+    size = box.getSize(new T.Vector3())
+  const h = Math.max(size.y, 1e-6),
+    half = size.x / 2
+  const joints: Joint[] = []
+  function put(name: string, parent: number, x: number, y: number, z: number) {
+    return joints.push({ name, parent, point: [center.x + x, box.min.y + y, center.z + z] }) - 1
+  }
+  if (demo) {
+    // Actual grip, visor and elbow landmarks of the included Aether Knight.
+    const place = (name: string, parent: number, x: number, y: number, z: number) =>
+      joints.push({
+        name,
+        parent,
+        point: [
+          center.x + (x * h) / 5.565,
+          box.min.y + ((y - 0.01) * h) / 5.565,
+          center.z + ((z - 0.103) * h) / 5.565,
+        ],
+      }) - 1
+    place('Hips', -1, 0, 2.19, 0)
+    place('Spine', 0, 0, 2.57, 0)
+    place('Chest', 1, 0, 3.13, 0)
+    place('Neck', 2, 0, 3.79, 0)
+    place('Head', 3, 0, 4.02, 0.04)
+    for (const s of [-1, 1]) {
+      const side = s < 0 ? '_R' : '_L'
+      const upper = place('UpperArm' + side, 2, s * 0.93, 3.57, 0)
+      const lower = place('LowerArm' + side, upper, s * 1.18, 2.803, 0.144)
+      place('Hand' + side, lower, s * 1.329, 2.258, 0.519)
+      const thigh = place('UpperLeg' + side, 0, s * 0.32, 2.155, 0)
+      const knee = place('LowerLeg' + side, thigh, s * 0.54, 1.2, 0.045)
+      place('Foot' + side, knee, s * 0.635, 0.34, 0.03)
+    }
+    return joints
+  }
+  put('Hips', -1, 0, h * 0.51, 0)
+  put('Spine', 0, 0, h * 0.59, 0)
+  put('Chest', 1, 0, h * 0.71, 0)
+  put('Neck', 2, 0, h * 0.815, 0)
+  put('Head', 3, 0, h * 0.86, h * 0.006)
+  const spread = T.MathUtils.clamp((half / h - 0.205) / 0.26, 0, 1)
+  for (const s of [-1, 1]) {
+    const side = s < 0 ? '_R' : '_L'
+    const shoulder = Math.min(h * 0.109, half * 0.68)
+    const wrist = Math.min(half * 0.89, h * 0.46)
+    const upper = put('UpperArm' + side, 2, s * shoulder, 0.775 * h, 0)
+    const lower = put(
+      'LowerArm' + side,
+      upper,
+      s * (shoulder + wrist) * 0.51,
+      h * (0.605 + 0.165 * spread),
+      -0.01 * h,
+    )
+    put('Hand' + side, lower, s * wrist, h * (0.454 + 0.315 * spread), 0.016 * h * (1 - spread))
+    const thigh = put('UpperLeg' + side, 0, s * Math.min(h * 0.055, half * 0.37), 0.493 * h, 0)
+    const knee = put('LowerLeg' + side, thigh, s * Math.min(h * 0.065, half * 0.45), 0.283 * h, 0.018 * h)
+    put('Foot' + side, knee, s * Math.min(h * 0.071, half * 0.5), 0.055 * h, 0)
+  }
+  return joints
+}
+
+// The sample's gloves share their nodes with the bracers, and boots with
+// shin guards. Classify whole connected shells, including material seams,
+// so each finger or boot plate moves rigidly when posing wrists or ankles.
+function knightExtremities(m: Model, ids: Map<string, number>, labels: Int32Array) {
+  const points = new Map<string, number>(),
+    parents = new Map<number, number>()
+  const height = new Map<number, number>()
+  const root = (i: number) => {
+    while (parents.has(i)) i = parents.get(i)!
+    return i
+  }
+  for (const s of m.sources) {
+    if (!/^(Greave|Gauntlet)_[LR]$/.test(s.node.name)) continue
+    const g = s.mesh.geometry,
+      p = g.getAttribute('position')
+    for (let f = 0; f < s.n; f++) {
+      const id = s.start + f
+      for (let c = 0; c < 3; c++) {
+        const k = g.index?.getX(f * 3 + c) ?? f * 3 + c
+        const key =
+          s.node.name + ':' + [p.getX(k), p.getY(k), p.getZ(k)].map((v) => Math.round(v * 1e5)).join(',')
+        const old = points.get(key)
+        if (old === undefined) points.set(key, id)
+        else if (root(id) !== root(old)) parents.set(root(id), root(old))
+        height.set(id, Math.max(height.get(id) ?? -Infinity, p.getY(k)))
+      }
+    }
+  }
+  const high = new Map<number, number>()
+  for (const [face, y] of height) high.set(root(face), Math.max(high.get(root(face)) ?? -Infinity, y))
+  for (const s of m.sources) {
+    if (!/^(Greave|Gauntlet)_[LR]$/.test(s.node.name)) continue
+    const boot = s.node.name.startsWith('Greave')
+    const target = ids.get((boot ? 'Foot' : 'Hand') + s.node.name.slice(-2))
+    if (target === undefined) continue
+    for (let f = s.start; f < s.start + s.n; f++) {
+      if (labels[f] === -1 && high.get(root(f))! < (boot ? 0.48 : 2.48)) labels[f] = target
+    }
+  }
+}
+
+function attachment(label: string, ids: Map<string, number>): number {
+  const side = /(?:left|(?:^|[_. -])l(?:$|[_. -])|ซ้าย)/i.test(label)
+    ? '_L'
+    : /(?:right|(?:^|[_. -])r(?:$|[_. -])|ขวา)/i.test(label)
+      ? '_R'
+      : ''
+  let target = ''
+  if (/shield|buckler|โล่/i.test(label)) target = 'Hand' + (side || '_L')
+  else if (/sword|blade|weapon|dagger|axe|bow|spear|hammer|staff|gun|wand|ดาบ|อาวุธ/i.test(label))
+    target = 'Hand' + (side || '_R')
+  else if (/helm|hood|visor|hair|hat\b|face|head|หมวก|ทรงผม/i.test(label)) target = 'Head'
+  else if (/breastplate|chest|cuirass|cape|wings?|เกราะอก/i.test(label)) target = 'Chest'
+  else if (/belt|tassets|waist|เข็มขัด/i.test(label)) target = 'Hips'
+  else if (side) {
+    if (/pauldron|shoulder|upperarm/i.test(label)) target = 'UpperArm' + side
+    else if (/bracer|gauntlet|forearm|lowerarm/i.test(label)) target = 'LowerArm' + side
+    else if (/hand|glove/i.test(label)) target = 'Hand' + side
+    else if (/greave|shin|lowerleg/i.test(label)) target = 'LowerLeg' + side
+    else if (/boot|foot|shoe/i.test(label)) target = 'Foot' + side
+    else if (/thigh|upperleg/i.test(label)) target = 'UpperLeg' + side
+  }
+  return ids.get(target) ?? -1
+}
+
+// Each joint influences its outgoing segment(s). Terminal joints extend a
+// short distance down their parent axis, so the hands and feet can deform.
+function weightFunction(joints: Joint[]) {
+  const points = joints.map((j) => new T.Vector3(...j.point))
+  const box = new T.Box3().setFromPoints(points)
+  const scale = Math.max(1e-6, box.getSize(new T.Vector3()).length())
+  const soft = (scale * 0.036) ** 2
+  const segments = points.map(() => [] as { a: T.Vector3; d: T.Vector3; inv: number }[])
+  function add(i: number, end: T.Vector3) {
+    const a = points[i],
+      d = end.clone().sub(a)
+    segments[i].push({ a, d, inv: 1 / (d.lengthSq() || 1) })
+  }
+  joints.forEach(({ parent }, i) => {
+    if (parent >= 0) add(parent, points[i])
+  })
+  joints.forEach(({ name, parent }, i) => {
+    if (segments[i].length) return
+    const v = parent < 0 ? new T.Vector3() : points[i].clone().sub(points[parent]).multiplyScalar(0.35)
+    if (name.startsWith('Foot_')) v.set(0, -0.03 * scale, 0.1 * scale)
+    if (name === 'Head') v.set(0, 0.13 * scale, 0)
+    add(i, points[i].clone().add(v))
+  })
+  const best = new Float64Array(4),
+    bone = new Uint16Array(4)
+  return (p: T.Vector3, start: number, indices: Uint16Array, weights: Float32Array) => {
+    best.fill(Infinity)
+    bone.fill(0)
+    for (let j = 0; j < segments.length; j++) {
+      let nearest = Infinity
+      for (const { a, d, inv } of segments[j]) {
+        const x = p.x - a.x,
+          y = p.y - a.y,
+          z = p.z - a.z
+        const t = Math.min(1, Math.max(0, (x * d.x + y * d.y + z * d.z) * inv))
+        nearest = Math.min(nearest, (x - t * d.x) ** 2 + (y - t * d.y) ** 2 + (z - t * d.z) ** 2)
+      }
+      if (nearest >= best[3]) continue
+      let slot = 3
+      while (slot > 0 && nearest < best[slot - 1]) {
+        best[slot] = best[slot - 1]
+        bone[slot] = bone[slot - 1]
+        slot--
+      }
+      best[slot] = nearest
+      bone[slot] = j
+    }
+    let sum = 0
+    for (let k = 0; k < 4; k++) {
+      const v = ((best[0] + soft) / (best[k] + soft)) ** 2
+      if (v < 0.002) continue
+      indices[start + k] = bone[k]
+      weights[start + k] = v
+      sum += v
+    }
+    for (let k = 0; k < 4; k++) weights[start + k] /= sum
+  }
+}
+
+type Attribute = T.BufferAttribute | T.InterleavedBufferAttribute
+function extend(a: Attribute, extras: number[]) {
+  const n = a.itemSize,
+    make = a.array.constructor as T.TypedArrayConstructor
+  const array = new make((a.count + extras.length) * n)
+  const stride = 'data' in a ? a.data.stride : n,
+    offset = 'offset' in a ? a.offset : 0
+  for (let i = 0; i < a.count + extras.length; i++) {
+    const old = (i < a.count ? i : extras[i - a.count]) * stride + offset
+    for (let k = 0; k < n; k++) array[n * i + k] = a.array[old + k]
+  }
+  const result = new T.BufferAttribute(array, n, a.normalized)
+  result.name = a.name
+  return result
+}
+
+function bindGeometry(
+  source: T.BufferGeometry,
+  world: T.Matrix4,
+  assignments: Int32Array,
+  smooth: ReturnType<typeof weightFunction>,
+  jointCount: number,
+) {
+  const pos = source.getAttribute('position'),
+    first = new Int32Array(pos.count).fill(-2)
+  const extraIds: number[] = [],
+    extraLabels: number[] = []
+  const duplicates = new Map<number, number>(),
+    index = new Uint32Array(assignments.length * 3)
+  // Only split a vertex on an actual assignment boundary. Face IDs, draw
+  // groups, UV seams and original vertex numbers remain stable.
+  for (let i = 0; i < index.length; i++) {
+    const old = source.index?.getX(i) ?? i,
+      label = assignments[Math.floor(i / 3)]
+    if (old >= pos.count) throw Error('Invalid geometry index')
+    if (first[old] === -2) first[old] = label
+    if (first[old] === label) {
+      index[i] = old
+      continue
+    }
+    const key = old * (jointCount + 1) + label + 1
+    let id = duplicates.get(key)
+    if (id === undefined) {
+      id = pos.count + extraIds.length
+      extraIds.push(old)
+      extraLabels.push(label)
+      duplicates.set(key, id)
+    }
+    index[i] = id
+  }
+  const g = new T.BufferGeometry()
+  g.name = source.name
+  for (const [name, a] of Object.entries(source.attributes)) g.setAttribute(name, extend(a, extraIds))
+  g.morphTargetsRelative = source.morphTargetsRelative
+  for (const [name, attrs] of Object.entries(source.morphAttributes)) {
+    if (attrs)
+      g.morphAttributes[name as keyof typeof g.morphAttributes] = attrs.map((a) => extend(a, extraIds))
+  }
+  for (const { start, count, materialIndex } of source.groups) g.addGroup(start, count, materialIndex)
+  const count = pos.count + extraIds.length
+  g.setIndex(new T.BufferAttribute(count <= 65535 ? new Uint16Array(index) : index, 1))
+  const joints = new Uint16Array(count * 4),
+    weights = new Float32Array(count * 4),
+    pt = new T.Vector3()
+  for (let i = 0; i < count; i++) {
+    const label = i < pos.count ? first[i] : extraLabels[i - pos.count]
+    if (label >= 0) {
+      joints[i * 4] = label
+      weights[i * 4] = 1
+    } else smooth(pt.fromBufferAttribute(pos, i).applyMatrix4(world), i * 4, joints, weights)
+  }
+  g.setAttribute('skinIndex', new T.BufferAttribute(joints, 4))
+  g.setAttribute('skinWeight', new T.BufferAttribute(weights, 4))
+  return g
+}
+
+/** Bind a fresh hierarchy and never change the original scene, geometry or selections. */
+export function rigModel(m: Model, joints: Joint[], bindings: Int32Array, parts: Part[]): Model {
+  if (!joints.length || joints.length > 65535) throw Error('Invalid joint count')
+  if (bindings.length !== m.count) throw Error('Provide one binding per triangle')
+  if (m.sources.some((s) => s.mesh instanceof T.SkinnedMesh)) throw Error('This model already has a rig')
+  const ids = new Map<string, number>()
+  joints.forEach(({ name, parent, point }, i) => {
+    if (
+      !name.trim() ||
+      ids.has(name) ||
+      !Number.isInteger(parent) ||
+      parent < -1 ||
+      parent >= i ||
+      !point.every(Number.isFinite)
+    )
+      throw Error('Invalid joint: ' + name)
+    ids.set(name, i)
+  })
+  const labels = bindings.slice()
+  for (const i of labels) if (i < -1 || i >= joints.length) throw Error('Invalid joint binding')
+  if (isKnight(m)) knightExtremities(m, ids, labels)
+  for (const part of parts) {
+    const target = attachment(part.name, ids)
+    if (target >= 0) for (const i of part.ids) if (labels[i] === -1) labels[i] = target
+  }
+  const matrices = worldMatrices(m.gltf.scene)
+  const bones = joints.map((j) => {
+    const b = new T.Bone()
+    b.name = j.name
+    return b
+  })
+  const smooth = weightFunction(joints)
+  const map = new Map<T.Object3D, T.Object3D>(),
+    byMesh = new Map(m.sources.map((s) => [s.mesh, s]))
+  let vertices = 0
+  m.gltf.scene.traverse((src) => {
+    let o: T.Object3D
+    if (src instanceof T.Mesh) {
+      const s = byMesh.get(src)!
+      const patch = labels.subarray(s.start, s.start + s.n)
+      const inferred = attachment(s.node.name, ids)
+      if (inferred >= 0) for (let i = 0; i < patch.length; i++) if (patch[i] === -1) patch[i] = inferred
+      const mat = matrices.get(src)!
+      if (!Number.isFinite(mat.determinant()) || mat.determinant() === 0)
+        throw Error('Zero scale is not bindable: ' + src.name)
+      const g = bindGeometry(src.geometry, mat, patch, smooth, joints.length)
+      vertices += g.attributes.position.count
+      const mesh = new T.SkinnedMesh(g, src.material)
+      T.Object3D.prototype.copy.call(mesh, src, false)
+      mesh.userData.autoRigged = true
+      if (s.node !== src) mesh.userData.autoRigGroup = s.node.name
+      if (src.morphTargetInfluences) mesh.morphTargetInfluences = src.morphTargetInfluences.slice()
+      if (src.morphTargetDictionary) mesh.morphTargetDictionary = { ...src.morphTargetDictionary }
+      o = mesh
+    } else o = src.clone(false)
+    map.set(src, o)
+    if (src !== m.gltf.scene) map.get(src.parent!)!.add(o)
+  })
+  const scene = map.get(m.gltf.scene) as T.Group
+  const inverse = matrices.get(m.gltf.scene)!.clone().invert()
+  joints.forEach(({ parent, point }, i) => {
+    const b = bones[i]
+    b.position.fromArray(point)
+    if (parent < 0) {
+      b.position.applyMatrix4(inverse)
+      scene.add(b)
+    } else {
+      b.position.sub(new T.Vector3(...joints[parent].point))
+      b.position.applyMatrix3(new T.Matrix3().setFromMatrix4(inverse))
+      bones[parent].add(b)
+    }
+  })
+  scene.updateMatrixWorld(true)
+  const skeleton = new T.Skeleton(bones)
+  const sources = m.sources.map((s) => {
+    const mesh = map.get(s.mesh) as T.SkinnedMesh
+    mesh.bind(skeleton, mesh.matrixWorld)
+    return { ...s, mesh, node: map.get(s.node)! }
+  })
+  scene.updateMatrixWorld(true)
+  const gltf = { ...m.gltf, scene, scenes: m.gltf.scenes.map((s) => (s === m.gltf.scene ? scene : s)) }
+  return { ...m, gltf, sources, parts, stats: { ...m.stats, vertices, skins: 1, bones: joints.length } }
+}
