@@ -3,8 +3,22 @@ import type { Model } from './model'
 import { mapSkeletonToCanonical, type CanonicalBone } from './mixamo'
 import { computeRestWorldQuaternions, type Angles } from './mirror'
 import { canonicalEulerToBoneDelta, measureHipHeight } from './poses'
+import {
+  buildBothHandsCanonicalRotations,
+  isTPoseRestArms,
+  uniformCurls,
+  type FingerCurls,
+  type HandGestureId,
+} from './handPoses'
 
-export type CharacterAnimCategory = 'motion' | 'emotion' | 'reaction' | 'mmo' | 'martial' | 'fitness'
+export type CharacterAnimCategory =
+  | 'motion'
+  | 'dance'
+  | 'emotion'
+  | 'reaction'
+  | 'mmo'
+  | 'martial'
+  | 'fitness'
 
 export type CharacterAnimId =
   | 'idle'
@@ -14,6 +28,11 @@ export type CharacterAnimId =
   | 'slash'
   | 'wave'
   | 'dance'
+  | 'auditionGroove'
+  | 'hipHopBounce'
+  | 'idolDance'
+  | 'armWaveDance'
+  | 'groovyIdle'
   | 'victory'
   | 'cheer'
   | 'sad'
@@ -59,47 +78,52 @@ export interface CharacterAnimSpec {
 }
 
 export const CHARACTER_ANIMS: CharacterAnimSpec[] = [
-  { id: 'idle', category: 'motion', labelTh: 'ยืนหายใจ', labelEn: 'Idle', defaultDuration: 2.4, loop: true },
-  { id: 'walk', category: 'motion', labelTh: 'เดิน', labelEn: 'Walk', defaultDuration: 1.0, loop: true },
-  { id: 'run', category: 'motion', labelTh: 'วิ่ง', labelEn: 'Run', defaultDuration: 0.65, loop: true },
-  { id: 'jump', category: 'motion', labelTh: 'กระโดด', labelEn: 'Jump', defaultDuration: 1.1, loop: true },
-  { id: 'slash', category: 'motion', labelTh: 'ฟันดาบ', labelEn: 'Slash', defaultDuration: 1.1, loop: true },
-  { id: 'wave', category: 'motion', labelTh: 'โบกมือ', labelEn: 'Wave', defaultDuration: 1.6, loop: true },
-  { id: 'dance', category: 'motion', labelTh: 'เต้น', labelEn: 'Dance', defaultDuration: 1.6, loop: true },
-  { id: 'victory', category: 'motion', labelTh: 'ฉลองชัยชนะ', labelEn: 'Victory', defaultDuration: 1.5, loop: true },
-  { id: 'cheer', category: 'emotion', labelTh: 'ดีใจกระโดด', labelEn: 'Happy Cheer', defaultDuration: 1.4, loop: true },
-  { id: 'sad', category: 'emotion', labelTh: 'เศร้าถอนหายใจ', labelEn: 'Sad Sigh', defaultDuration: 2.4, loop: true },
-  { id: 'angry', category: 'emotion', labelTh: 'โกรธโมโห', labelEn: 'Angry Stomp', defaultDuration: 1.4, loop: true },
-  { id: 'surprised', category: 'emotion', labelTh: 'ตกใจผงะ', labelEn: 'Surprised Jump', defaultDuration: 1.3, loop: true },
-  { id: 'laugh', category: 'emotion', labelTh: 'หัวเราะ', labelEn: 'Laughing', defaultDuration: 1.5, loop: true },
-  { id: 'bow', category: 'emotion', labelTh: 'โค้งขอบคุณ', labelEn: 'Thankful Bow', defaultDuration: 1.8, loop: true },
-  { id: 'hit', category: 'reaction', labelTh: 'ถูกโจมตี', labelEn: 'Hit React', defaultDuration: 0.85, loop: true },
-  { id: 'knockback', category: 'reaction', labelTh: 'กระเด็นถอย', labelEn: 'Knockback', defaultDuration: 1.15, loop: true },
-  { id: 'fall', category: 'reaction', labelTh: 'ล้มลงพื้น', labelEn: 'Knockdown Fall', defaultDuration: 1.7, loop: true },
-  { id: 'dizzy', category: 'reaction', labelTh: 'มึนงงโซเซ', labelEn: 'Stunned Dizzy', defaultDuration: 2.0, loop: true },
-  { id: 'hurtIdle', category: 'reaction', labelTh: 'บาดเจ็บยืนหอบ', labelEn: 'Injured Idle', defaultDuration: 2.2, loop: true },
-  { id: 'sleep', category: 'reaction', labelTh: 'นอนหงายหลับ', labelEn: 'Lying Sleep', defaultDuration: 2.8, loop: true },
-  { id: 'sleepSide', category: 'reaction', labelTh: 'นอนตะแคงหลับ', labelEn: 'Side Sleep', defaultDuration: 2.8, loop: true },
-  { id: 'swordDance', category: 'mmo', labelTh: 'รำดาบ', labelEn: 'Sword Dance', defaultDuration: 2.2, loop: true },
-  { id: 'castSpell', category: 'mmo', labelTh: 'ร่ายเวท', labelEn: 'Cast Spell', defaultDuration: 2.0, loop: true },
-  { id: 'bowShoot', category: 'mmo', labelTh: 'ยิงธนู', labelEn: 'Bow Shoot', defaultDuration: 1.8, loop: true },
-  { id: 'gunShoot', category: 'mmo', labelTh: 'ยิงปืน', labelEn: 'Gun Shoot', defaultDuration: 1.2, loop: true },
-  { id: 'swapWeapon', category: 'mmo', labelTh: 'สลับอาวุธ', labelEn: 'Swap Weapon', defaultDuration: 1.5, loop: true },
-  { id: 'drink', category: 'mmo', labelTh: 'ดื่มยา / ดื่มน้ำ', labelEn: 'Drink Potion', defaultDuration: 2.0, loop: true },
-  { id: 'eat', category: 'mmo', labelTh: 'กินข้าว', labelEn: 'Eat Food', defaultDuration: 2.0, loop: true },
-  { id: 'meditate', category: 'mmo', labelTh: 'นั่งสมาธิ', labelEn: 'Meditate', defaultDuration: 3.0, loop: true },
-  { id: 'taunt', category: 'mmo', labelTh: 'กวนประสาท', labelEn: 'Taunt', defaultDuration: 1.8, loop: true },
-  { id: 'punchCombo', category: 'martial', labelTh: 'ชกมวยคอมโบ', labelEn: 'Boxing Combo', defaultDuration: 1.3, loop: true },
-  { id: 'muayThai', category: 'martial', labelTh: 'คอมโบมวยไทย', labelEn: 'Muay Thai Combo', defaultDuration: 1.7, loop: true },
-  { id: 'kungFu', category: 'martial', labelTh: 'รำมวยกังฟู', labelEn: 'Kung Fu Form', defaultDuration: 2.2, loop: true },
-  { id: 'taiChi', category: 'martial', labelTh: 'รำไทเก๊ก', labelEn: 'Tai Chi Flow', defaultDuration: 3.2, loop: true },
-  { id: 'kickCombo', category: 'martial', labelTh: 'เตะศิลปะต่อสู้', labelEn: 'Martial Kick', defaultDuration: 1.4, loop: true },
-  { id: 'uppercutAnim', category: 'martial', labelTh: 'อัปเปอร์คัต', labelEn: 'Uppercut Strike', defaultDuration: 1.2, loop: true },
-  { id: 'pushUpAnim', category: 'fitness', labelTh: 'วิดพื้น', labelEn: 'Push-Ups', defaultDuration: 1.6, loop: true },
-  { id: 'squatAnim', category: 'fitness', labelTh: 'สควอท', labelEn: 'Squats', defaultDuration: 1.6, loop: true },
-  { id: 'jumpingJacks', category: 'fitness', labelTh: 'กระโดดตบ', labelEn: 'Jumping Jacks', defaultDuration: 1.1, loop: true },
-  { id: 'sitUpAnim', category: 'fitness', labelTh: 'ซิทอัพ', labelEn: 'Sit-Ups', defaultDuration: 1.8, loop: true },
-  { id: 'warmUpJog', category: 'fitness', labelTh: 'วิ่งวอร์มอัพ', labelEn: 'High Knees', defaultDuration: 0.8, loop: true },
+  { id: 'idle', category: 'motion', labelTh: 'ยืนหายใจ', labelEn: 'Idle', defaultDuration: 3.4, loop: true },
+  { id: 'walk', category: 'motion', labelTh: 'เดิน', labelEn: 'Walk', defaultDuration: 1.35, loop: true },
+  { id: 'run', category: 'motion', labelTh: 'วิ่ง', labelEn: 'Run', defaultDuration: 0.95, loop: true },
+  { id: 'jump', category: 'motion', labelTh: 'กระโดด', labelEn: 'Jump', defaultDuration: 1.8, loop: true },
+  { id: 'slash', category: 'motion', labelTh: 'ฟันดาบ', labelEn: 'Slash', defaultDuration: 1.9, loop: true },
+  { id: 'wave', category: 'motion', labelTh: 'โบกมือ', labelEn: 'Wave', defaultDuration: 2.6, loop: true },
+  { id: 'dance', category: 'dance', labelTh: 'เต้น', labelEn: 'Dance', defaultDuration: 2.8, loop: true },
+  { id: 'auditionGroove', category: 'dance', labelTh: 'เต้นป๊อป Audition', labelEn: 'Audition Groove', defaultDuration: 3.4, loop: true },
+  { id: 'hipHopBounce', category: 'dance', labelTh: 'เต้นฮิปฮอป', labelEn: 'Hip-Hop Bounce', defaultDuration: 2.8, loop: true },
+  { id: 'idolDance', category: 'dance', labelTh: 'เต้นไอดอลน่ารัก', labelEn: 'Idol Pop Dance', defaultDuration: 3.4, loop: true },
+  { id: 'armWaveDance', category: 'dance', labelTh: 'เต้นเวฟฟรีสไตล์', labelEn: 'Freestyle Wave', defaultDuration: 3.6, loop: true },
+  { id: 'groovyIdle', category: 'dance', labelTh: 'ยืนโยกตามจังหวะ', labelEn: 'Lobby Groove', defaultDuration: 3.2, loop: true },
+  { id: 'victory', category: 'motion', labelTh: 'ฉลองชัยชนะ', labelEn: 'Victory', defaultDuration: 2.4, loop: true },
+  { id: 'cheer', category: 'emotion', labelTh: 'ดีใจกระโดด', labelEn: 'Happy Cheer', defaultDuration: 2.2, loop: true },
+  { id: 'sad', category: 'emotion', labelTh: 'เศร้าถอนหายใจ', labelEn: 'Sad Sigh', defaultDuration: 3.4, loop: true },
+  { id: 'angry', category: 'emotion', labelTh: 'โกรธโมโห', labelEn: 'Angry Stomp', defaultDuration: 2.2, loop: true },
+  { id: 'surprised', category: 'emotion', labelTh: 'ตกใจผงะ', labelEn: 'Surprised Jump', defaultDuration: 2.0, loop: true },
+  { id: 'laugh', category: 'emotion', labelTh: 'หัวเราะ', labelEn: 'Laughing', defaultDuration: 2.4, loop: true },
+  { id: 'bow', category: 'emotion', labelTh: 'โค้งขอบคุณ', labelEn: 'Thankful Bow', defaultDuration: 2.8, loop: true },
+  { id: 'hit', category: 'reaction', labelTh: 'ถูกโจมตี', labelEn: 'Hit React', defaultDuration: 1.4, loop: true },
+  { id: 'knockback', category: 'reaction', labelTh: 'กระเด็นถอย', labelEn: 'Knockback', defaultDuration: 1.9, loop: true },
+  { id: 'fall', category: 'reaction', labelTh: 'ล้มลงพื้น', labelEn: 'Knockdown Fall', defaultDuration: 2.6, loop: true },
+  { id: 'dizzy', category: 'reaction', labelTh: 'มึนงงโซเซ', labelEn: 'Stunned Dizzy', defaultDuration: 3.0, loop: true },
+  { id: 'hurtIdle', category: 'reaction', labelTh: 'บาดเจ็บยืนหอบ', labelEn: 'Injured Idle', defaultDuration: 3.2, loop: true },
+  { id: 'sleep', category: 'reaction', labelTh: 'นอนหงายหลับ', labelEn: 'Lying Sleep', defaultDuration: 4.0, loop: true },
+  { id: 'sleepSide', category: 'reaction', labelTh: 'นอนตะแคงหลับ', labelEn: 'Side Sleep', defaultDuration: 4.0, loop: true },
+  { id: 'swordDance', category: 'mmo', labelTh: 'รำดาบ', labelEn: 'Sword Dance', defaultDuration: 3.4, loop: true },
+  { id: 'castSpell', category: 'mmo', labelTh: 'ร่ายเวท', labelEn: 'Cast Spell', defaultDuration: 3.2, loop: true },
+  { id: 'bowShoot', category: 'mmo', labelTh: 'ยิงธนู', labelEn: 'Bow Shoot', defaultDuration: 2.8, loop: true },
+  { id: 'gunShoot', category: 'mmo', labelTh: 'ยิงปืน', labelEn: 'Gun Shoot', defaultDuration: 2.0, loop: true },
+  { id: 'swapWeapon', category: 'mmo', labelTh: 'สลับอาวุธ', labelEn: 'Swap Weapon', defaultDuration: 2.4, loop: true },
+  { id: 'drink', category: 'mmo', labelTh: 'ดื่มยา / ดื่มน้ำ', labelEn: 'Drink Potion', defaultDuration: 3.0, loop: true },
+  { id: 'eat', category: 'mmo', labelTh: 'กินข้าว', labelEn: 'Eat Food', defaultDuration: 3.0, loop: true },
+  { id: 'meditate', category: 'mmo', labelTh: 'นั่งสมาธิ', labelEn: 'Meditate', defaultDuration: 4.2, loop: true },
+  { id: 'taunt', category: 'mmo', labelTh: 'กวนประสาท', labelEn: 'Taunt', defaultDuration: 2.8, loop: true },
+  { id: 'punchCombo', category: 'martial', labelTh: 'ชกมวยคอมโบ', labelEn: 'Boxing Combo', defaultDuration: 2.2, loop: true },
+  { id: 'muayThai', category: 'martial', labelTh: 'คอมโบมวยไทย', labelEn: 'Muay Thai Combo', defaultDuration: 2.6, loop: true },
+  { id: 'kungFu', category: 'martial', labelTh: 'รำมวยกังฟู', labelEn: 'Kung Fu Form', defaultDuration: 3.6, loop: true },
+  { id: 'taiChi', category: 'martial', labelTh: 'รำไทเก๊ก', labelEn: 'Tai Chi Flow', defaultDuration: 4.4, loop: true },
+  { id: 'kickCombo', category: 'martial', labelTh: 'เตะศิลปะต่อสู้', labelEn: 'Martial Kick', defaultDuration: 2.4, loop: true },
+  { id: 'uppercutAnim', category: 'martial', labelTh: 'อัปเปอร์คัต', labelEn: 'Uppercut Strike', defaultDuration: 2.2, loop: true },
+  { id: 'pushUpAnim', category: 'fitness', labelTh: 'วิดพื้น', labelEn: 'Push-Ups', defaultDuration: 2.4, loop: true },
+  { id: 'squatAnim', category: 'fitness', labelTh: 'สควอท', labelEn: 'Squats', defaultDuration: 2.6, loop: true },
+  { id: 'jumpingJacks', category: 'fitness', labelTh: 'กระโดดตบ', labelEn: 'Jumping Jacks', defaultDuration: 1.8, loop: true },
+  { id: 'sitUpAnim', category: 'fitness', labelTh: 'ซิทอัพ', labelEn: 'Sit-Ups', defaultDuration: 2.6, loop: true },
+  { id: 'warmUpJog', category: 'fitness', labelTh: 'วิ่งวอร์มอัพ', labelEn: 'High Knees', defaultDuration: 1.3, loop: true },
 ]
 
 interface FramePose {
@@ -107,6 +131,7 @@ interface FramePose {
   hipsY?: number
   hipsX?: number
   hipsZ?: number
+  hands?: HandGestureId | { left?: HandGestureId | FingerCurls; right?: HandGestureId | FingerCurls }
 }
 
 const TAU = Math.PI * 2
@@ -158,33 +183,33 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
   if (id === 'walk') {
     const swing = Math.sin(p)
     const passing = Math.cos(p)
-    // True gait vertical rhythm: lowest at double-support contact, highest at single-leg passing
-    const bounce = -Math.cos(p * 2) * 0.032 - 0.022
-    const kneeL = Math.max(0, Math.sin(p - 0.65)) * 46 + Math.max(0, Math.sin(p + 1.2)) * 10 + 5
-    const kneeR = Math.max(0, Math.sin(p + Math.PI - 0.65)) * 46 + Math.max(0, Math.sin(p + Math.PI + 1.2)) * 10 + 5
-    const toeOffL = Math.max(0, Math.sin(p - 1.1)) * 26 - Math.max(0, Math.sin(p + 0.5)) * 14
-    const toeOffR = Math.max(0, Math.sin(p + Math.PI - 1.1)) * 26 - Math.max(0, Math.sin(p + Math.PI + 0.5)) * 14
+    // Full confident gait vertical rhythm & generous leg swing clearance
+    const bounce = -Math.cos(p * 2) * 0.04 - 0.028
+    const kneeL = Math.max(0, Math.sin(p - 0.65)) * 56 + Math.max(0, Math.sin(p + 1.2)) * 12 + 5
+    const kneeR = Math.max(0, Math.sin(p + Math.PI - 0.65)) * 56 + Math.max(0, Math.sin(p + Math.PI + 1.2)) * 12 + 5
+    const toeOffL = Math.max(0, Math.sin(p - 1.1)) * 30 - Math.max(0, Math.sin(p + 0.5)) * 16
+    const toeOffR = Math.max(0, Math.sin(p + Math.PI - 1.1)) * 30 - Math.max(0, Math.sin(p + Math.PI + 0.5)) * 16
     return {
       hipsY: bounce * s,
-      hipsX: passing * 0.032 * s,
+      hipsX: passing * 0.036 * s,
       rotations: {
-        hips: [(3.5 + Math.cos(p * 2) * 1.5) * s, swing * 12 * s, passing * 4.2 * s],
-        spine: [(3 - Math.cos(p * 2) * 1) * s, -swing * 6.5 * s, -passing * 2.4 * s],
-        spine2: [(3.5 - Math.cos(p * 2) * 1) * s, -swing * 9.5 * s, -passing * 2.6 * s],
+        hips: [(3.5 + Math.cos(p * 2) * 1.5) * s, swing * 14 * s, passing * 4.5 * s],
+        spine: [(3 - Math.cos(p * 2) * 1) * s, -swing * 7 * s, -passing * 2.5 * s],
+        spine2: [(3.5 - Math.cos(p * 2) * 1) * s, -swing * 10 * s, -passing * 2.8 * s],
         neck: [-2 * s, swing * 5.5 * s, passing * 1.2 * s],
         head: [-2.5 * s, swing * 4.5 * s, -passing * 0.8 * s],
-        leftUpperLeg: [(-swing * 30 - 2) * s, swing * 3 * s, (2.2 - passing * 1.8) * s],
+        leftUpperLeg: [(-swing * 36 - 2) * s, swing * 3 * s, (2.2 - passing * 1.8) * s],
         leftLowerLeg: [kneeL * s, 0, 0],
         leftFoot: [toeOffL * s, 0, 0],
-        rightUpperLeg: [(swing * 30 - 2) * s, -swing * 3 * s, (-2.2 - passing * 1.8) * s],
+        rightUpperLeg: [(swing * 36 - 2) * s, -swing * 3 * s, (-2.2 - passing * 1.8) * s],
         rightLowerLeg: [kneeR * s, 0, 0],
         rightFoot: [toeOffR * s, 0, 0],
-        leftUpperArm: [(swing * 28 + 2) * s, -swing * 5 * s, (10 + Math.abs(swing) * 2.5) * s],
-        leftLowerArm: [(-16 - Math.max(0, -swing) * 26 - Math.max(0, swing) * 4) * s, 4 * s, 4 * s],
-        leftHand: [(swing * 9 - 4) * s, 0, 4 * s],
-        rightUpperArm: [(-swing * 28 + 2) * s, swing * 5 * s, (-10 - Math.abs(swing) * 2.5) * s],
-        rightLowerArm: [(-16 - Math.max(0, swing) * 26 - Math.max(0, -swing) * 4) * s, -4 * s, -4 * s],
-        rightHand: [(-swing * 9 - 4) * s, 0, -4 * s],
+        leftUpperArm: [(swing * 32 + 2) * s, -swing * 5 * s, (10 + Math.abs(swing) * 3) * s],
+        leftLowerArm: [(-16 - Math.max(0, -swing) * 30 - Math.max(0, swing) * 4) * s, 4 * s, 4 * s],
+        leftHand: [(swing * 10 - 4) * s, 0, 4 * s],
+        rightUpperArm: [(-swing * 32 + 2) * s, swing * 5 * s, (-10 - Math.abs(swing) * 3) * s],
+        rightLowerArm: [(-16 - Math.max(0, swing) * 30 - Math.max(0, -swing) * 4) * s, -4 * s, -4 * s],
+        rightHand: [(-swing * 10 - 4) * s, 0, -4 * s],
       },
     }
   }
@@ -192,89 +217,92 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
   if (id === 'run') {
     const swing = Math.sin(p)
     const passing = Math.cos(p)
-    const bounce = Math.cos(p * 2) * 0.072 - 0.055
-    const kneeL = Math.max(0, Math.sin(p - 0.5)) * 86 + 14
-    const kneeR = Math.max(0, Math.sin(p + Math.PI - 0.5)) * 86 + 14
-    const ankleL = Math.max(0, Math.sin(p - 1.1)) * 34 - Math.max(0, Math.sin(p + 0.6)) * 18
-    const ankleR = Math.max(0, Math.sin(p + Math.PI - 1.1)) * 34 - Math.max(0, Math.sin(p + Math.PI + 0.6)) * 18
+    const bounce = Math.cos(p * 2) * 0.088 - 0.068
+    const kneeL = Math.max(0, Math.sin(p - 0.5)) * 98 + 12
+    const kneeR = Math.max(0, Math.sin(p + Math.PI - 0.5)) * 98 + 12
+    const ankleL = Math.max(0, Math.sin(p - 1.1)) * 40 - Math.max(0, Math.sin(p + 0.6)) * 22
+    const ankleR = Math.max(0, Math.sin(p + Math.PI - 1.1)) * 40 - Math.max(0, Math.sin(p + Math.PI + 0.6)) * 22
     return {
       hipsY: bounce * s,
-      hipsX: passing * 0.026 * s,
+      hipsX: passing * 0.03 * s,
       rotations: {
-        hips: [(13 + Math.cos(p * 2) * 3) * s, swing * 18 * s, passing * 4.8 * s],
-        spine: [(10 - Math.cos(p * 2) * 2) * s, -swing * 11 * s, -passing * 2.8 * s],
-        spine2: [(10 - Math.cos(p * 2) * 2) * s, -swing * 14 * s, -passing * 2.8 * s],
+        hips: [(14 + Math.cos(p * 2) * 3.5) * s, swing * 20 * s, passing * 5.2 * s],
+        spine: [(10 - Math.cos(p * 2) * 2) * s, -swing * 12 * s, -passing * 3 * s],
+        spine2: [(10 - Math.cos(p * 2) * 2) * s, -swing * 15 * s, -passing * 3 * s],
         neck: [-8 * s, swing * 9 * s, 0],
         head: [-9 * s, swing * 7 * s, 0],
-        leftUpperLeg: [(-swing * 55 - 4) * s, swing * 4 * s, 2.5 * s],
+        leftUpperLeg: [(-swing * 66 - 4) * s, swing * 4 * s, 2.5 * s],
         leftLowerLeg: [kneeL * s, 0, 0],
         leftFoot: [ankleL * s, 0, 0],
-        rightUpperLeg: [(swing * 55 - 4) * s, -swing * 4 * s, -2.5 * s],
+        rightUpperLeg: [(swing * 66 - 4) * s, -swing * 4 * s, -2.5 * s],
         rightLowerLeg: [kneeR * s, 0, 0],
         rightFoot: [ankleR * s, 0, 0],
-        leftUpperArm: [(swing * 56 + 4) * s, -swing * 8 * s, (14 + Math.abs(swing) * 4) * s],
-        leftLowerArm: [(-80 - Math.max(0, -swing) * 28) * s, 10 * s, 0],
-        leftHand: [(swing * 12) * s, 0, 0],
-        rightUpperArm: [(-swing * 56 + 4) * s, swing * 8 * s, (-14 - Math.abs(swing) * 4) * s],
-        rightLowerArm: [(-80 - Math.max(0, swing) * 28) * s, -10 * s, 0],
-        rightHand: [(-swing * 12) * s, 0, 0],
+        leftUpperArm: [(swing * 64 + 4) * s, -swing * 8 * s, (14 + Math.abs(swing) * 4) * s],
+        leftLowerArm: [(-84 - Math.max(0, -swing) * 30) * s, 10 * s, 0],
+        leftHand: [(swing * 14) * s, 0, 0],
+        rightUpperArm: [(-swing * 64 + 4) * s, swing * 8 * s, (-14 - Math.abs(swing) * 4) * s],
+        rightLowerArm: [(-84 - Math.max(0, swing) * 30) * s, -10 * s, 0],
+        rightHand: [(-swing * 14) * s, 0, 0],
       },
     }
   }
 
   if (id === 'jump') {
     const crouch1 = bell(u, 0.16, 0.16)
-    const air = bell(u, 0.48, 0.24)
-    const land = bell(u, 0.80, 0.16)
-    const squash = crouch1 + land * 0.9
+    const air = bell(u, 0.48, 0.26)
+    const land = bell(u, 0.8, 0.16)
+    const squash = crouch1 + land * 0.92
     return {
-      hipsY: (air * 0.34 - squash * 0.24) * s,
+      hipsY: (air * 0.4 - squash * 0.3) * s,
       rotations: {
-        hips: [(squash * 18 - air * 8) * s, 0, 0],
-        spine: [(squash * 14 - air * 8) * s, 0, 0],
-        spine2: [(squash * 12 - air * 10) * s, 0, 0],
-        neck: [(-squash * 10 + air * 6) * s, 0, 0],
-        head: [(-squash * 10 + air * 8) * s, 0, 0],
-        leftUpperArm: [(squash * 34 - air * 125) * s, 0, (12 + air * 26) * s],
-        leftLowerArm: [(-20 - squash * 42 - air * 20) * s, 0, 0],
-        rightUpperArm: [(squash * 34 - air * 125) * s, 0, (-12 - air * 26) * s],
-        rightLowerArm: [(-20 - squash * 42 - air * 20) * s, 0, 0],
-        leftUpperLeg: [(-squash * 58 - air * 44) * s, 0, (4 + air * 6) * s],
-        leftLowerLeg: [(squash * 98 + air * 74) * s, 0, 0],
-        leftFoot: [(-squash * 34 + air * 28) * s, 0, 0],
-        rightUpperLeg: [(-squash * 58 - air * 30) * s, 0, (-4 - air * 6) * s],
-        rightLowerLeg: [(squash * 98 + air * 56) * s, 0, 0],
-        rightFoot: [(-squash * 34 + air * 24) * s, 0, 0],
+        hips: [(squash * 20 - air * 10) * s, 0, 0],
+        spine: [(squash * 16 - air * 10) * s, 0, 0],
+        spine2: [(squash * 14 - air * 12) * s, 0, 0],
+        neck: [(-squash * 12 + air * 8) * s, 0, 0],
+        head: [(-squash * 12 + air * 10) * s, 0, 0],
+        leftUpperArm: [(squash * 40 - air * 134) * s, 0, (12 + air * 30) * s],
+        leftLowerArm: [(-20 - squash * 46 - air * 20) * s, 0, 0],
+        rightUpperArm: [(squash * 40 - air * 134) * s, 0, (-12 - air * 30) * s],
+        rightLowerArm: [(-20 - squash * 46 - air * 20) * s, 0, 0],
+        leftUpperLeg: [(-squash * 72 - air * 56) * s, 0, (4 + air * 8) * s],
+        leftLowerLeg: [(squash * 110 + air * 92) * s, 0, 0],
+        leftFoot: [(-squash * 38 + air * 34) * s, 0, 0],
+        rightUpperLeg: [(-squash * 72 - air * 34) * s, 0, (-4 - air * 8) * s],
+        rightLowerLeg: [(squash * 110 + air * 68) * s, 0, 0],
+        rightFoot: [(-squash * 38 + air * 28) * s, 0, 0],
       },
     }
   }
 
   if (id === 'slash') {
-    const windup = bell(u, 0.22, 0.22)
+    const windup = bell(u, 0.24, 0.22)
     const strike = bell(u, 0.56, 0.26)
     const stance = smoothstep(0, 0.12, u) * (1 - smoothstep(0.84, 1.0, u))
     return {
-      hipsY: (-stance * 0.08 - strike * 0.04) * s,
-      hipsZ: (strike * 0.08 - windup * 0.05) * s,
+      hipsY: (-stance * 0.12 - strike * 0.11) * s,
+      hipsZ: (strike * 0.14 - windup * 0.08) * s,
       rotations: {
-        hips: [(stance * 8 + strike * 6) * s, (-windup * 32 + strike * 34) * s, (-strike * 5) * s],
-        spine: [(stance * 6 + strike * 8) * s, (-windup * 18 + strike * 22) * s, 0],
-        spine2: [(stance * 8 + strike * 10) * s, (-windup * 22 + strike * 28) * s, 0],
-        neck: [-stance * 4 * s, (windup * 18 - strike * 22) * s, 0],
-        head: [-stance * 4 * s, (windup * 20 - strike * 24) * s, 0],
+        hips: [(stance * 10 + strike * 8) * s, (-windup * 36 + strike * 40) * s, (-strike * 6) * s],
+        spine: [(stance * 8 + strike * 10) * s, (-windup * 20 + strike * 26) * s, 0],
+        spine2: [(stance * 10 + strike * 12) * s, (-windup * 24 + strike * 32) * s, 0],
+        neck: [-stance * 4 * s, (windup * 20 - strike * 26) * s, 0],
+        head: [-stance * 4 * s, (windup * 22 - strike * 28) * s, 0],
         rightUpperArm: [
-          (-18 * stance - windup * 128 - strike * 58) * s,
-          (-windup * 22 + strike * 52) * s,
-          (-28 * stance - windup * 44 - strike * 18) * s,
+          (-18 * stance - windup * 132 - strike * 64) * s,
+          (-windup * 22 + strike * 56) * s,
+          (-28 * stance - windup * 46 - strike * 18) * s,
         ],
-        rightLowerArm: [(-45 * stance - windup * 42 - strike * 18) * s, strike * 18 * s, 0],
+        rightLowerArm: [(-45 * stance - windup * 42 - strike * 16) * s, strike * 18 * s, 0],
         rightHand: [(strike * 28 - windup * 18) * s, strike * 14 * s, -strike * 22 * s],
-        leftUpperArm: [(-20 * stance - windup * 26 + strike * 32) * s, (windup * 20 - strike * 18) * s, (30 * stance + strike * 22) * s],
+        leftUpperArm: [(-20 * stance - windup * 26 + strike * 36) * s, (windup * 20 - strike * 18) * s, (30 * stance + strike * 26) * s],
         leftLowerArm: [(-56 * stance - windup * 20) * s, 10 * stance * s, 0],
-        leftUpperLeg: [(-18 * stance - strike * 18) * s, 0, 8 * stance * s],
-        leftLowerLeg: [(26 * stance + strike * 20) * s, 0, 0],
-        rightUpperLeg: [(16 * stance + strike * 16) * s, 0, -8 * stance * s],
-        rightLowerLeg: [(22 * stance + windup * 14) * s, 0, 0],
+        // Full athletic sword lunge: deep front knee + straight driving rear leg planted firmly on ground!
+        leftUpperLeg: [(-38 * stance - strike * 32) * s, 8 * stance * s, 12 * stance * s],
+        leftLowerLeg: [(46 * stance + strike * 26) * s, 0, 0],
+        leftFoot: [(-16 * stance - strike * 2) * s, 0, 0],
+        rightUpperLeg: [(18 * stance + strike * 6) * s, -8 * stance * s, -12 * stance * s],
+        rightLowerLeg: [(6 * stance + windup * 10 - strike * 2) * s, 0, 0],
+        rightFoot: [(-20 * stance - strike * 8) * s, 0, 0],
       },
     }
   }
@@ -302,22 +330,206 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
     const beat = Math.sin(p * 2)
     const sway = Math.sin(p)
     const dip = (1 - Math.cos(p * 4)) * 0.5
+    const handPulse = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(p * 2))
+    const lungeL = Math.max(0, sway)
+    const lungeR = Math.max(0, -sway)
     return {
-      hipsY: (-dip * 0.09) * s,
-      hipsX: sway * 0.09 * s,
+      hipsY: (-0.06 - dip * 0.1) * s,
+      hipsX: sway * 0.14 * s,
+      hands: { left: uniformCurls(handPulse - 0.35), right: uniformCurls(0.65 - handPulse) },
       rotations: {
-        hips: [dip * 8 * s, sway * 16 * s, -sway * 10 * s],
-        spine: [-dip * 4 * s, -sway * 10 * s, sway * 12 * s],
-        spine2: [beat * 6 * s, -sway * 14 * s, sway * 8 * s],
-        head: [beat * 10 * s, sway * 12 * s, -sway * 10 * s],
-        leftUpperArm: [(-32 + sway * 38) * s, 0, (48 + beat * 38) * s],
-        leftLowerArm: [(-68 - beat * 24) * s, 0, (14 + sway * 22) * s],
-        rightUpperArm: [(-32 - sway * 38) * s, 0, (-48 + beat * 38) * s],
-        rightLowerArm: [(-68 + beat * 24) * s, 0, (-14 + sway * 22) * s],
-        leftUpperLeg: [(-dip * 28 + Math.max(0, sway) * 14) * s, 0, (6 + sway * 6) * s],
-        leftLowerLeg: [(dip * 46) * s, 0, 0],
-        rightUpperLeg: [(-dip * 28 + Math.max(0, -sway) * 14) * s, 0, (-6 + sway * 6) * s],
-        rightLowerLeg: [(dip * 46) * s, 0, 0],
+        hips: [(6 + dip * 8) * s, sway * 20 * s, -sway * 12 * s],
+        spine: [(-dip * 4) * s, -sway * 12 * s, sway * 14 * s],
+        spine2: [beat * 7 * s, -sway * 16 * s, sway * 10 * s],
+        head: [beat * 11 * s, sway * 14 * s, -sway * 12 * s],
+        leftUpperArm: [(-32 + sway * 42) * s, -12 * s, (48 + beat * 42) * s],
+        leftLowerArm: [(-68 - beat * 26) * s, -10 * s, (14 + sway * 24) * s],
+        leftHand: [0, -34 * s, sway * 18 * s],
+        rightUpperArm: [(-32 - sway * 42) * s, 12 * s, (-48 + beat * 42) * s],
+        rightLowerArm: [(-68 + beat * 26) * s, 10 * s, (-14 + sway * 24) * s],
+        rightHand: [0, 34 * s, sway * 18 * s],
+        leftUpperLeg: [(-dip * 38 - lungeL * 24 + lungeR * 12) * s, 8 * s, (10 + sway * 12) * s],
+        leftLowerLeg: [(dip * 58 + lungeL * 28 - lungeR * 10) * s, 0, 0],
+        leftFoot: [(-dip * 18 - lungeL * 8) * s, 0, 0],
+        rightUpperLeg: [(-dip * 38 - lungeR * 24 + lungeL * 12) * s, -8 * s, (-10 + sway * 12) * s],
+        rightLowerLeg: [(dip * 58 + lungeR * 28 - lungeL * 10) * s, 0, 0],
+        rightFoot: [(-dip * 18 - lungeR * 8) * s, 0, 0],
+      },
+    }
+  }
+
+  // --- Audition-Style Fluid Dance & Rhythmic Groove Animations ---
+  if (id === 'auditionGroove') {
+    // Full 8-beat Audition pop dance with expressive wide side-steps, alternating knee-pop kicks,
+    // hip pops, sweeping arms, and live open<->clench finger beats!
+    const sway = Math.sin(p)
+    const hip8 = Math.sin(p * 2)
+    const beat4 = 0.5 - 0.5 * Math.cos(p * 4)
+    const popL = bell(u, 0.25, 0.22)
+    const popR = bell(u, 0.75, 0.22)
+    const curlL = -0.22 + 1.15 * popR
+    const curlR = -0.22 + 1.15 * popL
+    return {
+      hipsY: (-0.045 - beat4 * 0.115) * s,
+      hipsX: sway * 0.145 * s,
+      hipsZ: hip8 * 0.04 * s,
+      hands: { left: uniformCurls(curlL), right: uniformCurls(curlR) },
+      rotations: {
+        hips: [(6 + beat4 * 8) * s, sway * 24 * s, -sway * 14 * s],
+        spine: [(-2 - beat4 * 3) * s, -sway * 14 * s, sway * 15 * s],
+        spine2: [(beat4 * 7 - 3) * s, (-sway * 18 + hip8 * 10) * s, (sway * 10 - hip8 * 6) * s],
+        neck: [(-2 + beat4 * 6) * s, sway * 10 * s, -sway * 6 * s],
+        head: [(beat4 * 12 - 4) * s, sway * 14 * s, (-sway * 12 + hip8 * 6) * s],
+        leftUpperArm: [(-28 - popL * 54 + popR * 20) * s, (-14 - popR * 10) * s, (34 + popL * 78 + beat4 * 12) * s],
+        leftLowerArm: [(-58 + popL * 28 - popR * 36) * s, -14 * s, (12 + popL * 24 - popR * 22) * s],
+        leftHand: [(hip8 * 14) * s, (-42 * popL) * s, (popL * 18 - popR * 12) * s],
+        rightUpperArm: [(-28 - popR * 54 + popL * 20) * s, (14 + popL * 10) * s, (-34 - popR * 78 - beat4 * 12) * s],
+        rightLowerArm: [(-58 + popR * 28 - popL * 36) * s, 14 * s, (-12 - popR * 24 + popL * 22) * s],
+        rightHand: [(-hip8 * 14) * s, (42 * popR) * s, (-popR * 18 + popL * 12) * s],
+        // Full wide side-lunge & crisp alternating knee-lift footwork!
+        leftUpperLeg: [(-beat4 * 36 - popL * 32 + popR * 16) * s, sway * 12 * s, (12 + sway * 10 + popL * 8) * s],
+        leftLowerLeg: [(beat4 * 64 + popL * 42 - popR * 12) * s, 0, 0],
+        leftFoot: [(-beat4 * 22 + popL * 28) * s, 0, 0],
+        rightUpperLeg: [(-beat4 * 36 - popR * 32 + popL * 16) * s, sway * 12 * s, (-12 + sway * 10 - popR * 8) * s],
+        rightLowerLeg: [(beat4 * 64 + popR * 42 - popL * 12) * s, 0, 0],
+        rightFoot: [(-beat4 * 22 + popR * 28) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'hipHopBounce') {
+    // Deep full-range Hip-Hop groove: heavy wide stance drop, crisp shoulder pop, swagger head nod,
+    // alternating wide lunge step-outs & fist/point beats!
+    const bounce = 0.5 - 0.5 * Math.cos(p * 4)
+    const side = Math.sin(p)
+    const snapR = bell(u, 0.25, 0.18)
+    const snapL = bell(u, 0.75, 0.18)
+    return {
+      hipsY: (-0.08 - bounce * 0.16) * s,
+      hipsX: side * 0.13 * s,
+      hipsZ: bounce * 0.04 * s,
+      hands: {
+        left: snapL > 0.35 ? 'point' : 'fist',
+        right: snapR > 0.35 ? 'point' : 'fist',
+      },
+      rotations: {
+        hips: [(12 + bounce * 12) * s, side * 22 * s, -side * 10 * s],
+        spine: [(8 + bounce * 6) * s, -side * 14 * s, side * 12 * s],
+        spine2: [(10 + bounce * 8) * s, (-side * 18 + (snapR - snapL) * 18) * s, side * 10 * s],
+        neck: [(-6 + bounce * 8) * s, side * 8 * s, 0],
+        head: [(-6 + bounce * 14) * s, side * 12 * s, -side * 10 * s],
+        leftUpperArm: [(-34 - snapL * 46 + bounce * 14) * s, (-16 - snapR * 10) * s, (26 + snapL * 24 + bounce * 12) * s],
+        leftLowerArm: [(-88 + snapL * 68 - bounce * 14) * s, -16 * s, (-12 + snapL * 14) * s],
+        rightUpperArm: [(-34 - snapR * 46 + bounce * 14) * s, (16 + snapL * 10) * s, (-26 - snapR * 24 - bounce * 12) * s],
+        rightLowerArm: [(-88 + snapR * 68 - bounce * 14) * s, 16 * s, (12 - snapR * 14) * s],
+        leftUpperLeg: [(-26 - bounce * 42 - snapL * 18) * s, 14 * s, (14 + side * 10) * s],
+        leftLowerLeg: [(44 + bounce * 64 + snapL * 12) * s, 0, 0],
+        leftFoot: [(-18 - bounce * 22) * s, 0, 0],
+        rightUpperLeg: [(-26 - bounce * 42 - snapR * 18) * s, -14 * s, (-14 + side * 10) * s],
+        rightLowerLeg: [(44 + bounce * 64 + snapR * 12) * s, 0, 0],
+        rightFoot: [(-18 - bounce * 22) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'idolDance') {
+    // Sparkling Idol / K-Pop Audition routine: big figure-8 hip sway, high playful alternating knee-pops
+    // & pointed-toe kicks, Peace ✌️ flash & open-palm waves!
+    const sway = Math.sin(p)
+    const beat = 0.5 - 0.5 * Math.cos(p * 4)
+    const flashL = bell(u, 0.25, 0.22)
+    const flashR = bell(u, 0.75, 0.22)
+    return {
+      hipsY: (-0.03 - beat * 0.085) * s,
+      hipsX: sway * 0.155 * s,
+      hands: {
+        left: flashL > 0.3 ? 'peace' : 'open',
+        right: flashR > 0.3 ? 'peace' : 'open',
+      },
+      rotations: {
+        hips: [(-2 + beat * 6) * s, sway * 26 * s, -sway * 16 * s],
+        spine: [(2 - beat * 3) * s, -sway * 15 * s, sway * 17 * s],
+        spine2: [(-2 + beat * 4) * s, -sway * 18 * s, sway * 13 * s],
+        neck: [0, sway * 8 * s, -sway * 8 * s],
+        head: [(-4 + beat * 8) * s, sway * 14 * s, -sway * 16 * s],
+        leftUpperArm: [(-42 - flashL * 18 + flashR * 30) * s, (-18 - flashL * 8) * s, (36 + flashL * 42 + beat * 10) * s],
+        leftLowerArm: [(-86 + flashR * 22) * s, (-14 - flashL * 10) * s, (-24 + flashL * 42) * s],
+        leftHand: [(beat * 12) * s, (-52 * (0.4 + 0.6 * flashL)) * s, (12 - sway * 14) * s],
+        rightUpperArm: [(-42 - flashR * 18 + flashL * 30) * s, (18 + flashR * 8) * s, (-36 - flashR * 42 - beat * 10) * s],
+        rightLowerArm: [(-86 + flashL * 22) * s, (14 + flashR * 10) * s, (24 - flashR * 42) * s],
+        rightHand: [(beat * 12) * s, (52 * (0.4 + 0.6 * flashR)) * s, (-12 - sway * 14) * s],
+        leftUpperLeg: [(-beat * 26 - flashR * 46) * s, -8 * s, (8 + sway * 8 + flashR * 6) * s],
+        leftLowerLeg: [(beat * 44 + flashR * 68) * s, 0, 0],
+        leftFoot: [(-beat * 14 + flashR * 36) * s, 0, 0],
+        rightUpperLeg: [(-beat * 26 - flashL * 46) * s, 8 * s, (-8 + sway * 8 - flashL * 6) * s],
+        rightLowerLeg: [(beat * 44 + flashL * 68) * s, 0, 0],
+        rightFoot: [(-beat * 14 + flashL * 36) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'armWaveDance') {
+    // Liquid Freestyle Arm & Body Wave: seamless traveling wave from Left fingers -> Left wrist ->
+    // Left elbow -> Left shoulder -> Chest -> Right shoulder -> Right elbow -> Right wrist -> Right fingers!
+    const w = (offset: number) => Math.sin(p - offset)
+    const shift = w(Math.PI * 0.72)
+    const curlL = 0.25 + 0.45 * w(0.0)
+    const curlR = 0.25 + 0.45 * w(Math.PI * 1.45)
+    return {
+      hipsY: (-0.1 + Math.sin(p * 2) * 0.05) * s,
+      hipsX: shift * 0.14 * s,
+      hands: { left: uniformCurls(curlL), right: uniformCurls(curlR) },
+      rotations: {
+        hips: [(6 + w(Math.PI * 0.7) * 6) * s, w(Math.PI * 0.7) * 18 * s, -w(Math.PI * 0.7) * 10 * s],
+        spine: [(w(Math.PI * 0.75) * 10) * s, -w(Math.PI * 0.75) * 10 * s, w(Math.PI * 0.75) * 12 * s],
+        spine2: [(w(Math.PI * 0.85) * 12) * s, -w(Math.PI * 0.85) * 14 * s, w(Math.PI * 0.85) * 14 * s],
+        neck: [(-w(Math.PI * 0.9) * 6) * s, w(Math.PI * 0.9) * 8 * s, -w(Math.PI * 0.9) * 6 * s],
+        head: [(-w(Math.PI * 0.95) * 8) * s, w(Math.PI * 0.95) * 10 * s, -w(Math.PI * 0.95) * 8 * s],
+        leftUpperArm: [(-14 + w(0.45) * 18) * s, 0, (68 + w(0.45) * 36) * s],
+        leftLowerArm: [(-18 + w(0.22) * 20) * s, 0, (w(0.22) * 38) * s],
+        leftHand: [(w(0.0) * 14) * s, -24 * s, (w(0.0) * 34) * s],
+        rightUpperArm: [(-14 + w(Math.PI * 1.05) * 18) * s, 0, (-68 - w(Math.PI * 1.05) * 36) * s],
+        rightLowerArm: [(-18 + w(Math.PI * 1.25) * 20) * s, 0, (-w(Math.PI * 1.25) * 38) * s],
+        rightHand: [(w(Math.PI * 1.45) * 14) * s, 24 * s, (-w(Math.PI * 1.45) * 34) * s],
+        // Full side-to-side groove lunge: bend weighted knee deeply while opposite leg extends straight!
+        leftUpperLeg: [(-26 - Math.max(0, shift) * 26) * s, 10 * s, (14 + shift * 10) * s],
+        leftLowerLeg: [(36 + Math.max(0, shift) * 34 - Math.max(0, -shift) * 26) * s, 0, 0],
+        leftFoot: [(-14 - Math.max(0, shift) * 10) * s, 0, 0],
+        rightUpperLeg: [(-26 - Math.max(0, -shift) * 26) * s, -10 * s, (-14 + shift * 10) * s],
+        rightLowerLeg: [(36 + Math.max(0, -shift) * 34 - Math.max(0, shift) * 26) * s, 0, 0],
+        rightFoot: [(-14 - Math.max(0, -shift) * 10) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'groovyIdle') {
+    // Classic Audition Waiting-Room Groovy Idle: relaxed rhythmic knee bounce, weight shift,
+    // shoulders grooving, gentle open<->relax breathing fingers!
+    const sway = Math.sin(p)
+    const beat = 0.5 - 0.5 * Math.cos(p * 2)
+    const fingerBreathe = 0.08 + 0.24 * (0.5 + 0.5 * Math.sin(p * 2))
+    return {
+      hipsY: (-0.015 - beat * 0.045) * s,
+      hipsX: sway * 0.055 * s,
+      hands: { left: uniformCurls(fingerBreathe), right: uniformCurls(fingerBreathe) },
+      rotations: {
+        hips: [(2 + beat * 4) * s, sway * 11 * s, -sway * 7 * s],
+        spine: [(1 - beat * 2) * s, -sway * 7 * s, sway * 8 * s],
+        spine2: [(2 + beat * 3) * s, -sway * 9 * s, sway * 6 * s],
+        neck: [(-1 + beat * 3) * s, sway * 6 * s, -sway * 4 * s],
+        head: [(beat * 6 - 2) * s, sway * 9 * s, -sway * 6 * s],
+        leftUpperArm: [(-8 + sway * 10 + beat * 6) * s, -6 * s, (16 + beat * 8) * s],
+        leftLowerArm: [(-26 - beat * 12 + sway * 8) * s, -6 * s, 6 * s],
+        leftHand: [(beat * 8 - 4) * s, 0, 6 * s],
+        rightUpperArm: [(-8 - sway * 10 + beat * 6) * s, 6 * s, (-16 - beat * 8) * s],
+        rightLowerArm: [(-26 - beat * 12 - sway * 8) * s, 6 * s, -6 * s],
+        rightHand: [(beat * 8 - 4) * s, 0, -6 * s],
+        leftUpperLeg: [(-6 - beat * 14) * s, -sway * 4 * s, (5 + sway * 4) * s],
+        leftLowerLeg: [(12 + beat * 26) * s, 0, 0],
+        leftFoot: [(-6 - beat * 10) * s, 0, 0],
+        rightUpperLeg: [(-6 - beat * 14) * s, -sway * 4 * s, (-5 + sway * 4) * s],
+        rightLowerLeg: [(12 + beat * 26) * s, 0, 0],
+        rightFoot: [(-6 - beat * 10) * s, 0, 0],
       },
     }
   }
@@ -497,10 +709,12 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         leftLowerArm: [(-18 - 22 * push) * s, 0, 12 * push * s],
         rightUpperArm: [(20 * push + 16 * jolt) * s, 10 * push * s, (-10 - 44 * push) * s],
         rightLowerArm: [(-18 - 24 * push) * s, 0, -10 * push * s],
-        leftUpperLeg: [(-34 * push) * s, 8 * push * s, (4 + 10 * push) * s],
-        leftLowerLeg: [(48 * push) * s, 0, 0],
-        rightUpperLeg: [(24 * push) * s, -8 * push * s, (-4 - 8 * push) * s],
-        rightLowerLeg: [(30 * push) * s, 0, 0],
+        leftUpperLeg: [(-44 * push) * s, 8 * push * s, (6 + 12 * push) * s],
+        leftLowerLeg: [(58 * push) * s, 0, 0],
+        leftFoot: [(-14 * push) * s, 0, 0],
+        rightUpperLeg: [(36 * push) * s, -8 * push * s, (-6 - 10 * push) * s],
+        rightLowerLeg: [(10 * push) * s, 0, 0],
+        rightFoot: [(-22 * push) * s, 0, 0],
       },
     }
   }
@@ -627,13 +841,15 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
     const sweep = Math.sin(p)
     const arc = Math.cos(p)
     const flourish = Math.sin(p * 2)
+    const lungeL = Math.max(0, sweep)
+    const lungeR = Math.max(0, -sweep)
     return {
-      hipsY: (-0.11 + Math.sin(p * 2) * 0.03) * s,
-      hipsX: sweep * 0.06 * s,
+      hipsY: (-0.18 + Math.sin(p * 2) * 0.04) * s,
+      hipsX: sweep * 0.12 * s,
       rotations: {
-        hips: [(4 + arc * 4) * s, (-16 + sweep * 32) * s, (-4 - sweep * 6) * s],
-        spine: [(-4 + arc * 5) * s, sweep * 18 * s, sweep * 6 * s],
-        spine2: [(-6 + arc * 6) * s, sweep * 26 * s, sweep * 8 * s],
+        hips: [(8 + arc * 4) * s, (-16 + sweep * 36) * s, (-4 - sweep * 8) * s],
+        spine: [(-4 + arc * 5) * s, sweep * 20 * s, sweep * 8 * s],
+        spine2: [(-6 + arc * 6) * s, sweep * 28 * s, sweep * 10 * s],
         neck: [2 * s, -sweep * 20 * s, 0],
         head: [2 * s, -sweep * 28 * s, -sweep * 5 * s],
         rightUpperArm: [(-58 + flourish * 42) * s, (-14 + sweep * 24) * s, (-86 - arc * 48) * s],
@@ -641,10 +857,13 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         rightHand: [(10 + flourish * 24) * s, 0, (-14 - sweep * 20) * s],
         leftUpperArm: [(-26 - sweep * 22) * s, (22 - sweep * 12) * s, (52 + arc * 26) * s],
         leftLowerArm: [(-48 + flourish * 18) * s, 20 * s, (12 + sweep * 12) * s],
-        leftUpperLeg: [(-28 - sweep * 16) * s, 14 * s, 14 * s],
-        leftLowerLeg: [(42 + Math.max(0, sweep) * 20) * s, 0, 0],
-        rightUpperLeg: [(20 + sweep * 16) * s, -14 * s, -14 * s],
-        rightLowerLeg: [(26 + Math.max(0, -sweep) * 20) * s, 0, 0],
+        // Flowing alternating martial sword lunge: deep weighted knee + straight trailing leg!
+        leftUpperLeg: [(-24 - lungeL * 34 + lungeR * 36) * s, 14 * s, 16 * s],
+        leftLowerLeg: [(34 + lungeL * 38 - lungeR * 28) * s, 0, 0],
+        leftFoot: [(-14 - lungeL * 6 - lungeR * 6) * s, 0, 0],
+        rightUpperLeg: [(-24 - lungeR * 34 + lungeL * 36) * s, -14 * s, -16 * s],
+        rightLowerLeg: [(34 + lungeR * 38 - lungeL * 28) * s, 0, 0],
+        rightFoot: [(-14 - lungeR * 6 - lungeL * 6) * s, 0, 0],
       },
     }
   }
@@ -663,16 +882,18 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         spine2: [(-10 * channel + 12 * release) * s, 0, swirl * 5 * s],
         neck: [(-6 * channel + 4 * release) * s, 0, 0],
         head: [(-10 * channel + 4 * release) * s, swirl * 6 * s, 0],
-        leftUpperArm: [(-56 * channel - 88 * release + swirl * 12) * s, (26 * channel + 8 * release) * s, (26 + 22 * channel + 14 * release + swirlC * 12) * s],
-        leftLowerArm: [(-64 * channel - 10 * release) * s, (30 * channel + 6 * release) * s, (10 * channel) * s],
-        leftHand: [(-24 * channel - 42 * release) * s, 0, 12 * channel * s],
-        rightUpperArm: [(-56 * channel - 88 * release - swirl * 12) * s, (-26 * channel - 8 * release) * s, (-26 - 22 * channel - 14 * release + swirlC * 12) * s],
-        rightLowerArm: [(-64 * channel - 10 * release) * s, (-30 * channel - 6 * release) * s, (-10 * channel) * s],
-        rightHand: [(-24 * channel - 42 * release) * s, 0, -12 * channel * s],
-        leftUpperLeg: [(-16 * channel - 20 * release) * s, 8 * s, 10 * s],
-        leftLowerLeg: [(26 * channel + 30 * release) * s, 0, 0],
-        rightUpperLeg: [(14 * channel + 18 * release) * s, -8 * s, -10 * s],
-        rightLowerLeg: [(20 * channel + 18 * release) * s, 0, 0],
+        leftUpperArm: [(-56 * channel - 88 * release + swirl * 12) * s, (-20 * channel - 8 * release) * s, (22 + 16 * channel + 10 * release + swirlC * 12) * s],
+        leftLowerArm: [(-64 * channel - 10 * release) * s, (-22 * channel - 6 * release) * s, (-8 * channel) * s],
+        leftHand: [(-18 * channel - 34 * release) * s, -28 * channel * s, 10 * channel * s],
+        rightUpperArm: [(-56 * channel - 88 * release - swirl * 12) * s, (20 * channel + 8 * release) * s, (-22 - 16 * channel - 10 * release + swirlC * 12) * s],
+        rightLowerArm: [(-64 * channel - 10 * release) * s, (22 * channel + 6 * release) * s, (8 * channel) * s],
+        rightHand: [(-18 * channel - 34 * release) * s, 28 * channel * s, -10 * channel * s],
+        leftUpperLeg: [(-22 * channel - 34 * release) * s, 8 * s, 12 * s],
+        leftLowerLeg: [(32 * channel + 42 * release) * s, 0, 0],
+        leftFoot: [(-10 * channel - 12 * release) * s, 0, 0],
+        rightUpperLeg: [(16 * channel + 24 * release) * s, -8 * s, -12 * s],
+        rightLowerLeg: [(12 * channel + 6 * release) * s, 0, 0],
+        rightFoot: [(-16 * channel - 20 * release) * s, 0, 0],
       },
     }
   }
@@ -693,10 +914,12 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         leftLowerArm: [(-8 * aim) * s, 0, 0],
         rightUpperArm: [(-18 * aim - 4 * draw) * s, (-14 * aim - 10 * draw) * s, (-12 - 64 * aim + 14 * snap) * s],
         rightLowerArm: [(-44 * aim - 64 * draw + 24 * snap) * s, (-20 * aim - 22 * draw) * s, (-12 * aim) * s],
-        leftUpperLeg: [-14 * aim * s, 16 * aim * s, 12 * aim * s],
-        leftLowerLeg: [22 * aim * s, 0, 0],
-        rightUpperLeg: [14 * aim * s, -14 * aim * s, -12 * aim * s],
-        rightLowerLeg: [18 * aim * s, 0, 0],
+        leftUpperLeg: [-28 * aim * s, 16 * aim * s, 16 * aim * s],
+        leftLowerLeg: [36 * aim * s, 0, 0],
+        leftFoot: [-10 * aim * s, 0, 0],
+        rightUpperLeg: [24 * aim * s, -14 * aim * s, -16 * aim * s],
+        rightLowerLeg: [8 * aim * s, 0, 0],
+        rightFoot: [-22 * aim * s, 0, 0],
       },
     }
   }
@@ -712,15 +935,17 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         spine2: [(6 - recoil * 7) * s, 10 * s, 0],
         neck: [2 * s, 2 * s, -4 * s],
         head: [(-4 - recoil * 4) * s, 4 * s, -8 * s],
-        rightUpperArm: [(-82 - recoil * 18) * s, -10 * s, -8 * s],
-        rightLowerArm: [(-10 - recoil * 14) * s, -14 * s, 0],
+        rightUpperArm: [(-82 - recoil * 18) * s, 18 * s, 6 * s],
+        rightLowerArm: [(-10 - recoil * 14) * s, 12 * s, 0],
         rightHand: [(-recoil * 16) * s, 0, 0],
-        leftUpperArm: [(-74 - recoil * 16) * s, 24 * s, 14 * s],
-        leftLowerArm: [(-36 - recoil * 12) * s, 36 * s, 0],
-        leftUpperLeg: [-18 * s, 8 * s, 10 * s],
-        leftLowerLeg: [28 * s, 0, 0],
-        rightUpperLeg: [16 * s, -8 * s, -10 * s],
-        rightLowerLeg: [22 * s, 0, 0],
+        leftUpperArm: [(-76 - recoil * 16) * s, -24 * s, -8 * s],
+        leftLowerArm: [(-28 - recoil * 12) * s, -28 * s, 0],
+        leftUpperLeg: [-32 * s, 8 * s, 12 * s],
+        leftLowerLeg: [42 * s, 0, 0],
+        leftFoot: [-14 * s, 0, 0],
+        rightUpperLeg: [20 * s, -8 * s, -12 * s],
+        rightLowerLeg: [6 * s, 0, 0],
+        rightFoot: [-22 * s, 0, 0],
       },
     }
   }
@@ -759,11 +984,11 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         spine2: [(-7 * lift - 5 * gulp) * s, -4 * lift * s, 2 * lift * s],
         neck: [(-10 * lift - 8 * gulp) * s, 0, 0],
         head: [(-16 * lift - 12 * gulp) * s, 4 * lift * s, 4 * lift * s],
-        rightUpperArm: [(-64 * lift - 10 * gulp) * s, -22 * lift * s, (-12 - 14 * lift) * s],
-        rightLowerArm: [(-16 - 94 * lift - 10 * gulp) * s, -18 * lift * s, -12 * lift * s],
-        rightHand: [(18 * lift + 18 * gulp) * s, 0, 10 * lift * s],
-        leftUpperArm: [6 * lift * s, 10 * lift * s, (12 + 22 * lift) * s],
-        leftLowerArm: [(-14 - 12 * lift) * s, 28 * lift * s, -44 * lift * s],
+        rightUpperArm: [(-64 * lift - 10 * gulp) * s, 24 * lift * s, (-12 - 4 * lift) * s],
+        rightLowerArm: [(-16 - 90 * lift - 10 * gulp) * s, 18 * lift * s, 14 * lift * s],
+        rightHand: [(14 * lift + 14 * gulp) * s, 0, 8 * lift * s],
+        leftUpperArm: [8 * lift * s, -14 * lift * s, (12 + 24 * lift) * s],
+        leftLowerArm: [(-14 - 4 * lift) * s, -20 * lift * s, -68 * lift * s],
         leftUpperLeg: [-4 * s, 4 * s, 5 * s],
         leftLowerLeg: [8 * s, 0, 0],
         rightUpperLeg: [4 * s, -4 * s, -5 * s],
@@ -784,10 +1009,10 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         spine2: [(6 * holdBowl + 4 * scoop) * s, 4 * holdBowl * s, 0],
         neck: [(4 * holdBowl + 4 * scoop) * s, 0, 0],
         head: [(10 * holdBowl + 6 * scoop + chew * 6) * s, 4 * holdBowl * s, 0],
-        leftUpperArm: [-38 * holdBowl * s, 22 * holdBowl * s, (12 + 6 * holdBowl) * s],
-        leftLowerArm: [(-14 - 72 * holdBowl) * s, 30 * holdBowl * s, -8 * holdBowl * s],
-        rightUpperArm: [(-28 * holdBowl - 30 * scoop) * s, (-20 * holdBowl - 6 * scoop) * s, (-12 - 6 * holdBowl) * s],
-        rightLowerArm: [(-14 - 58 * holdBowl - 44 * scoop) * s, (-22 * holdBowl - 10 * scoop) * s, 10 * holdBowl * s],
+        leftUpperArm: [-42 * holdBowl * s, -26 * holdBowl * s, (10 + 2 * holdBowl) * s],
+        leftLowerArm: [(-14 - 70 * holdBowl) * s, -24 * holdBowl * s, -12 * holdBowl * s],
+        rightUpperArm: [(-28 * holdBowl - 30 * scoop) * s, (20 * holdBowl + 6 * scoop) * s, (-12 - 2 * holdBowl) * s],
+        rightLowerArm: [(-14 - 58 * holdBowl - 44 * scoop) * s, (18 * holdBowl + 6 * scoop) * s, 12 * holdBowl * s],
         leftUpperLeg: [-3 * s, 4 * s, 4 * s],
         leftLowerLeg: [6 * s, 0, 0],
         rightUpperLeg: [3 * s, -4 * s, -4 * s],
@@ -827,17 +1052,18 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
     return {
       hipsY: (-0.02 + Math.abs(sway) * 0.015) * s,
       hipsX: sway * 0.04 * s,
+      hands: { left: 'fist', right: uniformCurls(0.32 + 0.58 * Math.sin(p * 3)) },
       rotations: {
         hips: [-6 * s, (-14 + sway * 10) * s, (8 + sway * 6) * s],
         spine: [-4 * s, (8 - sway * 6) * s, (-6 - sway * 5) * s],
         spine2: [-6 * s, (12 - sway * 6) * s, (-8 - sway * 5) * s],
         neck: [-4 * s, 4 * s, (6 + sway * 4) * s],
         head: [(-10 + beckon * 4) * s, (8 + sway * 8) * s, (12 + sway * 6) * s],
-        leftUpperArm: [8 * s, 14 * s, 38 * s],
-        leftLowerArm: [-20 * s, 36 * s, -64 * s],
-        rightUpperArm: [(-58 + beckon * 8) * s, -14 * s, (-22 + sway * 6) * s],
-        rightLowerArm: [(-68 + beckon * 24) * s, -12 * s, -16 * s],
-        rightHand: [(-34 + beckon * 34) * s, 0, 0],
+        leftUpperArm: [10 * s, -16 * s, 38 * s],
+        leftLowerArm: [-18 * s, -22 * s, -76 * s],
+        rightUpperArm: [(-64 + beckon * 8) * s, 20 * s, (-14 + sway * 6) * s],
+        rightLowerArm: [(-68 + beckon * 24) * s, 14 * s, 10 * s],
+        rightHand: [(-20 + beckon * 24) * s, 48 * s, 0],
         leftUpperLeg: [-6 * s, 10 * s, 10 * s],
         leftLowerLeg: [12 * s, 0, 0],
         rightUpperLeg: [6 * s, -10 * s, -10 * s],
@@ -846,80 +1072,86 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
     }
   }
 
-  // --- Martial Arts Animations ---
+  // --- Martial Arts Animations (Full Athletic Footwork & Grounded Straight-Leg Extension!) ---
   if (id === 'punchCombo') {
-    const jab = bell(u, 0.28, 0.14)
-    const cross = bell(u, 0.64, 0.16)
+    const jab = bell(u, 0.28, 0.16)
+    const cross = bell(u, 0.64, 0.18)
     const bob = Math.sin(p * 2) * 0.025
     return {
-      hipsY: (-0.08 + bob - 0.03 * cross) * s,
-      hipsZ: (0.07 * jab + 0.12 * cross) * s,
+      hipsY: (-0.14 + bob - 0.04 * jab - 0.08 * cross) * s,
+      hipsZ: (0.12 * jab + 0.2 * cross) * s,
       rotations: {
-        hips: [10 * s, (-24 - 14 * jab + 44 * cross) * s, 0],
-        spine: [10 * s, (-10 - 12 * jab + 26 * cross) * s, 0],
-        spine2: [12 * s, (-12 - 18 * jab + 34 * cross) * s, 0],
-        neck: [6 * s, (16 + 18 * jab - 34 * cross) * s, 0],
-        head: [8 * s, (20 + 22 * jab - 42 * cross) * s, -6 * s],
-        leftUpperArm: [(-52 - 38 * jab + 10 * cross) * s, (22 - 10 * jab) * s, (22 - 6 * jab) * s],
-        leftLowerArm: [(-114 + 108 * jab - 6 * cross) * s, (16 - 16 * jab) * s, 0],
-        rightUpperArm: [(-46 + 8 * jab - 46 * cross) * s, (-18 + 10 * cross) * s, (-18 + 6 * cross) * s],
-        rightLowerArm: [(-122 + 116 * cross) * s, (-18 + 18 * cross) * s, 0],
-        leftUpperLeg: [(-20 - 8 * jab - 10 * cross) * s, 10 * s, 10 * s],
-        leftLowerLeg: [(34 + 10 * cross) * s, 0, 0],
-        rightUpperLeg: [(18 + 8 * cross) * s, -10 * s, -10 * s],
-        rightLowerLeg: [(28 + 8 * jab) * s, 0, 0],
+        hips: [(10 + 4 * cross) * s, (-28 - 16 * jab + 52 * cross) * s, 0],
+        spine: [10 * s, (-12 - 14 * jab + 30 * cross) * s, 0],
+        spine2: [12 * s, (-14 - 20 * jab + 38 * cross) * s, 0],
+        neck: [6 * s, (16 + 20 * jab - 38 * cross) * s, 0],
+        head: [8 * s, (20 + 24 * jab - 46 * cross) * s, -6 * s],
+        leftUpperArm: [(-54 - 36 * jab + 10 * cross) * s, (-20 + 10 * jab) * s, (16 - 4 * jab) * s],
+        leftLowerArm: [(-108 + 102 * jab - 6 * cross) * s, (-16 + 16 * jab) * s, (-10 + 10 * jab) * s],
+        rightUpperArm: [(-48 + 8 * jab - 44 * cross) * s, (22 - 12 * cross) * s, (-16 + 4 * cross) * s],
+        rightLowerArm: [(-116 + 110 * cross) * s, (18 - 18 * cross) * s, (10 - 10 * cross) * s],
+        // Ground-matched boxing footwork: deep front lunge + 100% straight driving back leg planted on floor!
+        leftUpperLeg: [(-44 - 16 * jab - 26 * cross) * s, 10 * s, 14 * s],
+        leftLowerLeg: [(50 + 16 * jab + 26 * cross) * s, 0, 0],
+        leftFoot: [(-16 - 2 * cross) * s, 0, 0],
+        rightUpperLeg: [(16 + 8 * jab + 12 * cross) * s, (-10 + 18 * cross) * s, -14 * s],
+        rightLowerLeg: [(4 - 2 * cross) * s, 0, 0],
+        rightFoot: [(-20 - 4 * cross) * s, 0, 0],
       },
     }
   }
 
   if (id === 'muayThai') {
-    const elbow = bell(u, 0.3, 0.16)
-    const knee = bell(u, 0.68, 0.18)
-    const rhythm = Math.sin(p * 2) * 0.02
+    const elbow = bell(u, 0.3, 0.18)
+    const knee = bell(u, 0.68, 0.2)
+    const rhythm = Math.sin(p * 2) * 0.025
     return {
-      hipsY: (-0.06 + rhythm + 0.08 * knee) * s,
-      hipsZ: (0.06 * elbow + 0.1 * knee) * s,
+      hipsY: (-0.11 + rhythm - 0.1 * elbow + 0.14 * knee) * s,
+      hipsZ: (0.12 * elbow + 0.16 * knee) * s,
       rotations: {
-        hips: [(4 + 4 * elbow - 18 * knee) * s, (-20 + 50 * elbow + 30 * knee) * s, 6 * knee * s],
-        spine: [(4 + 6 * elbow - 12 * knee) * s, (-8 + 26 * elbow) * s, (-6 * elbow - 4 * knee) * s],
-        spine2: [(6 + 6 * elbow - 12 * knee) * s, (-10 + 34 * elbow) * s, (-8 * elbow - 4 * knee) * s],
-        neck: [(2 - 4 * elbow + 8 * knee) * s, (14 - 32 * elbow - 16 * knee) * s, 0],
-        head: [(4 - 4 * elbow + 8 * knee) * s, (18 - 40 * elbow - 20 * knee) * s, 0],
-        leftUpperArm: [(-64 + 18 * elbow + 10 * knee) * s, 18 * s, 26 * s],
-        leftLowerArm: [(-88 - 20 * elbow + 6 * knee) * s, 16 * s, 6 * s],
-        rightUpperArm: [(-54 - 16 * elbow + 14 * knee) * s, (-16 - 12 * elbow) * s, (-24 - 52 * elbow) * s],
-        rightLowerArm: [(-106 - 20 * elbow + 28 * knee) * s, (-18 - 8 * elbow) * s, 22 * elbow * s],
-        leftUpperLeg: [(-28 - 8 * elbow + 32 * knee) * s, 10 * s, 10 * s],
-        leftLowerLeg: [(40 - 24 * knee) * s, 0, 0],
-        rightUpperLeg: [(14 + 10 * elbow - 116 * knee) * s, -8 * s, -8 * s],
-        rightLowerLeg: [(24 + 100 * knee) * s, 0, 0],
-        rightFoot: [(34 * knee) * s, 0, 0],
+        hips: [(6 + 6 * elbow - 22 * knee) * s, (-22 + 54 * elbow + 34 * knee) * s, 8 * knee * s],
+        spine: [(4 + 8 * elbow - 14 * knee) * s, (-8 + 28 * elbow) * s, (-6 * elbow - 4 * knee) * s],
+        spine2: [(6 + 8 * elbow - 14 * knee) * s, (-10 + 36 * elbow) * s, (-8 * elbow - 4 * knee) * s],
+        neck: [(2 - 4 * elbow + 10 * knee) * s, (14 - 34 * elbow - 18 * knee) * s, 0],
+        head: [(4 - 4 * elbow + 10 * knee) * s, (18 - 42 * elbow - 22 * knee) * s, 0],
+        leftUpperArm: [(-64 + 18 * elbow + 10 * knee) * s, -16 * s, 22 * s],
+        leftLowerArm: [(-88 - 20 * elbow + 6 * knee) * s, -14 * s, -6 * s],
+        rightUpperArm: [(-54 - 16 * elbow + 14 * knee) * s, (16 + 12 * elbow) * s, (-22 - 48 * elbow) * s],
+        rightLowerArm: [(-106 - 20 * elbow + 28 * knee) * s, (18 + 8 * elbow) * s, 22 * elbow * s],
+        // Grounded elbow lunge -> fully straight launch leg + explosive chest-high jumping knee drive!
+        leftUpperLeg: [(-36 - 26 * elbow + 60 * knee) * s, 10 * s, 12 * s],
+        leftLowerLeg: [(44 + 24 * elbow - 38 * knee) * s, 0, 0],
+        leftFoot: [(-14 - 4 * elbow + 40 * knee) * s, 0, 0],
+        rightUpperLeg: [(20 + 6 * elbow - 118 * knee) * s, -8 * s, -12 * s],
+        rightLowerLeg: [(6 - 2 * elbow + 122 * knee) * s, 0, 0],
+        rightFoot: [(-20 - 4 * elbow + 62 * knee) * s, 0, 0],
       },
     }
   }
 
   if (id === 'kungFu') {
-    // Flowing transition: Horse Stance twin thrust -> balanced Crane Wing spread -> Horse Stance
-    const crane = smoothstep(0.32, 0.5, u) * (1 - smoothstep(0.68, 0.88, u))
-    const thrust = bell(u, 0.22, 0.16)
+    // Flowing full-extension Kung Fu: ultra-deep wide Horse Stance -> tall full Crane Stance leg lift!
+    const crane = smoothstep(0.3, 0.5, u) * (1 - smoothstep(0.7, 0.9, u))
+    const thrust = bell(u, 0.2, 0.16)
     const horse = 1 - crane
     return {
-      hipsY: (-0.22 * horse + 0.02 * crane) * s,
+      hipsY: (-0.32 * horse + 0.04 * crane) * s,
       rotations: {
-        hips: [(8 * horse) * s, (-18 * crane + 14 * thrust) * s, 4 * crane * s],
+        hips: [(10 * horse) * s, (-18 * crane + 14 * thrust) * s, 5 * crane * s],
         spine: [(-4 * horse - 2 * crane) * s, (8 * crane - 6 * thrust) * s, -4 * crane * s],
         spine2: [(-4 * horse - 4 * crane) * s, (-10 * horse + 14 * crane - 12 * thrust) * s, -4 * crane * s],
         neck: [0, (6 * horse + 4 * crane) * s, 0],
         head: [0, (8 * horse + 8 * crane) * s, 0],
-        leftUpperArm: [(20 * horse - 12 * crane - 42 * thrust) * s, (12 * horse) * s, (24 * horse + 128 * crane) * s],
-        leftLowerArm: [(-92 * horse - 28 * crane + 46 * thrust) * s, 20 * horse * s, (-10 * horse - 34 * crane) * s],
-        rightUpperArm: [(-64 * horse - 24 * thrust - 18 * crane) * s, -8 * horse * s, (-12 * horse - 76 * crane) * s],
-        rightLowerArm: [(-34 * horse + 28 * thrust - 62 * crane) * s, -16 * crane * s, 22 * crane * s],
-        leftUpperLeg: [(-50 * horse - 8 * crane) * s, (26 * horse + 4 * crane) * s, (32 * horse + 2 * crane) * s],
-        leftLowerLeg: [(72 * horse + 16 * crane) * s, 0, 0],
-        rightUpperLeg: [(-50 * horse - 96 * crane) * s, (-26 * horse - 12 * crane) * s, (-32 * horse - 14 * crane) * s],
-        rightLowerLeg: [(72 * horse + 118 * crane) * s, 0, 0],
-        rightFoot: [(36 * crane) * s, 0, 0],
+        leftUpperArm: [(20 * horse - 12 * crane - 42 * thrust) * s, (-12 * horse) * s, (24 * horse + 118 * crane) * s],
+        leftLowerArm: [(-92 * horse - 22 * crane + 46 * thrust) * s, -18 * horse * s, (-10 * horse - 26 * crane) * s],
+        rightUpperArm: [(-64 * horse - 24 * thrust - 18 * crane) * s, 8 * horse * s, (-12 * horse - 76 * crane) * s],
+        rightLowerArm: [(-34 * horse + 28 * thrust - 46 * crane) * s, 12 * crane * s, -12 * crane * s],
+        leftUpperLeg: [(-68 * horse - 4 * crane) * s, (32 * horse + 4 * crane) * s, (40 * horse + 2 * crane) * s],
+        leftLowerLeg: [(98 * horse + 8 * crane) * s, 0, 0],
+        leftFoot: [(-26 * horse - 4 * crane) * s, 0, 0],
+        rightUpperLeg: [(-68 * horse - 112 * crane) * s, (-32 * horse - 14 * crane) * s, (-40 * horse - 18 * crane) * s],
+        rightLowerLeg: [(98 * horse + 128 * crane) * s, 0, 0],
+        rightFoot: [(-26 * horse + 42 * crane) * s, 0, 0],
       },
     }
   }
@@ -928,73 +1160,84 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
     const flow = Math.sin(p)
     const shift = Math.cos(p)
     return {
-      hipsY: (-0.17 + shift * 0.02) * s,
-      hipsX: flow * 0.09 * s,
+      hipsY: (-0.24 + shift * 0.03) * s,
+      hipsX: flow * 0.15 * s,
       rotations: {
-        hips: [6 * s, (-10 + flow * 24) * s, flow * 4 * s],
-        spine: [4 * s, flow * 12 * s, -flow * 3 * s],
-        spine2: [4 * s, flow * 16 * s, -flow * 3 * s],
-        neck: [-2 * s, -flow * 10 * s, 0],
-        head: [-2 * s, -flow * 14 * s, 0],
-        leftUpperArm: [(-50 - flow * 22) * s, (20 + shift * 14) * s, (22 + shift * 18) * s],
-        leftLowerArm: [(-58 + flow * 28) * s, (26 - shift * 12) * s, 10 * s],
-        leftHand: [-40 * s, 0, 8 * s],
-        rightUpperArm: [(-50 + flow * 22) * s, (-20 + shift * 14) * s, (-22 + shift * 18) * s],
-        rightLowerArm: [(-58 - flow * 28) * s, (-26 - shift * 12) * s, -10 * s],
-        rightHand: [-40 * s, 0, -8 * s],
-        leftUpperLeg: [(-36 - flow * 16) * s, 16 * s, 18 * s],
-        leftLowerLeg: [(52 + flow * 20) * s, 0, 0],
-        rightUpperLeg: [(-36 + flow * 16) * s, -16 * s, -18 * s],
-        rightLowerLeg: [(52 - flow * 20) * s, 0, 0],
+        hips: [8 * s, (-10 + flow * 28) * s, flow * 5 * s],
+        spine: [4 * s, flow * 14 * s, -flow * 4 * s],
+        spine2: [4 * s, flow * 18 * s, -flow * 4 * s],
+        neck: [-2 * s, -flow * 12 * s, 0],
+        head: [-2 * s, -flow * 16 * s, 0],
+        leftUpperArm: [(-50 - flow * 22) * s, (-16 - shift * 12) * s, (20 + shift * 18) * s],
+        leftLowerArm: [(-58 + flow * 28) * s, (-20 + shift * 10) * s, -8 * s],
+        leftHand: [-22 * s, -28 * s, 8 * s],
+        rightUpperArm: [(-50 + flow * 22) * s, (16 - shift * 12) * s, (-20 + shift * 18) * s],
+        rightLowerArm: [(-58 - flow * 28) * s, (20 + shift * 10) * s, 8 * s],
+        rightHand: [-22 * s, 28 * s, -8 * s],
+        // Full deep Tai Chi bow-stance transfer: deep front knee + straight trailing leg!
+        leftUpperLeg: [(-32 - flow * 36) * s, 18 * s, 24 * s],
+        leftLowerLeg: [(52 + flow * 42) * s, 0, 0],
+        leftFoot: [(-18 - flow * 12) * s, 0, 0],
+        rightUpperLeg: [(-32 + flow * 36) * s, -18 * s, -24 * s],
+        rightLowerLeg: [(52 - flow * 42) * s, 0, 0],
+        rightFoot: [(-18 + flow * 12) * s, 0, 0],
       },
     }
   }
 
   if (id === 'kickCombo') {
-    const chamber = bell(u, 0.34, 0.16)
-    const extend = bell(u, 0.52, 0.16)
+    const chamber = bell(u, 0.32, 0.16)
+    const extend = bell(u, 0.54, 0.2)
     const lift = Math.max(chamber, extend)
     return {
-      hipsY: (-0.06 * (1 - lift)) * s,
+      hipsY: (-0.08 * (1 - lift) + 0.03 * extend) * s,
       rotations: {
-        hips: [(4 * (1 - lift)) * s, (-16 + 52 * lift) * s, 22 * extend * s],
-        spine: [(4) * s, (-8 - 6 * lift) * s, 10 * extend * s],
-        spine2: [(6) * s, (-10 - 8 * lift) * s, 10 * extend * s],
-        neck: [0, (12 - 28 * lift) * s, -12 * extend * s],
-        head: [0, (16 - 38 * lift) * s, -18 * extend * s],
-        leftUpperArm: [-44 * s, 18 * s, 26 * s],
-        leftLowerArm: [-98 * s, 18 * s, 0],
-        rightUpperArm: [-36 * s, -16 * s, -30 * s],
-        rightLowerArm: [-96 * s, -16 * s, 0],
-        leftUpperLeg: [(-14 + 10 * lift) * s, (8 + 16 * lift) * s, 8 * s],
-        leftLowerLeg: [(22 - 14 * lift) * s, 0, 0],
-        rightUpperLeg: [(12 - 96 * chamber - 116 * extend + 90 * chamber * extend) * s, (-10 - 10 * extend) * s, (-8 - 34 * extend) * s],
-        rightLowerLeg: [(20 + 98 * chamber - 12 * extend) * s, 0, 0],
-        rightFoot: [(28 * lift) * s, 0, 0],
+        hips: [(4 * (1 - lift)) * s, (-18 + 60 * lift) * s, 32 * extend * s],
+        spine: [(4) * s, (-8 - 8 * lift) * s, 14 * extend * s],
+        spine2: [(6) * s, (-10 - 10 * lift) * s, 14 * extend * s],
+        neck: [0, (12 - 32 * lift) * s, -16 * extend * s],
+        head: [0, (16 - 42 * lift) * s, -22 * extend * s],
+        leftUpperArm: [-44 * s, -18 * s, 24 * s],
+        leftLowerArm: [-98 * s, -16 * s, 0],
+        rightUpperArm: [-36 * s, 16 * s, -28 * s],
+        rightLowerArm: [-96 * s, 16 * s, 0],
+        // Tall straight pivoted support leg + FULL straight high kick extension!
+        leftUpperLeg: [(-20 + 20 * lift) * s, (8 + 20 * lift) * s, 10 * s],
+        leftLowerLeg: [(26 - 20 * lift) * s, 0, 0],
+        leftFoot: [(-8 + 6 * lift) * s, 0, 0],
+        rightUpperLeg: [(16 - 108 * chamber - 134 * extend + 104 * chamber * extend) * s, (-10 - 16 * extend) * s, (-10 - 42 * extend) * s],
+        rightLowerLeg: [(6 + 114 * chamber - 2 * extend) * s, 0, 0],
+        rightFoot: [(-16 + 58 * lift) * s, 0, 0],
       },
     }
   }
 
   if (id === 'uppercutAnim') {
-    const dip = bell(u, 0.24, 0.18)
-    const punch = bell(u, 0.56, 0.2)
+    // Ground-matched full athletic Uppercut Strike:
+    // Dip loads deep front knee lunge with LONG STRAIGHT rear leg planted firmly on floor ->
+    // Punch drives both legs straight & tall with rear-foot ball pivot and rising uppercut!
+    const dip = bell(u, 0.26, 0.2)
+    const punch = bell(u, 0.6, 0.22)
     return {
-      hipsY: (-0.08 - 0.16 * dip + 0.04 * punch) * s,
-      hipsZ: (0.1 * punch) * s,
+      hipsY: (-0.14 - 0.12 * dip + 0.12 * punch) * s,
+      hipsZ: (-0.06 * dip + 0.16 * punch) * s,
       rotations: {
-        hips: [(10 + 12 * dip) * s, (-24 - 16 * dip + 56 * punch) * s, (-10 * punch) * s],
-        spine: [(10 + 10 * dip - 14 * punch) * s, (-10 - 12 * dip + 30 * punch) * s, (-8 * punch) * s],
-        spine2: [(12 + 12 * dip - 20 * punch) * s, (-12 - 14 * dip + 38 * punch) * s, (-10 * punch) * s],
-        neck: [(6 - 4 * punch) * s, (16 + 14 * dip - 36 * punch) * s, 4 * punch * s],
-        head: [(8 - 4 * punch) * s, (20 + 18 * dip - 44 * punch) * s, 6 * punch * s],
-        rightUpperArm: [(-44 + 42 * dip - 44 * punch) * s, -16 * s, (-18 - 10 * punch) * s],
-        rightLowerArm: [(-118 + 22 * dip + 20 * punch) * s, -16 * s, 14 * punch * s],
-        leftUpperArm: [-46 * s, 24 * s, 22 * s],
-        leftLowerArm: [-114 * s, 22 * s, 0],
-        leftUpperLeg: [(-20 - 24 * dip - 10 * punch) * s, 8 * s, 12 * s],
-        leftLowerLeg: [(34 + 34 * dip + 12 * punch) * s, 0, 0],
-        rightUpperLeg: [(16 - 14 * dip + 8 * punch) * s, -10 * s, -12 * s],
-        rightLowerLeg: [(26 + 34 * dip + 10 * punch) * s, 0, 0],
+        hips: [(10 + 8 * dip - 8 * punch) * s, (-28 - 18 * dip + 64 * punch) * s, (-12 * punch) * s],
+        spine: [(10 + 10 * dip - 18 * punch) * s, (-10 - 14 * dip + 34 * punch) * s, (-10 * punch) * s],
+        spine2: [(10 + 12 * dip - 22 * punch) * s, (-12 - 16 * dip + 42 * punch) * s, (-12 * punch) * s],
+        neck: [(6 - 8 * punch) * s, (16 + 16 * dip - 40 * punch) * s, 6 * punch * s],
+        head: [(8 - 8 * punch) * s, (20 + 20 * dip - 48 * punch) * s, 8 * punch * s],
+        rightUpperArm: [(-44 + 48 * dip - 54 * punch) * s, 18 * s, (-18 - 12 * punch) * s],
+        rightLowerArm: [(-118 + 26 * dip + 18 * punch) * s, 16 * s, 14 * punch * s],
+        leftUpperArm: [-46 * s, -22 * s, 20 * s],
+        leftLowerArm: [-112 * s, -18 * s, -8 * s],
+        // Front leg sweeps full range (-74° deep lunge -> -18° tall drive); rear leg stays 100% STRAIGHT & grounded!
+        leftUpperLeg: [(-44 - 30 * dip + 26 * punch) * s, 10 * s, 14 * s],
+        leftLowerLeg: [(50 + 24 * dip - 28 * punch) * s, 0, 0],
+        leftFoot: [(-16 - 2 * dip + 10 * punch) * s, 0, 0],
+        rightUpperLeg: [(16 + 4 * dip) * s, (-12 + 22 * punch) * s, -14 * s],
+        rightLowerLeg: [(4 + 2 * dip - 2 * punch) * s, 0, 0],
+        rightFoot: [(-20 - 10 * dip + 14 * punch) * s, 0, 0],
       },
     }
   }
@@ -1031,44 +1274,44 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
   if (id === 'squatAnim') {
     const down = 0.5 - 0.5 * Math.cos(p)
     return {
-      hipsY: (-0.34 * down) * s,
+      hipsY: (-0.42 * down) * s,
       rotations: {
-        hips: [(22 * down) * s, 0, 0],
-        spine: [(10 * down) * s, 0, 0],
-        spine2: [(6 * down) * s, 0, 0],
-        neck: [(-10 * down) * s, 0, 0],
-        head: [(-12 * down) * s, 0, 0],
-        leftUpperArm: [(-84 * down) * s, 8 * down * s, (10 + 4 * down) * s],
+        hips: [(24 * down) * s, 0, 0],
+        spine: [(12 * down) * s, 0, 0],
+        spine2: [(8 * down) * s, 0, 0],
+        neck: [(-12 * down) * s, 0, 0],
+        head: [(-14 * down) * s, 0, 0],
+        leftUpperArm: [(-86 * down) * s, -8 * down * s, (10 + 4 * down) * s],
         leftLowerArm: [(-12) * s, 0, 0],
-        rightUpperArm: [(-84 * down) * s, -8 * down * s, (-10 - 4 * down) * s],
+        rightUpperArm: [(-86 * down) * s, 8 * down * s, (-10 - 4 * down) * s],
         rightLowerArm: [(-12) * s, 0, 0],
-        leftUpperLeg: [(-84 * down) * s, 12 * down * s, (4 + 10 * down) * s],
-        leftLowerLeg: [(100 * down) * s, 0, 0],
-        leftFoot: [(-20 * down) * s, 0, 0],
-        rightUpperLeg: [(-84 * down) * s, -12 * down * s, (-4 - 10 * down) * s],
-        rightLowerLeg: [(100 * down) * s, 0, 0],
-        rightFoot: [(-20 * down) * s, 0, 0],
+        leftUpperLeg: [(-96 * down) * s, 14 * down * s, (6 + 12 * down) * s],
+        leftLowerLeg: [(118 * down) * s, 0, 0],
+        leftFoot: [(-24 * down) * s, 0, 0],
+        rightUpperLeg: [(-96 * down) * s, -14 * down * s, (-6 - 12 * down) * s],
+        rightLowerLeg: [(118 * down) * s, 0, 0],
+        rightFoot: [(-24 * down) * s, 0, 0],
       },
     }
   }
 
   if (id === 'jumpingJacks') {
     const spread = 0.5 - 0.5 * Math.cos(p)
-    const hop = Math.abs(Math.sin(p)) * 0.14
+    const hop = Math.abs(Math.sin(p)) * 0.2
     return {
-      hipsY: (hop - 0.03 * (1 - Math.abs(Math.sin(p)))) * s,
+      hipsY: (hop - 0.04 * (1 - Math.abs(Math.sin(p)))) * s,
       rotations: {
         hips: [0, 0, 0],
         spine: [(-4 * spread) * s, 0, 0],
         spine2: [(-4 * spread) * s, 0, 0],
-        leftUpperArm: [(-10 * spread) * s, 0, (10 + 148 * spread) * s],
+        leftUpperArm: [(-10 * spread) * s, 0, (10 + 152 * spread) * s],
         leftLowerArm: [(-14 * (1 - spread)) * s, 0, (-12 * spread) * s],
-        rightUpperArm: [(-10 * spread) * s, 0, (-10 - 148 * spread) * s],
+        rightUpperArm: [(-10 * spread) * s, 0, (-10 - 152 * spread) * s],
         rightLowerArm: [(-14 * (1 - spread)) * s, 0, (12 * spread) * s],
-        leftUpperLeg: [(-8 * hop * 6) * s, 6 * spread * s, (2 + 24 * spread) * s],
-        leftLowerLeg: [(12 + 12 * (1 - spread)) * s, 0, 0],
-        rightUpperLeg: [(-8 * hop * 6) * s, -6 * spread * s, (-2 - 24 * spread) * s],
-        rightLowerLeg: [(12 + 12 * (1 - spread)) * s, 0, 0],
+        leftUpperLeg: [(-8 * hop * 4) * s, 8 * spread * s, (2 + 34 * spread) * s],
+        leftLowerLeg: [(12 + 16 * (1 - spread)) * s, 0, 0],
+        rightUpperLeg: [(-8 * hop * 4) * s, -8 * spread * s, (-2 - 34 * spread) * s],
+        rightLowerLeg: [(12 + 16 * (1 - spread)) * s, 0, 0],
       },
     }
   }
@@ -1083,14 +1326,14 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         spine2: [(2 + 38 * crunch) * s, 0, 0],
         neck: [(4 + 14 * crunch) * s, 0, 0],
         head: [(6 + 16 * crunch) * s, 0, 0],
-        leftUpperArm: [-90, 0, 56],
-        leftLowerArm: [-112, 24, -22],
-        rightUpperArm: [-90, 0, -56],
-        rightLowerArm: [-112, -24, 22],
-        leftUpperLeg: [-68, 0, 6],
-        leftLowerLeg: [112, 0, 0],
-        rightUpperLeg: [-68, 0, -6],
-        rightLowerLeg: [112, 0, 0],
+        leftUpperArm: [-72, -12, 48],
+        leftLowerArm: [-104, -18, -28],
+        rightUpperArm: [-72, 12, -48],
+        rightLowerArm: [-104, 18, 28],
+        leftUpperLeg: [-22, 0, 6],
+        leftLowerLeg: [62, 0, 0],
+        rightUpperLeg: [-22, 0, -6],
+        rightLowerLeg: [62, 0, 0],
       },
     }
   }
@@ -1098,22 +1341,24 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
   if (id === 'warmUpJog') {
     const liftL = Math.max(0, Math.sin(p))
     const liftR = Math.max(0, -Math.sin(p))
-    const bounce = Math.abs(Math.sin(p)) * 0.09 - 0.03
+    const bounce = Math.abs(Math.sin(p)) * 0.12 - 0.04
     return {
       hipsY: bounce * s,
       rotations: {
-        hips: [6 * s, Math.sin(p) * -10 * s, Math.sin(p) * 5 * s],
+        hips: [6 * s, Math.sin(p) * -12 * s, Math.sin(p) * 6 * s],
         spine: [6 * s, Math.sin(p) * 8 * s, 0],
         spine2: [6 * s, Math.sin(p) * 10 * s, 0],
         head: [-4 * s, 0, 0],
-        leftUpperArm: [(-12 - Math.sin(p) * 48) * s, 0, 14 * s],
-        leftLowerArm: [(-86 - Math.sin(p) * 16) * s, 0, 0],
-        rightUpperArm: [(-12 + Math.sin(p) * 48) * s, 0, -14 * s],
-        rightLowerArm: [(-86 + Math.sin(p) * 16) * s, 0, 0],
-        leftUpperLeg: [(10 - liftL * 92) * s, 0, 5 * s],
-        leftLowerLeg: [(14 + liftL * 96) * s, 0, 0],
-        rightUpperLeg: [(10 - liftR * 92) * s, 0, -5 * s],
-        rightLowerLeg: [(14 + liftR * 96) * s, 0, 0],
+        leftUpperArm: [(-12 - Math.sin(p) * 56) * s, 0, 14 * s],
+        leftLowerArm: [(-88 - Math.sin(p) * 18) * s, 0, 0],
+        rightUpperArm: [(-12 + Math.sin(p) * 56) * s, 0, -14 * s],
+        rightLowerArm: [(-88 + Math.sin(p) * 18) * s, 0, 0],
+        leftUpperLeg: [(16 - liftL * 116) * s, 0, 6 * s],
+        leftLowerLeg: [(12 + liftL * 116) * s, 0, 0],
+        leftFoot: [(liftL * 32) * s, 0, 0],
+        rightUpperLeg: [(16 - liftR * 116) * s, 0, -6 * s],
+        rightLowerLeg: [(12 + liftR * 116) * s, 0, 0],
+        rightFoot: [(liftR * 32) * s, 0, 0],
       },
     }
   }
@@ -1175,6 +1420,26 @@ export function generateCharacterAnimation(
   const restWorld = computeRestWorldQuaternions(bones, initial)
   const flipFacing = model.vrm?.version === '0.x'
   const hipHeight = measureHipHeight(bones, canonMap)
+  const tPoseArm = isTPoseRestArms(bones, canonMap)
+
+  const defaultHandsForAnim = (animId: CharacterAnimId): FramePose['hands'] => {
+    if (['run', 'punchCombo', 'muayThai', 'kickCombo', 'uppercutAnim', 'angry', 'warmUpJog'].includes(animId))
+      return 'fist'
+    if (['slash', 'swordDance', 'bowShoot', 'swapWeapon', 'drink', 'eat'].includes(animId))
+      return 'grip'
+    if (animId === 'gunShoot') return { left: 'grip', right: 'point' }
+    if (['wave', 'castSpell', 'taiChi', 'cheer', 'jumpingJacks', 'pushUpAnim', 'meditate', 'surprised', 'kungFu'].includes(animId))
+      return 'open'
+    if (animId === 'victory') return 'peace'
+    return 'relax'
+  }
+  const fallbackHands = defaultHandsForAnim(id)
+  const isFingerCanon = (c: CanonicalBone) =>
+    c.includes('HandThumb') ||
+    c.includes('HandIndex') ||
+    c.includes('HandMiddle') ||
+    c.includes('HandRing') ||
+    c.includes('HandPinky')
 
   const duration = Math.max(0.2, options.duration ?? spec.defaultDuration)
   const intensity = T.MathUtils.clamp(options.intensity ?? 1, 0.2, 2)
@@ -1237,9 +1502,17 @@ export function generateCharacterAnimation(
       }
   const wrapU = (val: number) => ((val % 1) + 1) % 1
   const sampleBoneAngles = (canon: CanonicalBone, uBase: number): Angles | undefined => {
-    const lag = PHASE_LAG[canon] ?? 0
+    const lag = PHASE_LAG[canon] ?? (isFingerCanon(canon) ? 0.072 : 0)
     const uSample = lag ? wrapU(uBase - lag) : uBase
     const fr = sampleAnimFrame(id, uSample, intensity)
+    if (isFingerCanon(canon)) {
+      const explicit = fr.rotations[canon]
+      if (explicit) return explicit
+      const handSpec = fr.hands ?? fallbackHands
+      if (!handSpec) return undefined
+      const handRots = buildBothHandsCanonicalRotations(handSpec, tPoseArm)
+      return handRots[canon]
+    }
     const base =
       fr.rotations[canon] ??
       (canon === 'spine1' && !fr.rotations.spine1 && fr.rotations.spine2

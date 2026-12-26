@@ -110,10 +110,43 @@ export function humanoid(m: Model): Joint[] {
   }
   const animeGender = animeFantasyGender(m)
   if (animeGender) {
-    // Exact anatomical landmarks of the built-in AAA Anime Fantasy Male & Female characters (meters, Y-up).
+    // Exact anatomical landmarks of the built-in AAA Anime Fantasy Male & Female characters (meters, Y-up),
+    // including full 30-bone articulated 5-finger hands (Thumb/Index/Middle/Ring/Pinky × 3 phalanges × L/R).
     const place = (name: string, parent: number, x: number, y: number, z: number) =>
       joints.push({ name, parent, point: [x, y, z] }) - 1
-    if (animeGender === 'female') {
+    const female = animeGender === 'female'
+    const hs = female ? 0.9 : 1.06
+    const handX = female ? 0.288 : 0.348
+    const handY = female ? 0.858 : 0.905
+    const handZ = 0.014
+    const handMatL = new T.Matrix4()
+      .makeRotationFromEuler(new T.Euler(0.04, 0, -0.22))
+      .setPosition(handX, handY, handZ)
+
+    const addFingers = (handIdx: number, side: '_L' | '_R', s: number) => {
+      const toWorld = (lx: number, ly: number, lz: number): [number, number, number] => {
+        const pt = new T.Vector3(lx * hs, ly * hs, lz * hs).applyMatrix4(handMatL)
+        return [s < 0 ? -pt.x : pt.x, pt.y, pt.z]
+      }
+      // Opposable thumb (3 phalanges)
+      const t1 = place('Thumb1' + side, handIdx, ...toWorld(-0.005, -0.02, 0.025))
+      const t2 = place('Thumb2' + side, t1, ...toWorld(-0.012, -0.044, 0.042))
+      place('Thumb3' + side, t2, ...toWorld(-0.0165, -0.066, 0.055))
+      // 4 fingers (Index, Middle, Ring, Pinky — 3 phalanges each matching scripts/anime-aaa.mjs!)
+      const specs: [string, number, number, number, number][] = [
+        ['Index', 0.0265, -0.063, 0.03, 0.021],
+        ['Middle', 0.009, -0.066, 0.033, 0.023],
+        ['Ring', -0.009, -0.064, 0.03, 0.021],
+        ['Pinky', -0.026, -0.058, 0.024, 0.017],
+      ]
+      for (const [fname, z, y0, l1, l2] of specs) {
+        const f1 = place(fname + '1' + side, handIdx, ...toWorld(0, y0, z))
+        const f2 = place(fname + '2' + side, f1, ...toWorld(-0.0012, y0 - l1, z))
+        place(fname + '3' + side, f2, ...toWorld(-0.0034, y0 - l1 - l2, z))
+      }
+    }
+
+    if (female) {
       place('Hips', -1, 0, 0.87, 0)
       place('Spine', 0, 0, 1.0, 0)
       place('Chest', 1, 0, 1.18, 0.004)
@@ -123,7 +156,8 @@ export function humanoid(m: Model): Joint[] {
         const side = s < 0 ? '_R' : '_L'
         const upper = place('UpperArm' + side, 2, s * 0.148, 1.298, -0.008)
         const lower = place('LowerArm' + side, upper, s * 0.222, 1.072, -0.012)
-        place('Hand' + side, lower, s * 0.288, 0.858, 0.014)
+        const hand = place('Hand' + side, lower, s * handX, handY, handZ)
+        addFingers(hand, side, s)
         const thigh = place('UpperLeg' + side, 0, s * 0.084, 0.835, 0)
         const knee = place('LowerLeg' + side, thigh, s * 0.088, 0.46, 0.014)
         place('Foot' + side, knee, s * 0.09, 0.072, 0.005)
@@ -138,7 +172,8 @@ export function humanoid(m: Model): Joint[] {
         const side = s < 0 ? '_R' : '_L'
         const upper = place('UpperArm' + side, 2, s * 0.19, 1.4, -0.008)
         const lower = place('LowerArm' + side, upper, s * 0.275, 1.145, -0.014)
-        place('Hand' + side, lower, s * 0.348, 0.905, 0.016)
+        const hand = place('Hand' + side, lower, s * handX, handY, handZ)
+        addFingers(hand, side, s)
         const thigh = place('UpperLeg' + side, 0, s * 0.092, 0.9, 0)
         const knee = place('LowerLeg' + side, thigh, s * 0.1, 0.495, 0.015)
         place('Foot' + side, knee, s * 0.105, 0.078, 0.005)
@@ -333,7 +368,9 @@ function weightFunction(joints: Joint[], lookup: ReturnType<typeof buildJointLoo
   })
   joints.forEach(({ name, parent }, i) => {
     if (segments[i].length) return
-    const v = parent < 0 ? new T.Vector3() : points[i].clone().sub(points[parent]).multiplyScalar(0.35)
+    const isFingerTip = /(?:thumb|index|middle|ring|pinky|little).*3/i.test(name)
+    const ext = isFingerTip ? 0.85 : 0.35
+    const v = parent < 0 ? new T.Vector3() : points[i].clone().sub(points[parent]).multiplyScalar(ext)
     const canon = detectCanonicalBone(name)
     if (canon === 'leftFoot' || canon === 'rightFoot' || name.startsWith('Foot_'))
       v.set(0, -0.03 * scale, 0.1 * scale)
@@ -353,15 +390,25 @@ function weightFunction(joints: Joint[], lookup: ReturnType<typeof buildJointLoo
   const armBones = new Set<number>()
   const leftLimbBones = new Set<number>()
   const rightLimbBones = new Set<number>()
-  for (const role of ['UpperArm_L', 'LowerArm_L', 'Hand_L', 'UpperArm_R', 'LowerArm_R', 'Hand_R']) {
+  const fingerRoles = (side: '_L' | '_R') => [
+    'Thumb1' + side, 'Thumb2' + side, 'Thumb3' + side,
+    'Index1' + side, 'Index2' + side, 'Index3' + side,
+    'Middle1' + side, 'Middle2' + side, 'Middle3' + side,
+    'Ring1' + side, 'Ring2' + side, 'Ring3' + side,
+    'Pinky1' + side, 'Pinky2' + side, 'Pinky3' + side,
+  ]
+  for (const role of [
+    'UpperArm_L', 'LowerArm_L', 'Hand_L', ...fingerRoles('_L'),
+    'UpperArm_R', 'LowerArm_R', 'Hand_R', ...fingerRoles('_R'),
+  ]) {
     const idx = lookup.resolve(role)
     if (idx !== undefined) armBones.add(idx)
   }
-  for (const role of ['UpperArm_L', 'LowerArm_L', 'Hand_L', 'UpperLeg_L', 'LowerLeg_L', 'Foot_L']) {
+  for (const role of ['UpperArm_L', 'LowerArm_L', 'Hand_L', ...fingerRoles('_L'), 'UpperLeg_L', 'LowerLeg_L', 'Foot_L']) {
     const idx = lookup.resolve(role)
     if (idx !== undefined) leftLimbBones.add(idx)
   }
-  for (const role of ['UpperArm_R', 'LowerArm_R', 'Hand_R', 'UpperLeg_R', 'LowerLeg_R', 'Foot_R']) {
+  for (const role of ['UpperArm_R', 'LowerArm_R', 'Hand_R', ...fingerRoles('_R'), 'UpperLeg_R', 'LowerLeg_R', 'Foot_R']) {
     const idx = lookup.resolve(role)
     if (idx !== undefined) rightLimbBones.add(idx)
   }
@@ -374,7 +421,9 @@ function weightFunction(joints: Joint[], lookup: ReturnType<typeof buildJointLoo
     indices: Uint16Array,
     weights: Float32Array,
     allowed?: Set<number> | null,
+    softOverride?: number,
   ) => {
+    const sVal = softOverride ?? soft
     best.fill(Infinity)
     bone.fill(0)
     const inRibcage =
@@ -413,7 +462,7 @@ function weightFunction(joints: Joint[], lookup: ReturnType<typeof buildJointLoo
     let sum = 0
     for (let k = 0; k < 4; k++) {
       if (!Number.isFinite(best[k])) continue
-      const v = ((best[0] + soft) / (best[k] + soft)) ** 2
+      const v = ((best[0] + sVal) / (best[k] + sVal)) ** 2
       if (v < 0.002) continue
       indices[start + k] = bone[k]
       weights[start + k] = v
@@ -429,7 +478,8 @@ function weightFunction(joints: Joint[], lookup: ReturnType<typeof buildJointLoo
 }
 
 type ExplicitSkin = { bones: number[]; weights: number[] }
-type VertexSkinPlan = Set<number> | ExplicitSkin | null
+type MaskedSkin = { allowed: Set<number>; soft?: number }
+type VertexSkinPlan = Set<number> | ExplicitSkin | MaskedSkin | null
 
 function smoothstep(e0: number, e1: number, x: number): number {
   const denom = e1 - e0
@@ -595,7 +645,49 @@ function computeHumanoidVertexMasks(
     return best
   }
 
-  const shellKind = new Map<number, 'pelvis' | 'skirt' | Set<number> | null>()
+  const fingerChains = (side: '_L' | '_R', handIdx: number | undefined) => {
+    if (handIdx === undefined) return []
+    const out: { ids: number[]; set: Set<number> }[] = []
+    for (const f of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']) {
+      const ids = [1, 2, 3]
+        .map((n) => lookup.resolve(f + n + side))
+        .filter((x): x is number => x !== undefined)
+      if (ids.length) out.push({ ids, set: new Set([handIdx, ...ids]) })
+    }
+    return out
+  }
+  const leftFingers = fingerChains('_L', handL)
+  const rightFingers = fingerChains('_R', handR)
+  const fingerSoft = Math.max(0.006, shHalf * 0.036) ** 2
+
+  const classifyHandShell = (
+    b: { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number },
+    mx: number,
+    my: number,
+    mz: number,
+    handIdx: number | undefined,
+    fallback: Set<number>,
+    chains: { ids: number[]; set: Set<number> }[],
+  ): Set<number> | MaskedSkin => {
+    if (!chains.length || handIdx === undefined) return fallback
+    const hp = joints[handIdx].point
+    // Wrist cuff and sculpted palm span behind handZ and start up near wrist height;
+    // individual fingers start below knuckles (maxY < handY - 0.012) and thumb sits strictly in front (+Z).
+    const isWristOrPalm = b.maxY > hp[1] - 0.012 && b.minZ < hp[2] - 0.01
+    if (isWristOrPalm) return fallback
+    let bestChain = chains[0]
+    let bestD = Infinity
+    for (const ch of chains) {
+      const d = distSqToRoles(mx, my, mz, ch.ids)
+      if (d < bestD) {
+        bestD = d
+        bestChain = ch
+      }
+    }
+    return { allowed: bestChain.set, soft: fingerSoft }
+  }
+
+  const shellKind = new Map<number, 'pelvis' | 'skirt' | Set<number> | MaskedSkin | null>()
   const sideOverlap = Math.max(0.018, shHalf * 0.14)
   const sideReach = Math.max(0.055, shHalf * 0.42)
   for (const [rootId, b] of shellBox) {
@@ -608,7 +700,12 @@ function computeHumanoidVertexMasks(
       const dArm = distSqToRoles(mx, my, mz, [shL, elbL, handL])
       const dLeg = distSqToRoles(mx, my, mz, [legL, kneeL, footL])
       if (dArm < dLeg) {
-        shellKind.set(rootId, b.maxY < elbY - shHalf * 0.35 ? HAND_L_SET : ARM_L_SET)
+        shellKind.set(
+          rootId,
+          b.maxY < elbY - shHalf * 0.35
+            ? classifyHandShell(b, mx, my, mz, handL, HAND_L_SET, leftFingers)
+            : ARM_L_SET,
+        )
       } else {
         shellKind.set(rootId, b.maxY < footY + shHalf * 0.55 ? FOOT_L_SET : LEG_L_SET)
       }
@@ -616,7 +713,12 @@ function computeHumanoidVertexMasks(
       const dArm = distSqToRoles(mx, my, mz, [shR, elbR, handR])
       const dLeg = distSqToRoles(mx, my, mz, [legR, kneeR, footR])
       if (dArm < dLeg) {
-        shellKind.set(rootId, b.maxY < elbY - shHalf * 0.35 ? HAND_R_SET : ARM_R_SET)
+        shellKind.set(
+          rootId,
+          b.maxY < elbY - shHalf * 0.35
+            ? classifyHandShell(b, mx, my, mz, handR, HAND_R_SET, rightFingers)
+            : ARM_R_SET,
+        )
       } else {
         shellKind.set(rootId, b.maxY < footY + shHalf * 0.55 ? FOOT_R_SET : LEG_R_SET)
       }
@@ -756,11 +858,20 @@ function bindGeometry(
       weights[i * 4] = 1
     } else {
       const plan = vertexMasks?.[srcIdx] ?? null
-      if (plan && !(plan instanceof Set)) {
+      if (plan && 'bones' in plan) {
         for (let k = 0; k < plan.bones.length && k < 4; k++) {
           joints[i * 4 + k] = plan.bones[k]
           weights[i * 4 + k] = plan.weights[k]
         }
+      } else if (plan && 'allowed' in plan) {
+        smooth(
+          pt.fromBufferAttribute(pos, srcIdx).applyMatrix4(world),
+          i * 4,
+          joints,
+          weights,
+          plan.allowed,
+          plan.soft,
+        )
       } else {
         smooth(
           pt.fromBufferAttribute(pos, srcIdx).applyMatrix4(world),

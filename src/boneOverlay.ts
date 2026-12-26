@@ -163,9 +163,12 @@ export function drawBones(
     else segment(ctx, q, p, false)
   }
   if (highlighted) segment(ctx, ...highlighted, true)
+  const isFinger = (i: number) => /thumb|index|middle|ring|pinky|little/i.test(bones[i]?.name || '')
   visible.sort((a, b) => b.depth - a.depth || b.index - a.index)
   const radius = visible.length > 100 ? 2.8 : 3.7
-  for (const p of visible) if (p.index !== active) jointDot(ctx, p, false, radius)
-  if (points[active]?.onScreen) jointDot(ctx, points[active]!, true, radius)
+  for (const p of visible) {
+    if (p.index !== active) jointDot(ctx, p, false, isFinger(p.index) ? 1.8 : radius)
+  }
+  if (points[active]?.onScreen) jointDot(ctx, points[active]!, true, isFinger(active) ? 2.8 : radius)
   ctx.restore()
 }

@@ -386,6 +386,7 @@ export function Timeline({
         <div className="tlPresetMenu">
           {(
             [
+              ['dance', t('เต้น / Audition', 'Dance / Audition')],
               ['motion', t('การเคลื่อนไหว', 'Motion')],
               ['mmo', t('MMO / สกิล', 'MMO & RPG')],
               ['martial', t('ศิลปะต่อสู้', 'Martial Arts')],

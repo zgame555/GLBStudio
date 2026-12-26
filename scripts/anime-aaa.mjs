@@ -1090,10 +1090,10 @@ function generateCharacter(gender) {
           { p: [0.23, 1.046, -0.01], rx: 0.029 + pad, rz: 0.029 + pad },
           { p: [0.241, 1.012, -0.006], rx: 0.0285 + pad, rz: 0.028 + pad },
           { p: [0.256, 0.964, 0.0], rx: 0.027 + pad, rz: 0.026 + pad },
-          { p: [0.273, 0.908, 0.007], rx: 0.0235 + pad, rz: 0.022 + pad },
-          { p: [0.283, 0.876, 0.012], rx: 0.0215 + pad, rz: 0.0195 + pad },
-          { p: [0.288, 0.858, 0.014], rx: 0.021 + pad, rz: 0.0185 + pad },
-          { p: [0.294, 0.838, 0.017], rx: 0.02 + pad, rz: 0.0155 + pad },
+          { p: [0.273, 0.908, 0.007], rx: 0.0215 + pad, rz: 0.023 + pad },
+          { p: [0.283, 0.876, 0.012], rx: 0.018 + pad, rz: 0.022 + pad },
+          { p: [0.288, 0.858, 0.014], rx: 0.0155 + pad, rz: 0.0215 + pad },
+          { p: [0.293, 0.838, 0.016], rx: 0.0135 + pad, rz: 0.023 + pad },
         ]
       : [
           { p: [0.118, 1.345, -0.006], rx: 0.03 + pad * 0.35, rz: 0.03 + pad * 0.35 },
@@ -1106,11 +1106,11 @@ function generateCharacter(gender) {
           { p: [0.275, 1.145, -0.014], rx: 0.0395 + pad, rz: 0.0395 + pad },
           { p: [0.285, 1.116, -0.011], rx: 0.0395 + pad, rz: 0.039 + pad },
           { p: [0.298, 1.076, -0.006], rx: 0.039 + pad, rz: 0.0385 + pad },
-          { p: [0.314, 1.022, 0.001], rx: 0.037 + pad, rz: 0.036 + pad },
-          { p: [0.332, 0.96, 0.009], rx: 0.032 + pad, rz: 0.03 + pad },
-          { p: [0.343, 0.924, 0.014], rx: 0.0285 + pad, rz: 0.026 + pad },
-          { p: [0.348, 0.904, 0.016], rx: 0.0275 + pad, rz: 0.0245 + pad },
-          { p: [0.354, 0.882, 0.019], rx: 0.026 + pad, rz: 0.02 + pad },
+          { p: [0.314, 1.022, 0.001], rx: 0.036 + pad, rz: 0.0365 + pad },
+          { p: [0.332, 0.96, 0.009], rx: 0.029 + pad, rz: 0.0315 + pad },
+          { p: [0.343, 0.924, 0.014], rx: 0.0235 + pad, rz: 0.0285 + pad },
+          { p: [0.348, 0.904, 0.016], rx: 0.02 + pad, rz: 0.027 + pad },
+          { p: [0.353, 0.882, 0.018], rx: 0.017 + pad, rz: 0.0285 + pad },
         ]
 
   // Dense-joint leg tubes: rounded hip dome + 5 tight knee loops + 4 smooth ankle loops (zero straw-pinch!)
@@ -1157,33 +1157,67 @@ function generateCharacter(gender) {
           { p: [0.105, 0.03, 0.003], rx: 0.032 + pad, rz: 0.035 + pad },
         ]
 
-  // Shared hand+fingers+thumb sculpt used by BOTH Body (pad=0) and Gloves (pad>0) -> zero finger/thumb clipping!
-  function sculptHand(palmMat, fingerMat, pad = 0, extraTip = 0) {
-    const hs = female ? 0.92 : 1.08
-    place([D.handX, D.handY, 0.014], [0.1, 0, -0.24], () => {
-      // Smooth tapered wrist-to-palm bridge
-      smoothOrb(palmMat, 0.002, -0.022 * hs, 0.004, 0.024 * hs + pad, 0.038 * hs + pad, 0.015 * hs + pad, 2)
-      // Sculpted finger pad (4 rings for soft curve)
-      smoothTube(
-        fingerMat,
+  // Shared articulated 5-finger hand sculpt (palm facing inward -X, thumb front +Z,
+  // Index->Middle->Ring->Pinky front-to-back along Z) used by BOTH Body (pad=0) and Gloves!
+  // Matches the exact 30-finger-bone rig in src/rig.ts so every finger curls/opens cleanly!
+  function sculptHand(palmMat, fingerMat, palmPad = 0, fingerPad = 0, extraTip = 0) {
+    const hs = female ? 0.9 : 1.06
+    place([D.handX, D.handY, 0.014], [0.04, 0, -0.22], () => {
+      // Sculpted anatomical palm (thin in X so palm faces inward toward body, wide in Z along knuckles)
+      sculptLathe(
+        palmMat,
         [
-          { p: [0.003, -0.04 * hs, 0.005], rx: 0.022 * hs + pad, rz: 0.012 * hs + pad },
-          { p: [0.003, -0.062 * hs, 0.009], rx: 0.0215 * hs + pad, rz: 0.0115 * hs + pad },
-          { p: [0.002, -0.084 * hs - extraTip * 0.5, 0.014], rx: 0.0195 * hs + pad, rz: 0.01 * hs + pad },
-          { p: [0.0, -0.108 * hs - extraTip, 0.021], rx: 0.015 * hs + pad * 0.85, rz: 0.0075 * hs + pad * 0.85 },
+          { y: -0.068 * hs - palmPad * 0.4, rx: 0.0095 * hs + palmPad, rz: 0.031 * hs + palmPad },
+          { y: -0.06 * hs, rx: 0.0125 * hs + palmPad, rz: 0.036 * hs + palmPad },
+          { y: -0.042 * hs, rx: 0.0135 * hs + palmPad, rz: 0.0365 * hs + palmPad },
+          { y: -0.022 * hs, rx: 0.0145 * hs + palmPad, rz: 0.031 * hs + palmPad },
+          { y: -0.004 * hs, rx: 0.0155 * hs + palmPad, rz: 0.0245 * hs + palmPad },
+          { y: 0.012 * hs, rx: 0.0145 * hs + palmPad, rz: 0.0215 * hs + palmPad },
         ],
-        14,
-        true,
-        true,
+        20,
       )
-      // Natural thumb starting directly inside palm base (enclosed identically by Gloves!)
+      // 4 distinct articulated fingers (each is its own smooth tube with 7 rings across MCP/PIP/DIP)
+      const fingers = [
+        { z: 0.0265, y0: -0.063, len: [0.03, 0.021, 0.017], r: [0.0064, 0.0058, 0.0052, 0.0042] }, // Index
+        { z: 0.009, y0: -0.066, len: [0.033, 0.023, 0.018], r: [0.0066, 0.006, 0.0054, 0.0044] }, // Middle
+        { z: -0.009, y0: -0.064, len: [0.03, 0.021, 0.017], r: [0.0062, 0.0056, 0.005, 0.0041] }, // Ring
+        { z: -0.026, y0: -0.058, len: [0.024, 0.017, 0.014], r: [0.0055, 0.0049, 0.0044, 0.0036] }, // Pinky
+      ]
+      for (const f of fingers) {
+        const yRoot = (f.y0 + 0.007) * hs
+        const y1 = f.y0 * hs
+        const y2 = y1 - f.len[0] * hs
+        const y3 = y2 - f.len[1] * hs
+        const y4 = y3 - f.len[2] * hs - extraTip
+        const z = f.z * hs
+        const [r0, r1, r2, r3] = f.r
+        smoothTube(
+          fingerMat,
+          [
+            { p: [0.0, yRoot, z], rx: r0 * hs + fingerPad, rz: r0 * hs + fingerPad },
+            { p: [0.0, y1, z], rx: r0 * hs + fingerPad, rz: r0 * hs + fingerPad },
+            { p: [-0.0005 * hs, lerp(y1, y2, 0.5), z], rx: lerp(r0, r1, 0.5) * hs + fingerPad, rz: lerp(r0, r1, 0.5) * hs + fingerPad },
+            { p: [-0.0012 * hs, y2, z], rx: r1 * hs + fingerPad, rz: r1 * hs + fingerPad },
+            { p: [-0.0022 * hs, lerp(y2, y3, 0.5), z], rx: lerp(r1, r2, 0.5) * hs + fingerPad, rz: lerp(r1, r2, 0.5) * hs + fingerPad },
+            { p: [-0.0034 * hs, y3, z], rx: r2 * hs + fingerPad, rz: r2 * hs + fingerPad },
+            { p: [-0.0048 * hs, y4, z], rx: r3 * hs + fingerPad * 0.85, rz: r3 * hs + fingerPad * 0.85 },
+          ],
+          10,
+          true,
+          true,
+        )
+      }
+      // Opposable anatomical thumb along front-inner palm edge (+Z, slightly -X) with 6 smooth rings
+      const tPad = fingerPad * 1.15
       smoothTube(
         fingerMat,
         [
-          { p: [-0.009 * hs, -0.014 * hs, 0.01], rx: 0.0125 * hs + pad, rz: 0.0115 * hs + pad },
-          { p: [-0.017 * hs, -0.032 * hs, 0.02], rx: 0.011 * hs + pad, rz: 0.01 * hs + pad },
-          { p: [-0.021 * hs - extraTip * 0.25, -0.048 * hs - extraTip * 0.35, 0.028 + extraTip * 0.2], rx: 0.0095 * hs + pad, rz: 0.0085 * hs + pad },
-          { p: [-0.018 * hs - extraTip * 0.35, -0.065 * hs - extraTip * 0.65, 0.037 + extraTip * 0.4], rx: 0.0072 * hs + pad * 0.85, rz: 0.0068 * hs + pad * 0.85 },
+          { p: [-0.004 * hs, -0.018 * hs, 0.023 * hs], rx: 0.0094 * hs + tPad, rz: 0.0094 * hs + tPad },
+          { p: [-0.008 * hs, -0.032 * hs, 0.033 * hs], rx: 0.0086 * hs + tPad, rz: 0.0086 * hs + tPad },
+          { p: [-0.012 * hs, -0.044 * hs, 0.042 * hs], rx: 0.008 * hs + tPad, rz: 0.008 * hs + tPad },
+          { p: [-0.0145 * hs, -0.055 * hs, 0.049 * hs], rx: 0.0074 * hs + tPad, rz: 0.0074 * hs + tPad },
+          { p: [-0.0165 * hs, -0.066 * hs, 0.055 * hs], rx: 0.0068 * hs + tPad, rz: 0.0068 * hs + tPad },
+          { p: [-0.0185 * hs - extraTip * 0.15, -0.083 * hs - extraTip * 0.85, 0.063 * hs + extraTip * 0.55], rx: 0.0055 * hs + tPad * 0.85, rz: 0.0055 * hs + tPad * 0.85 },
         ],
         10,
         true,
@@ -1208,8 +1242,8 @@ function generateCharacter(gender) {
   sides(() => {
     // Seamless Arm (starts inside torso shoulder, terminates inside palm!)
     smoothTube(skinMat, armNodes(0), 20, true, true)
-    // Seamless Sculpted Hand overlapping wrist cleanly
-    sculptHand(skinMat, skinMat, 0, 0)
+    // Seamless Sculpted 5-Finger Hand overlapping wrist cleanly
+    sculptHand(skinMat, skinMat, 0, 0, 0)
     // Seamless Leg (starts inside pelvis, goes right down into ankle & heel!)
     smoothTube(skinMat, legNodes(0), 22, true, true)
     // Seamless Anime Foot connected solidly to lower ankle (flat sole at y=0)
@@ -1475,26 +1509,25 @@ function generateCharacter(gender) {
       )
     })
   } else {
-    // Crisp athletic boxer-briefs enclosing Male hips cleanly, strictly inside Trousers (y >= 0.842)!
+    // Crisp athletic boxer-briefs enclosing Male hips cleanly, strictly inside Trousers (y >= 0.844)!
     sculptLathe(
       [undieTrim, undieMat, undieMat, undieMat, undieTrim],
       [
-        { y: 0.844, rx: 0.138, rz: 0.088, cz: -0.002 },
-        { y: 0.876, rx: 0.144, rz: 0.095, cz: -0.003 },
-        { y: 0.912, rx: 0.144, rz: 0.097, cz: -0.003 },
-        { y: 0.952, rx: 0.135, rz: 0.095, cz: -0.003 },
-        { y: 0.978, rx: 0.126, rz: 0.091, cz: -0.001 },
-        { y: 0.994, rx: 0.12, rz: 0.088, cz: 0.0 },
+        { y: 0.844, rx: 0.141, rz: 0.09, cz: -0.002 },
+        { y: 0.876, rx: 0.145, rz: 0.096, cz: -0.003 },
+        { y: 0.912, rx: 0.145, rz: 0.098, cz: -0.003 },
+        { y: 0.952, rx: 0.136, rz: 0.096, cz: -0.003 },
+        { y: 0.978, rx: 0.128, rz: 0.093, cz: -0.001 },
+        { y: 0.996, rx: 0.123, rz: 0.09, cz: 0.0 },
       ],
       28,
     )
     sides(() => {
       smoothTube(
-        [undieTrim, undieMat, undieMat],
+        [undieTrim, undieMat],
         [
-          { p: [0.084, 0.802, -0.001], rx: 0.069, rz: 0.071 },
-          { p: [0.081, 0.84, -0.002], rx: 0.07, rz: 0.072 },
-          { p: [0.075, 0.892, -0.002], rx: 0.07, rz: 0.072 },
+          { p: [0.083, 0.804, -0.001], rx: 0.068, rz: 0.07 },
+          { p: [0.08, 0.858, -0.002], rx: 0.067, rz: 0.069 },
         ],
         18,
         true,
@@ -1650,8 +1683,8 @@ function generateCharacter(gender) {
       true,
       true,
     )
-    // Enclose ENTIRE hand including fingers AND thumb cleanly (+6.5mm radial, +8mm tip clearance!)
-    sculptHand(leatherMat, leatherDark, 0.0065, 0.008)
+    // Enclose ENTIRE 5-finger hand individually (+3.8mm palm, +2.1mm per finger, +6.5mm tips -> zero fingertip skin peek!)
+    sculptHand(leatherMat, leatherDark, 0.0038, 0.0021, 0.0065)
   })
 
   part('Belt_Sash')
@@ -1794,7 +1827,7 @@ function generateCharacter(gender) {
   // PART 7: MODULAR AAA WEAPONS
   // =========================================================================
   part('Fantasy_Sword')
-  place([-D.handX - 0.01, D.handY - 0.024, 0.048], [1.18, -0.14, 0.28], () => {
+  place([-D.handX + (female ? 0.01 : 0.014), D.handY - (female ? 0.045 : 0.052), 0.032], [1.22, -0.08, 0.24], () => {
     const bw = female ? 0.036 : 0.056
     const bl = female ? 0.9 : 1.0
     sculptLathe(
@@ -1822,8 +1855,8 @@ function generateCharacter(gender) {
   })
 
   part('Magic_Staff')
-  // Centered cleanly inside right palm grip (no outboard gap!)
-  place([-D.handX - 0.002, D.handY - 0.026, 0.024], [0.16, 0, 0.14], () => {
+  // Centered cleanly inside right palm grip so curled fingers close right around the shaft!
+  place([-D.handX + (female ? 0.008 : 0.012), D.handY - (female ? 0.045 : 0.052), 0.026], [0.16, 0, 0.14], () => {
     sculptLathe(
       [goldMat, staffWood, staffWood, goldMat, staffWood, goldMat],
       [

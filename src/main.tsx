@@ -12,7 +12,7 @@ import {
 } from './languages'
 import { localizeError } from './errors'
 import { importMixamoAnimation, loadAnimationSourceFile } from './mixamo'
-import { generateCharacterAnimation, type CharacterAnimId } from './characterAnims'
+import { CHARACTER_ANIMS, generateCharacterAnimation, type CharacterAnimId } from './characterAnims'
 import { createEmptyClip, mirrorClip, upsertPoseKeyframe } from './animation'
 import { extractSkeletonNodes } from './boneMap'
 import {
@@ -1151,7 +1151,7 @@ function App() {
     setFootSlide(report)
     if (!report) flash(t('ไม่พบกระดูกเท้าในโครงกระดูกนี้', 'No foot bones found'))
   }
-  function handleGenerateCharacterAnim(id: CharacterAnimId, intensity = 1) {
+  function handleGenerateCharacterAnim(id: CharacterAnimId, intensity = 1, durationScale = 1) {
     if (!m) return
     if (!m.stats.bones) {
       fail(t('กรุณาสร้างโครงกระดูกก่อนสร้างแอนิเมชัน', 'Create or load a skeleton first'))
@@ -1159,8 +1159,11 @@ function App() {
     }
     try {
       const rest = restPoseRef.current
+      const spec = CHARACTER_ANIMS.find((a) => a.id === id)
+      const scaledDuration = spec ? Number((spec.defaultDuration * Math.max(0.25, durationScale)).toFixed(2)) : undefined
       const generated = generateCharacterAnimation(m, id, {
         intensity,
+        duration: scaledDuration,
         initialQuaternions: rest.initial.length ? rest.initial : undefined,
         homePositions: rest.home.length ? rest.home : undefined,
       })

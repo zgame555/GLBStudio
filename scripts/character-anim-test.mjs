@@ -41,6 +41,9 @@ const {
   resolvePoseVrmWeights,
 } = await import('../src/poses.ts')
 const { CHARACTER_ANIMS, generateCharacterAnimation } = await import('../src/characterAnims.ts')
+const { HAND_GESTURES, applyHandCurlsToPose, getGestureCurls, hasFingerBones } = await import(
+  '../src/handPoses.ts'
+)
 const { reverseClip, mirrorClip, applyClipEasing, renameClip, upsertBoneKeyframe, createEmptyClip } =
   await import('../src/animation.ts')
 
@@ -71,10 +74,11 @@ function collectBones(model) {
   }
 }
 
-// --- 1. Pose Library (all 70 presets incl. Emotion, React & Lie, MMO, Martial Arts, Fitness) on GLBStudio & Mixamo skeletons ---
+// --- 1. Pose Library (all 78 presets incl. Dance/Audition, Emotion, React & Lie, MMO, Martial Arts, Fitness) on GLBStudio & Mixamo skeletons ---
 const kRig = collectBones(knight)
 const mRig = collectBones(mixamoKnight)
-assert.equal(POSE_PRESETS.length, 70)
+assert.equal(POSE_PRESETS.length, 78)
+assert.equal(POSE_PRESETS.filter((p) => p.category === 'dance').length, 8)
 assert.equal(POSE_PRESETS.filter((p) => p.category === 'emotion').length, 10)
 assert.equal(POSE_PRESETS.filter((p) => p.category === 'reaction').length, 12)
 assert.equal(POSE_PRESETS.filter((p) => p.category === 'mmo').length, 13)
@@ -174,8 +178,9 @@ const restored = applyCustomPose(captured, kRig.bones, kRig.home, 1)
 assert.ok(Math.abs(restored.rotation[armLIdx][2] - crouchPose.rotation[armLIdx][2]) < 0.05)
 console.log(`Pose library (${POSE_PRESETS.length} presets), blending, and custom pose save/load passed`)
 
-// --- 2. Procedural Character Animations (all 41 clips incl. Emotion, React & Lie, MMO, Martial Arts, Fitness) ---
-assert.equal(CHARACTER_ANIMS.length, 41)
+// --- 2. Procedural Character Animations (all 46 clips incl. Audition Dance, Emotion, React & Lie, MMO, Martial Arts, Fitness) ---
+assert.equal(CHARACTER_ANIMS.length, 46)
+assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'dance').length, 6)
 assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'emotion').length, 6)
 assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'reaction').length, 7)
 assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'mmo').length, 9)
@@ -241,6 +246,33 @@ for (const floorAnimId of ['fall', 'pushUpAnim', 'sitUpAnim']) {
     `Expected bounded floor pitch on ${floorAnimId} at 1.5x intensity, got ${((maxRad * 180) / Math.PI).toFixed(1)} deg`,
   )
 }
+
+// Extended durations & custom duration scaling (e.g., 2x Clip Duration slider)
+const upperSpec = CHARACTER_ANIMS.find((a) => a.id === 'uppercutAnim')
+const grooveSpec = CHARACTER_ANIMS.find((a) => a.id === 'auditionGroove')
+assert.ok(upperSpec.defaultDuration >= 2.0, `Expected extended uppercut duration >= 2.0s, got ${upperSpec.defaultDuration}`)
+assert.ok(grooveSpec.defaultDuration >= 3.0, `Expected extended auditionGroove duration >= 3.0s, got ${grooveSpec.defaultDuration}`)
+const upperLong = generateCharacterAnimation(knight, 'uppercutAnim', {
+  duration: upperSpec.defaultDuration * 2,
+  initialQuaternions: kRig.initial,
+  homePositions: kRig.home,
+})
+assert.ok(Math.abs(upperLong.duration - upperSpec.defaultDuration * 2) < 1e-4, 'Custom 2x duration scales clip length exactly')
+assert.ok(upperLong.tracks[0].times.length >= Math.round(upperSpec.defaultDuration * 2 * 30), '2x duration emits dense smooth keyframes')
+
+// Full leg range check: Uppercut drives full front-leg lunge range + Martial Kick reaches high extension (> 95 deg)
+const upperClip = generateCharacterAnimation(knight, 'uppercutAnim', {
+  initialQuaternions: kRig.initial,
+  homePositions: kRig.home,
+})
+const kickClip = generateCharacterAnimation(knight, 'kickCombo', {
+  initialQuaternions: kRig.initial,
+  homePositions: kRig.home,
+})
+const upperFrontLegDeg = (maxAngle(upperClip, 'UpperLeg_L.quaternion') * 180) / Math.PI
+const kickRightLegDeg = (maxAngle(kickClip, 'UpperLeg_R.quaternion') * 180) / Math.PI
+assert.ok(upperFrontLegDeg >= 55, `Expected full Uppercut front-leg lunge (>=55 deg), got ${upperFrontLegDeg.toFixed(1)} deg`)
+assert.ok(kickRightLegDeg >= 95, `Expected full high Martial Kick extension (>=95 deg), got ${kickRightLegDeg.toFixed(1)} deg`)
 
 // --- 3. Clip Tools: Reverse, Mirror L<->R, Easing (Smooth/Step/Linear), Rename ---
 const slashClip = generatedClips.find((c) => c.name === 'Slash')
@@ -344,9 +376,9 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
     ['Body', 'Face_Head', 'Hair'],
   )
 
-  // Rig with exact gender-specific 17-joint landmarks (both Standard and Mixamo bone names)
+  // Rig with exact gender-specific 47-joint landmarks (17 body + 30 articulated finger bones, Standard & Mixamo)
   const animeJoints = humanoid(animeBase)
-  assert.equal(animeJoints.length, 17)
+  assert.equal(animeJoints.length, 47)
   assert.ok(
     animeJoints[0].point[1] >= minHipsY && animeJoints[0].point[1] <= maxHipsY,
     `${gender} hips height ${animeJoints[0].point[1]} out of expected [${minHipsY}, ${maxHipsY}]`,
@@ -513,12 +545,58 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
     assert.ok(handVertsChecked >= 40)
   }
 
-  // Generate natural-motion animations directly on rigged Male & Female characters
+  // Verify articulated 5-finger gestures (Open <-> Fist / Peace / Point / Thumbs Up) & Audition Dance clips!
+  const aRig = collectBones(animeRigged)
+  assert.equal(hasFingerBones(aRig.bones), true, `${gender} must expose articulated 5-finger bones`)
+  const zeroAngles = aRig.bones.map(() => [0, 0, 0])
+  const fistPose = applyHandCurlsToPose(aRig.bones, aRig.initial, zeroAngles, getGestureCurls('fist'), 'both')
+  const openPose = applyHandCurlsToPose(aRig.bones, aRig.initial, zeroAngles, getGestureCurls('open'), 'both')
+  const idxL = aRig.bones.findIndex((b) => b.name === 'Index1_L')
+  const idxR = aRig.bones.findIndex((b) => b.name === 'Index1_R')
+  const hipsI = aRig.bones.findIndex((b) => b.name === 'Hips')
+  assert.ok(fistPose[idxL][2] < -60 && fistPose[idxR][2] > 60, `${gender} Fist must curl left(-Z) & right(+Z) fingers inward`)
+  assert.ok(openPose[idxL][2] > 10 && openPose[idxR][2] < -10, `${gender} Open must spread left(+Z) & right(-Z) fingers outward`)
+  assert.deepEqual(fistPose[hipsI], [0, 0, 0], 'Hand gesture application must preserve body pose')
+  assert.equal(HAND_GESTURES.length, 8)
+
+  // Verify finger bones receive real skin weights on BOTH bare Body and articulated Gloves!
+  for (const partName of ['Body', 'Gloves']) {
+    const fingerBoneSet = new Set(
+      aRig.bones
+        .map((b, idx) => (/(Thumb|Index|Middle|Ring|Pinky)[123]_[LR]/.test(b.name) ? idx : -1))
+        .filter((idx) => idx >= 0),
+    )
+    let weightedFingerVerts = 0
+    for (const pSrc of animeRigged.sources.filter((s) => s.node.name === partName)) {
+      const pSi = pSrc.mesh.geometry.getAttribute('skinIndex')
+      const pSw = pSrc.mesh.geometry.getAttribute('skinWeight')
+      for (let i = 0; i < pSi.count; i++) {
+        for (let k = 0; k < 4; k++) {
+          if (fingerBoneSet.has(pSi.getComponent(i, k)) && pSw.getComponent(i, k) > 0.25) {
+            weightedFingerVerts++
+            break
+          }
+        }
+      }
+    }
+    assert.ok(weightedFingerVerts >= 250, `${gender} ${partName} must have articulated finger weights (got ${weightedFingerVerts})`)
+  }
+
+  // Generate natural-motion & Audition Dance animations directly on rigged Male & Female characters
   const animeWalk = generateCharacterAnimation(animeRigged, 'walk')
   const animeDance = generateCharacterAnimation(animeRigged, 'swordDance')
+  const animeAudition = generateCharacterAnimation(animeRigged, 'auditionGroove')
+  const animeIdol = generateCharacterAnimation(animeRigged, 'idolDance')
+  const animeWave = generateCharacterAnimation(animeRigged, 'armWaveDance')
   const animePushup = generateCharacterAnimation(animeRigged, 'pushUpAnim')
   assert.ok(animeWalk.tracks.some((tr) => tr.name === 'Foot_L.quaternion'), 'Natural walk animates ankles')
   assert.ok(animeDance.tracks.some((tr) => tr.name === 'Hand_L.quaternion'), 'Natural motion drives trailing wrists')
+  assert.ok(
+    animeAudition.tracks.some((tr) => tr.name === 'Index1_L.quaternion') &&
+      animeIdol.tracks.some((tr) => tr.name === 'Pinky1_R.quaternion') &&
+      animeWave.tracks.some((tr) => tr.name === 'Middle2_L.quaternion'),
+    'Audition dance animations must animate articulated finger bones',
+  )
 
   // WYSIWYG outfit export: Base Underwear vs Armored preset (validated by gltf-validator)
   const baseVisibleIds = concat(starterParts.filter((p) => !p.hidden).map((p) => p.ids))

@@ -36,6 +36,7 @@ import {
   Ghost,
   PlaySquare,
   Search,
+  Hand,
 } from 'lucide-react'
 import { Model, Part } from './model'
 import { Joint, humanoid, rigModel } from './rig'
@@ -72,6 +73,18 @@ import {
   type PosePreset,
 } from './poses'
 import { CHARACTER_ANIMS, type CharacterAnimCategory, type CharacterAnimId } from './characterAnims'
+import {
+  FINGER_NAMES,
+  HAND_GESTURES,
+  applyHandCurlsToPose,
+  getGestureCurls,
+  hasFingerBones,
+  uniformCurls,
+  type FingerCurls,
+  type FingerName,
+  type HandGestureId,
+  type HandSide,
+} from './handPoses'
 import {
   EQUIPMENT_SLOTS,
   resolveSlotBone,
@@ -114,7 +127,7 @@ type Params = {
   onToggleRestGhost: () => void
   onPlayFourPosePreview: () => void
   onCheckFootSlide: () => void
-  onGenerateAnim: (id: CharacterAnimId, intensity: number) => void
+  onGenerateAnim: (id: CharacterAnimId, intensity: number, durationScale?: number) => void
   onAutoKeyPose: () => void
   onPausePlayback: () => void
   onPoseMutated?: () => void
@@ -188,9 +201,17 @@ export function Pose({
   const [poseNameDraft, setPoseNameDraft] = useState('')
   const poseFileInput = useRef<HTMLInputElement>(null)
 
-  // Procedural Character Animations intensity & category filter
+  // Procedural Character Animations intensity, duration scale & category filter
   const [animIntensity, setAnimIntensity] = useState(100)
+  const [animDurationScale, setAnimDurationScale] = useState(1)
   const [animCat, setAnimCat] = useState<'all' | CharacterAnimCategory>('all')
+
+  // Hand & Finger Pose Controls (Clench / Open / Gestures / Per-finger)
+  const [handSide, setHandSide] = useState<HandSide>('both')
+  const [handCurlPct, setHandCurlPct] = useState(15)
+  const [activeHandGesture, setActiveHandGesture] = useState<HandGestureId | ''>('relax')
+  const [fingerCurls, setFingerCurls] = useState<FingerCurls>(() => getGestureCurls('relax'))
+  const [showPerFinger, setShowPerFinger] = useState(false)
 
   // Weight paint controls
   const [wMode, setWMode] = useState<WeightBrushMode>('add')
@@ -229,6 +250,7 @@ export function Pose({
     [bones, active, m.vrm],
   )
   const mirrorBone = mirrorIndex >= 0 ? bones[mirrorIndex] : undefined
+  const modelHasFingers = useMemo(() => hasFingerBones(bones, m.vrm), [bones, m.vrm])
   const idx = custom?.joints.findIndex((j) => j.name === bone?.name) ?? -1
   const def = custom?.joints[idx]
   const rot = posed[active] || zero()
@@ -606,6 +628,39 @@ export function Pose({
     flash(t('ตั้งชื่อกระดูก Mixamo แล้ว • ', 'Mixamo bone naming • ') + renamed.length)
   }
 
+  function applyHandGesturePreset(id: HandGestureId) {
+    if (!bones.length) return
+    remember()
+    const curls = getGestureCurls(id)
+    setActiveHandGesture(id)
+    setFingerCurls(curls)
+    const avg = Math.round(((curls.index + curls.middle + curls.ring + curls.pinky) / 4) * 100)
+    setHandCurlPct(avg)
+    const next = applyHandCurlsToPose(bones, initial, last.current, curls, handSide, m.vrm)
+    apply(next, true)
+  }
+
+  function updateHandCurlSlider(pct: number) {
+    if (!bones.length) return
+    const curls = uniformCurls(pct / 100)
+    setHandCurlPct(pct)
+    setActiveHandGesture('')
+    setFingerCurls(curls)
+    const next = applyHandCurlsToPose(bones, initial, last.current, curls, handSide, m.vrm)
+    apply(next, true)
+  }
+
+  function updateSingleFinger(finger: FingerName, pct: number) {
+    if (!bones.length) return
+    const nextCurls: FingerCurls = { ...fingerCurls, [finger]: pct / 100, peaceV: false, thumbUp: false }
+    setFingerCurls(nextCurls)
+    setActiveHandGesture('')
+    const avg = Math.round(((nextCurls.index + nextCurls.middle + nextCurls.ring + nextCurls.pinky) / 4) * 100)
+    setHandCurlPct(avg)
+    const next = applyHandCurlsToPose(bones, initial, last.current, nextCurls, handSide, m.vrm)
+    apply(next, true)
+  }
+
   // Apply a preset pose from the Pose Library (with full 100% or live blend)
   function selectPresetPose(presetPose: PosePreset) {
     if (!bones.length) return
@@ -616,6 +671,26 @@ export function Pose({
     }
     setActivePresetId(presetPose.id)
     setPoseBlend(100)
+    // Sync Hand & Finger control panel state with the selected pose's gesture
+    if (presetPose.id === 'rest') {
+      const zeroCurls = uniformCurls(0)
+      setActiveHandGesture('')
+      setFingerCurls(zeroCurls)
+      setHandCurlPct(0)
+    } else {
+      const hg = presetPose.handGesture ?? 'relax'
+      const primary = typeof hg === 'string' ? hg : hg.right ?? hg.left ?? 'relax'
+      if (typeof primary === 'string') {
+        const curls = getGestureCurls(primary)
+        setActiveHandGesture(primary)
+        setFingerCurls(curls)
+        setHandCurlPct(Math.round(((curls.index + curls.middle + curls.ring + curls.pinky) / 4) * 100))
+      } else {
+        setActiveHandGesture('')
+        setFingerCurls(primary)
+        setHandCurlPct(Math.round(((primary.index + primary.middle + primary.ring + primary.pinky) / 4) * 100))
+      }
+    }
     const res = evaluatePosePreset(presetPose, bones, initial, home, {
       vrm: m.vrm,
       blend: 1,
@@ -1081,6 +1156,92 @@ export function Pose({
                   </div>
                 ))}
 
+                {/* Hand & Finger Controls (Clench / Open / Expressive Gestures) */}
+                {modelHasFingers && (
+                  <div className="handBox">
+                    <div className="sectionLabel" style={{ marginTop: 10 }}>
+                      <Hand />
+                      <h3>{t('มือและนิ้ว (กำ / แบ)', 'Hands & fingers')}</h3>
+                      <div className="flex" />
+                      <div className="handSideTabs">
+                        {(
+                          [
+                            ['both', t('ทั้งสอง', 'Both')],
+                            ['left', t('ซ้าย', 'L')],
+                            ['right', t('ขวา', 'R')],
+                          ] as const
+                        ).map(([sKey, sLabel]) => (
+                          <button
+                            key={sKey}
+                            className={handSide === sKey ? 'active' : ''}
+                            onClick={() => setHandSide(sKey)}
+                          >
+                            {sLabel}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <label className="texSlider" style={{ marginTop: 4 }}>
+                      <div>
+                        <span>{t('แบมือ ↔ กำหมัด', 'Open ↔ Fist')}</span>
+                        <small>{handCurlPct}%</small>
+                      </div>
+                      <input
+                        aria-label={t('แบมือ ↔ กำหมัด', 'Open ↔ Fist')}
+                        type="range"
+                        min={-30}
+                        max={100}
+                        step={2}
+                        value={handCurlPct}
+                        onPointerDown={remember}
+                        onChange={(e) => updateHandCurlSlider(+e.target.value)}
+                      />
+                    </label>
+                    <div className="handChips">
+                      {HAND_GESTURES.map((g) => (
+                        <button
+                          key={g.id}
+                          className={'secondary ' + (activeHandGesture === g.id ? 'accent' : '')}
+                          onClick={() => applyHandGesturePreset(g.id)}
+                        >
+                          {t(g.labelTh, g.labelEn)}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      className="handMoreBtn"
+                      onClick={() => setShowPerFinger(!showPerFinger)}
+                    >
+                      <span>{t('ปรับทีละนิ้ว', 'Individual fingers')}</span>
+                      <ChevronDown className={showPerFinger ? 'flip' : ''} />
+                    </button>
+                    {showPerFinger && (
+                      <div className="fingerSliders">
+                        {FINGER_NAMES.map((fn) => {
+                          const valPct = Math.round((fingerCurls[fn.id] ?? 0) * 100)
+                          return (
+                            <label key={fn.id} className="texSlider">
+                              <div>
+                                <span>{t(fn.labelTh, fn.labelEn)}</span>
+                                <small>{valPct}%</small>
+                              </div>
+                              <input
+                                type="range"
+                                min={-30}
+                                max={100}
+                                step={2}
+                                value={valPct}
+                                onPointerDown={remember}
+                                onChange={(e) => updateSingleFinger(fn.id, +e.target.value)}
+                              />
+                            </label>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Character Pose Library */}
                 <div className="sectionLabel">
                   <PersonStanding />
@@ -1100,6 +1261,7 @@ export function Pose({
                   {(
                     [
                       ['all', t('ทั้งหมด', 'All')],
+                      ['dance', t('เต้น / Audition', 'Dance / Audition')],
                       ['base', t('พื้นฐาน', 'Base')],
                       ['combat', t('ต่อสู้', 'Combat')],
                       ['action', t('เคลื่อนไหว', 'Action')],
@@ -1217,10 +1379,25 @@ export function Pose({
                     onChange={(e) => setAnimIntensity(+e.target.value)}
                   />
                 </label>
+                <label className="texSlider" style={{ marginTop: 4 }}>
+                  <div>
+                    <span>{t('ความยาวคลิป', 'Clip duration')}</span>
+                    <small>{animDurationScale.toFixed(2).replace(/\.?0+$/, '')}×</small>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={3}
+                    step={0.25}
+                    value={animDurationScale}
+                    onChange={(e) => setAnimDurationScale(+e.target.value)}
+                  />
+                </label>
                 <div className="poseCats five">
                   {(
                     [
                       ['all', t('ทั้งหมด', 'All')],
+                      ['dance', t('เต้น / Audition', 'Dance / Audition')],
                       ['motion', t('การเคลื่อนไหว', 'Motion')],
                       ['emotion', t('ความรู้สึก', 'Emotion')],
                       ['reaction', t('ถูกกระทำ / นอน', 'React & Lie')],
@@ -1244,7 +1421,8 @@ export function Pose({
                       key={a.id}
                       className="secondary"
                       disabled={pending}
-                      onClick={() => onGenerateAnim(a.id, animIntensity / 100)}
+                      title={`${t(a.labelTh, a.labelEn)} (${(a.defaultDuration * animDurationScale).toFixed(2).replace(/\.?0+$/, '')}s)`}
+                      onClick={() => onGenerateAnim(a.id, animIntensity / 100, animDurationScale)}
                     >
                       <Play className="small" />
                       {t(a.labelTh, a.labelEn)}
