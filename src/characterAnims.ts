@@ -13,9 +13,22 @@ import {
 import {
   applyHandContactToLocalQuats,
   applyHandTargetsToLocalQuats,
+  groundHipsToFloor,
+  type GroundMode,
   type HandContactSpec,
   type HandTargetsSpec,
+  type SingleHandTarget,
 } from './handContact'
+
+const ANIM_HIP_HAND_L: SingleHandTarget = {
+  ref: 'hips',
+  right: 0.175,
+  up: 0.04,
+  forward: 0.015,
+  fingerDir: [0, -0.78, 0.62],
+  palmDir: [-0.96, -0.25, -0.1],
+  elbowPole: [0.94, 0.05, -0.32],
+}
 
 export type CharacterAnimCategory =
   | 'motion'
@@ -116,7 +129,7 @@ export const CHARACTER_ANIMS: CharacterAnimSpec[] = [
   { id: 'sleepSide', category: 'reaction', labelTh: 'นอนตะแคงหลับ', labelEn: 'Side Sleep', defaultDuration: 4.0, loop: true },
   { id: 'swordDance', category: 'mmo', labelTh: 'รำดาบ', labelEn: 'Sword Dance', defaultDuration: 3.4, loop: true },
   { id: 'castSpell', category: 'mmo', labelTh: 'ร่ายเวท', labelEn: 'Cast Spell', defaultDuration: 3.2, loop: true },
-  { id: 'bowShoot', category: 'mmo', labelTh: 'ยิงธนู', labelEn: 'Bow Shoot', defaultDuration: 2.8, loop: true },
+  { id: 'bowShoot', category: 'mmo', labelTh: 'ยิงธนู', labelEn: 'Bow Shoot', defaultDuration: 3.4, loop: true },
   { id: 'gunShoot', category: 'mmo', labelTh: 'ยิงปืน', labelEn: 'Gun Shoot', defaultDuration: 2.0, loop: true },
   { id: 'swapWeapon', category: 'mmo', labelTh: 'สลับอาวุธ', labelEn: 'Swap Weapon', defaultDuration: 2.4, loop: true },
   { id: 'drink', category: 'mmo', labelTh: 'ดื่มยา / ดื่มน้ำ', labelEn: 'Drink Potion', defaultDuration: 3.0, loop: true },
@@ -340,12 +353,12 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         leftUpperArm: [(-20 * stance - windup * 44 + strike * 52) * s, (-windup * 22 + strike * 16) * s, (26 * stance + windup * 16 + strike * 48) * s],
         leftLowerArm: [(-54 * stance - windup * 28 + strike * 26) * s, (-10 * windup) * s, (strike * 18) * s],
         leftHand: [(-windup * 16 + strike * 24) * s, (-24 * stance) * s, (strike * 22) * s],
-        // Full athletic sword lunge: deep front knee + straight driving rear leg planted firmly on ground!
-        leftUpperLeg: [(-38 * stance - strike * 32) * s, 8 * stance * s, 12 * stance * s],
-        leftLowerLeg: [(46 * stance + strike * 26) * s, 0, 0],
-        leftFoot: [(-16 * stance - strike * 2) * s, 0, 0],
-        rightUpperLeg: [(18 * stance + strike * 6) * s, -8 * stance * s, -12 * stance * s],
-        rightLowerLeg: [(6 * stance + windup * 10 - strike * 2) * s, 0, 0],
+        // Full athletic sword lunge: deep front knee + straight driving rear leg matched to exact floor plane!
+        leftUpperLeg: [(-44 * stance - strike * 26) * s, 8 * stance * s, 12 * stance * s],
+        leftLowerLeg: [(48 * stance + strike * 20) * s, 0, 0],
+        leftFoot: [(-12 * stance - strike * 6) * s, 0, 0],
+        rightUpperLeg: [(16 * stance + strike * 6) * s, -8 * stance * s, -12 * stance * s],
+        rightLowerLeg: [(6 * stance + windup * 6 - strike * 2) * s, 0, 0],
         rightFoot: [(-20 * stance - strike * 8) * s, 0, 0],
       },
     }
@@ -541,13 +554,13 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         rightUpperArm: [(-14 + w(Math.PI * 1.05) * 18) * s, 0, (-68 - w(Math.PI * 1.05) * 36) * s],
         rightLowerArm: [(-18 + w(Math.PI * 1.25) * 20) * s, 0, (-w(Math.PI * 1.25) * 38) * s],
         rightHand: [(w(Math.PI * 1.45) * 14) * s, 24 * s, (-w(Math.PI * 1.45) * 34) * s],
-        // Full side-to-side groove lunge: bend weighted knee deeply while opposite leg extends straight!
-        leftUpperLeg: [(-26 - Math.max(0, shift) * 26) * s, 10 * s, (14 + shift * 10) * s],
-        leftLowerLeg: [(36 + Math.max(0, shift) * 34 - Math.max(0, -shift) * 26) * s, 0, 0],
-        leftFoot: [(-14 - Math.max(0, shift) * 10) * s, 0, 0],
-        rightUpperLeg: [(-26 - Math.max(0, -shift) * 26) * s, -10 * s, (-14 + shift * 10) * s],
-        rightLowerLeg: [(36 + Math.max(0, -shift) * 34 - Math.max(0, shift) * 26) * s, 0, 0],
-        rightFoot: [(-14 - Math.max(0, -shift) * 10) * s, 0, 0],
+        // Full side-to-side groove lunge: bend weighted knee deeply while opposite leg extends straight on the SAME floor plane!
+        leftUpperLeg: [(-22 - Math.max(0, shift) * 24 + Math.max(0, -shift) * 14) * s, 10 * s, (14 + shift * 8) * s],
+        leftLowerLeg: [(32 + Math.max(0, shift) * 28 - Math.max(0, -shift) * 24) * s, 0, 0],
+        leftFoot: [(-12 - Math.max(0, shift) * 8) * s, 0, 0],
+        rightUpperLeg: [(-22 - Math.max(0, -shift) * 24 + Math.max(0, shift) * 14) * s, -10 * s, (-14 + shift * 8) * s],
+        rightLowerLeg: [(32 + Math.max(0, -shift) * 28 - Math.max(0, shift) * 24) * s, 0, 0],
+        rightFoot: [(-12 - Math.max(0, -shift) * 8) * s, 0, 0],
       },
     }
   }
@@ -769,7 +782,7 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
     const impact = Math.pow(beat, 1.8)
     const sway = Math.sin(p)
     const bounce = Math.abs(Math.sin(p * 2)) * 0.025
-    const flatPalm: FingerCurls = { thumb: 0.02, index: 0, middle: 0, ring: 0, pinky: 0, spread: -0.14 }
+    const flatPalm: FingerCurls = { thumb: -0.14, index: 0, middle: 0, ring: 0, pinky: 0, spread: -0.14 }
     return {
       hipsY: (-0.02 + bounce) * s,
       hipsX: sway * 0.025 * s,
@@ -803,7 +816,7 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
     // Graceful Thai Wai / respectful prayer bow: palms come smoothly together at chest, bow gently, then release
     const raise = smoothstep(0.04, 0.24, u) * (1 - smoothstep(0.76, 0.96, u))
     const bow = smoothstep(0.24, 0.44, u) * (1 - smoothstep(0.62, 0.82, u))
-    const flatPalm: FingerCurls = { thumb: 0.02, index: 0, middle: 0, ring: 0, pinky: 0, spread: -0.18 }
+    const flatPalm: FingerCurls = { thumb: -0.14, index: 0, middle: 0, ring: 0, pinky: 0, spread: -0.18 }
     return {
       hipsY: (-0.04 * bow) * s,
       hands: raise > 0.1 ? { left: flatPalm, right: flatPalm } : 'relax',
@@ -881,11 +894,11 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         rightUpperArm: [(24 * push + 28 * jolt - windmill * 24) * s, (12 * push) * s, (-12 - 60 * push + windmill * 14) * s],
         rightLowerArm: [(-18 - 36 * push - windmill * 18) * s, 0, (-18 * push) * s],
         rightHand: [(22 * jolt + windmill * 22) * s, (28 * push) * s, (-24 * push) * s],
-        leftUpperLeg: [(-44 * push) * s, 8 * push * s, (6 + 12 * push) * s],
-        leftLowerLeg: [(58 * push) * s, 0, 0],
-        leftFoot: [(-14 * push) * s, 0, 0],
-        rightUpperLeg: [(36 * push) * s, -8 * push * s, (-6 - 10 * push) * s],
-        rightLowerLeg: [(10 * push) * s, 0, 0],
+        leftUpperLeg: [(-2 * push) * s, 8 * push * s, (6 + 10 * push) * s],
+        leftLowerLeg: [(14 * push) * s, 0, 0],
+        leftFoot: [(-6 * push) * s, 0, 0],
+        rightUpperLeg: [(44 * push) * s, -8 * push * s, (-6 - 12 * push) * s],
+        rightLowerLeg: [(18 * push) * s, 0, 0],
         rightFoot: [(-22 * push) * s, 0, 0],
       },
     }
@@ -998,7 +1011,18 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
   if (id === 'sleepSide') {
     const breath = Math.sin(p)
     return {
-      hipsY: -0.78,
+      hipsY: -0.92,
+      handTargets: {
+        left: {
+          ref: 'floor',
+          right: 0,
+          up: 0.075,
+          forward: 0.24,
+          fingerDir: [0.3, -0.2, 0.93],
+          palmDir: [0, -0.98, -0.2],
+          elbowPole: [0.2, 0.85, 0.4],
+        },
+      },
       rotations: {
         hips: [0, 0, 90],
         spine: [8 + breath * 2 * s, 0, -4],
@@ -1007,8 +1031,8 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         head: [10 - breath * 2 * s, -8, 10],
         rightUpperArm: [-26, 0, -118],
         rightLowerArm: [-78, 0, -16],
-        leftUpperArm: [-28 + breath * 3 * s, 22, 10 + breath * 3 * s],
-        leftLowerArm: [-54, 14, -8],
+        leftUpperArm: [-22 + breath * 3 * s, -22, 8 + breath * 3 * s],
+        leftLowerArm: [-52, -16, -8],
         leftUpperLeg: [-40 + breath * 2 * s, -6, -4],
         leftLowerLeg: [64 - breath * 2 * s, 0, 0],
         rightUpperLeg: [-26, 4, 4],
@@ -1028,7 +1052,7 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
       hipsY: (-0.18 + Math.sin(p * 2) * 0.04) * s,
       hipsX: sweep * 0.12 * s,
       rotations: {
-        hips: [(8 + arc * 4) * s, (-16 + sweep * 36) * s, (-4 - sweep * 8) * s],
+        hips: [(8 + arc * 4) * s, (-16 + sweep * 36) * s, (-sweep * 4) * s],
         spine: [(-4 + arc * 5) * s, sweep * 20 * s, sweep * 8 * s],
         spine2: [(-6 + arc * 6) * s, sweep * 28 * s, sweep * 10 * s],
         neck: [2 * s, -sweep * 20 * s, 0],
@@ -1040,13 +1064,13 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         leftUpperArm: [(-26 - sweep * 34 + arc * 16) * s, (-18 + sweep * 14) * s, (52 + arc * 36) * s],
         leftLowerArm: [(-48 + flourish * 24) * s, (-14 + sweep * 10) * s, (12 + sweep * 22) * s],
         leftHand: [(flourish * 20) * s, (-32 * s), (18 + arc * 24) * s],
-        // Flowing alternating martial sword lunge: deep weighted knee + straight trailing leg!
-        leftUpperLeg: [(-24 - lungeL * 34 + lungeR * 36) * s, 14 * s, 16 * s],
-        leftLowerLeg: [(34 + lungeL * 38 - lungeR * 28) * s, 0, 0],
-        leftFoot: [(-14 - lungeL * 6 - lungeR * 6) * s, 0, 0],
-        rightUpperLeg: [(-24 - lungeR * 34 + lungeL * 36) * s, -14 * s, -16 * s],
-        rightLowerLeg: [(34 + lungeR * 38 - lungeL * 28) * s, 0, 0],
-        rightFoot: [(-14 - lungeR * 6 - lungeL * 6) * s, 0, 0],
+        // Flowing alternating martial sword bow-stance: both boots stay evenly grounded through pelvis sweep!
+        leftUpperLeg: [(-26 - lungeL * 18 + lungeR * 26) * s, 14 * s, (18 + lungeR * 12) * s],
+        leftLowerLeg: [(34 + lungeL * 24 - lungeR * 22) * s, 0, 0],
+        leftFoot: [(-12 - lungeL * 6 - lungeR * 8) * s, 0, 0],
+        rightUpperLeg: [(-26 - lungeR * 18 + lungeL * 26) * s, -14 * s, (-18 - lungeL * 12) * s],
+        rightLowerLeg: [(34 + lungeR * 24 - lungeL * 22) * s, 0, 0],
+        rightFoot: [(-12 - lungeR * 6 - lungeL * 8) * s, 0, 0],
       },
     }
   }
@@ -1080,38 +1104,102 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         rightUpperArm: [(-56 * channel - 88 * release - swirl * 12) * s, (20 * channel + 8 * release) * s, (-22 - 16 * channel - 10 * release + swirlC * 12) * s],
         rightLowerArm: [(-64 * channel - 10 * release) * s, (22 * channel + 6 * release) * s, (8 * channel) * s],
         rightHand: [(-18 * channel - 34 * release) * s, 28 * channel * s, -10 * channel * s],
-        leftUpperLeg: [(-22 * channel - 34 * release) * s, 8 * s, 12 * s],
-        leftLowerLeg: [(32 * channel + 42 * release) * s, 0, 0],
+        leftUpperLeg: [(-24 * channel - 38 * release) * s, 8 * s, 12 * s],
+        leftLowerLeg: [(34 * channel + 44 * release) * s, 0, 0],
         leftFoot: [(-10 * channel - 12 * release) * s, 0, 0],
-        rightUpperLeg: [(16 * channel + 24 * release) * s, -8 * s, -12 * s],
-        rightLowerLeg: [(12 * channel + 6 * release) * s, 0, 0],
-        rightFoot: [(-16 * channel - 20 * release) * s, 0, 0],
+        rightUpperLeg: [(16 * channel + 14 * release) * s, -8 * s, -12 * s],
+        rightLowerLeg: [(8 * channel + 6 * release) * s, 0, 0],
+        rightFoot: [(-16 * channel - 18 * release) * s, 0, 0],
       },
     }
   }
 
   if (id === 'bowShoot') {
-    const aim = smoothstep(0.06, 0.24, u) * (1 - smoothstep(0.78, 0.96, u))
-    const draw = smoothstep(0.2, 0.52, u) * (1 - smoothstep(0.66, 0.72, u))
-    const snap = bell(u, 0.72, 0.08)
+    // Authentic 4-phase archery: (1) Nock — bring BOTH hands cleanly together in front of chest ->
+    // (2) Draw — push Left bow arm straight out while pulling Right string hand smoothly back to cheek ->
+    // (3) Hold — steady full-draw aim -> (4) Release — open Right fingers & crisp backward follow-through!
+    const stance = smoothstep(0.03, 0.16, u) * (1 - smoothstep(0.84, 0.98, u))
+    const active = smoothstep(0.06, 0.2, u) * (1 - smoothstep(0.82, 0.96, u))
+    const drawProg = smoothstep(0.3, 0.56, u)
+    const releaseProg = smoothstep(0.69, 0.75, u)
+    const snap = bell(u, 0.72, 0.06)
+    const drawHold = drawProg * (1 - releaseProg)
+    const nockPhase = (1 - drawProg) * (1 - releaseProg)
+
+    // Smoothly interpolate Left (bow) & Right (string) hand targets in shoulder frame:
+    // Nock (drawProg=0): Right string fingers meet flush right beside Left bow hand (nocking arrow, 0mm penetration!)
+    // Draw (drawProg=1, releaseProg=0): Left extends straight to target (+0.62), Right draws straight back to jaw (-0.03)
+    // Release (releaseProg=1): Left holds steady on target with subtle kick, Right opens & snaps back behind jaw (-0.15)
+    const lRight = 0.262 * (1 - drawProg) + 0.62 * drawProg
+    const lUp = -0.025 * (1 - drawProg) + 0.02 * drawProg + 0.025 * snap
+    const lFwd = 0.365 * (1 - drawProg) + 0.11 * drawProg
+
+    const rRight = 0.136 * (1 - drawProg) - 0.02 * drawHold - 0.13 * releaseProg
+    const rUp = -0.025 * (1 - drawProg) + 0.095 * drawHold + 0.105 * releaseProg
+    const rFwd = 0.315 * (1 - drawProg) + 0.21 * drawHold + 0.155 * releaseProg
+
+    const rightHandCurls =
+      releaseProg > 0.02
+        ? {
+            thumb: 0.68 * (1 - releaseProg) - 0.2 * releaseProg,
+            index: 0.74 * (1 - releaseProg) - 0.18 * releaseProg,
+            middle: 0.78 * (1 - releaseProg) - 0.18 * releaseProg,
+            ring: 0.82 * (1 - releaseProg) - 0.16 * releaseProg,
+            pinky: 0.86 * (1 - releaseProg) - 0.16 * releaseProg,
+            spread: 0.85 * releaseProg,
+          }
+        : 'grip'
+
     return {
-      hipsY: (-0.06 * aim) * s,
+      hipsY: (-0.06 * stance) * s,
+      hands: { left: 'grip', right: rightHandCurls },
+      handTargets: active > 0.01
+        ? {
+            left: {
+              ref: 'shoulders',
+              right: lRight,
+              up: lUp,
+              forward: lFwd,
+              weight: active,
+              fingerDir: [0.24 * (1 - drawProg) + 0.96 * drawProg, 0.06 * (1 - drawProg) - 0.04 * drawProg, 0.97 * (1 - drawProg) + 0.26 * drawProg],
+              palmDir: [-0.96 * (1 - drawProg) - 0.26 * drawProg, -0.08, 0.26 * (1 - drawProg) + 0.96 * drawProg],
+              elbowPole: [0.58, -0.74, -0.34],
+              poleWeight: 0.55 * active,
+            },
+            right: {
+              ref: 'shoulders',
+              right: rRight,
+              up: rUp,
+              forward: rFwd,
+              weight: active,
+              fingerDir: [0.68 * (1 - drawProg) + 0.95 * drawProg, 0.08 * (1 - drawProg) + 0.04 * drawProg, 0.72 * (1 - drawProg) + 0.3 * drawProg],
+              palmDir: [0.24 * (1 - drawProg) + 0.22 * drawProg, -0.1, -0.96],
+              elbowPole: [
+                -0.72 * nockPhase - 0.88 * (1 - nockPhase),
+                -0.42 * nockPhase - 0.08 * (1 - nockPhase),
+                0.54 * nockPhase - 0.46 * (1 - nockPhase),
+              ],
+              poleWeight: 0.82 * active,
+            },
+          }
+        : undefined,
       rotations: {
-        hips: [2 * aim * s, -48 * aim * s, 0],
-        spine: [2 * aim * s, -14 * aim * s, 0],
-        spine2: [2 * aim * s, (-16 * aim - 6 * draw) * s, 0],
-        neck: [0, 30 * aim * s, 0],
-        head: [-2 * aim * s, 44 * aim * s, 0],
-        leftUpperArm: [(-8 * aim - 8 * snap) * s, 0, (12 + 74 * aim) * s],
-        leftLowerArm: [(-8 * aim) * s, 0, 0],
-        rightUpperArm: [(-18 * aim - 4 * draw) * s, (-14 * aim - 10 * draw) * s, (-12 - 64 * aim + 14 * snap) * s],
-        rightLowerArm: [(-44 * aim - 64 * draw + 24 * snap) * s, (-20 * aim - 22 * draw) * s, (-12 * aim) * s],
-        leftUpperLeg: [-28 * aim * s, 16 * aim * s, 16 * aim * s],
-        leftLowerLeg: [36 * aim * s, 0, 0],
-        leftFoot: [-10 * aim * s, 0, 0],
-        rightUpperLeg: [24 * aim * s, -14 * aim * s, -16 * aim * s],
-        rightLowerLeg: [8 * aim * s, 0, 0],
-        rightFoot: [-22 * aim * s, 0, 0],
+        hips: [2 * stance * s, -48 * stance * s, 0],
+        spine: [2 * stance * s, (-10 * stance - 6 * drawHold) * s, 0],
+        spine2: [2 * stance * s, (-10 * stance - 10 * drawHold - 4 * releaseProg) * s, 0],
+        neck: [0, (24 * stance + 8 * drawProg) * s, 0],
+        head: [-2 * stance * s, (34 * stance + 14 * drawProg) * s, 0],
+        // Base FK angles match the exact Nock -> Draw -> Release arcs so IK elbows stay silky smooth
+        leftUpperArm: [(-52 * nockPhase - 8 * drawProg - 6 * snap) * s, (-24 * nockPhase) * s, (12 + 24 * nockPhase + 74 * drawProg) * s],
+        leftLowerArm: [(-64 * nockPhase - 6 * drawProg) * s, (-22 * nockPhase) * s, 0],
+        rightUpperArm: [(-54 * nockPhase - 14 * drawProg) * s, (26 * nockPhase - 20 * drawHold - 30 * releaseProg) * s, (-12 - 14 * nockPhase - 68 * drawProg + 8 * snap) * s],
+        rightLowerArm: [(-72 * nockPhase - 102 * drawHold - 86 * releaseProg) * s, (22 * nockPhase - 18 * drawHold) * s, (10 * drawHold) * s],
+        leftUpperLeg: [-28 * stance * s, 16 * stance * s, 16 * stance * s],
+        leftLowerLeg: [34 * stance * s, 0, 0],
+        leftFoot: [-10 * stance * s, 0, 0],
+        rightUpperLeg: [18 * stance * s, -14 * stance * s, -16 * stance * s],
+        rightLowerLeg: [6 * stance * s, 0, 0],
+        rightFoot: [-20 * stance * s, 0, 0],
       },
     }
   }
@@ -1156,8 +1244,8 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         head: [(-4 * reach) * s, (22 * reach + 16 * ready) * s, 4 * reach * s],
         rightUpperArm: [(-26 * reach - 24 * ready) * s, (-34 * reach - 10 * ready) * s, (-12 - 130 * reach - 24 * ready) * s],
         rightLowerArm: [(-14 - 98 * reach - 48 * ready) * s, (-24 * reach) * s, 14 * reach * s],
-        leftUpperArm: [(10 * reach - 22 * ready) * s, (14 * reach + 14 * ready) * s, (12 + 12 * reach + 24 * ready) * s],
-        leftLowerArm: [(-16 - 34 * reach - 44 * ready) * s, (28 * reach + 12 * ready) * s, -12 * reach * s],
+        leftUpperArm: [(10 * reach - 22 * ready) * s, (-14 * reach - 14 * ready) * s, (12 + 12 * reach + 24 * ready) * s],
+        leftLowerArm: [(-16 - 34 * reach - 44 * ready) * s, (-24 * reach - 12 * ready) * s, -12 * reach * s],
         leftUpperLeg: [(-10 * reach - 16 * ready) * s, 6 * s, 8 * s],
         leftLowerLeg: [(16 * reach + 24 * ready) * s, 0, 0],
         rightUpperLeg: [(10 * reach + 14 * ready) * s, -6 * s, -8 * s],
@@ -1174,14 +1262,15 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
       hands: { left: 'relax', right: 'grip' },
       handTargets: lift > 0.01
         ? {
+            left: { ...ANIM_HIP_HAND_L, weight: lift },
             right: {
               ref: 'head',
-              right: -0.045,
-              up: 0.01 + 0.02 * gulp,
-              forward: 0.185 - 0.01 * gulp,
+              right: -0.07,
+              up: 0.014 + 0.012 * gulp,
+              forward: 0.186 - 0.002 * gulp,
               weight: lift,
-              fingerDir: [0.68, 0.44 + 0.26 * gulp, -0.54],
-              palmDir: [0.28, 0.36 + 0.16 * gulp, -0.88],
+              fingerDir: [0.92, 0.34 + 0.14 * gulp, -0.18],
+              palmDir: [0.14, 0.16 + 0.08 * gulp, -0.98],
               elbowPole: [-0.6, -0.74, 0.3],
             },
           }
@@ -1224,22 +1313,22 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
               palmDir: [-0.15, 0.94, -0.3],
               elbowPole: [0.65, -0.72, 0.2],
             },
-            // Right hand dips to scoop from the bowl (scoop=0), then lifts RIGHT UP TO THE MOUTH (scoop=1)!
+            // Right hand dips to scoop from the bowl (scoop=0), then lifts FLUSH TO THE MOUTH (scoop=1, zero penetration)!
             right: {
               ref: 'head',
-              right: -0.025 * (1 - scoop) - 0.05 * scoop,
-              up: -0.24 * (1 - scoop) + 0.008 * scoop,
-              forward: 0.25 * (1 - scoop) + 0.18 * scoop,
+              right: -0.025 * (1 - scoop) - 0.072 * scoop,
+              up: -0.24 * (1 - scoop) + 0.012 * scoop,
+              forward: 0.25 * (1 - scoop) + 0.192 * scoop,
               weight: holdBowl,
               fingerDir: [
-                0.55 * (1 - scoop) + 0.76 * scoop,
-                -0.3 * (1 - scoop) + 0.38 * scoop,
-                0.78 * (1 - scoop) - 0.52 * scoop,
+                0.55 * (1 - scoop) + 0.93 * scoop,
+                -0.3 * (1 - scoop) + 0.32 * scoop,
+                0.78 * (1 - scoop) - 0.18 * scoop,
               ],
               palmDir: [
-                0.22,
-                -0.55 * (1 - scoop) + 0.25 * scoop,
-                -0.78 * (1 - scoop) - 0.94 * scoop,
+                0.22 * (1 - scoop) + 0.14 * scoop,
+                -0.55 * (1 - scoop) + 0.16 * scoop,
+                -0.78 * (1 - scoop) - 0.98 * scoop,
               ],
               elbowPole: [-0.6, -0.74, 0.3],
             },
@@ -1288,10 +1377,10 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         leftLowerArm: [-68 - breath * 2 * s, -22, -16],
         rightUpperArm: [-20 + breath * 2 * s, 14, -18 - breath * 2 * s],
         rightLowerArm: [-68 - breath * 2 * s, 22, 16],
-        leftUpperLeg: [-76, 42, 42],
-        leftLowerLeg: [124, -14, 0],
-        rightUpperLeg: [-76, -42, -42],
-        rightLowerLeg: [124, 14, 0],
+        leftUpperLeg: [-74, 42, 34],
+        leftLowerLeg: [92, -6, 0],
+        rightUpperLeg: [-78, -32, -20],
+        rightLowerLeg: [118, 6, 0],
       },
     }
   }
@@ -1303,6 +1392,7 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
       hipsY: (-0.02 + Math.abs(sway) * 0.015) * s,
       hipsX: sway * 0.04 * s,
       hands: { left: 'fist', right: uniformCurls(0.32 + 0.58 * Math.sin(p * 3)) },
+      handTargets: { left: ANIM_HIP_HAND_L },
       rotations: {
         hips: [-6 * s, (-14 + sway * 10) * s, (8 + sway * 6) * s],
         spine: [-4 * s, (8 - sway * 6) * s, (-6 - sway * 5) * s],
@@ -1314,10 +1404,10 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         rightUpperArm: [(-64 + beckon * 8) * s, 20 * s, (-14 + sway * 6) * s],
         rightLowerArm: [(-68 + beckon * 24) * s, 14 * s, 10 * s],
         rightHand: [(-20 + beckon * 24) * s, 48 * s, 0],
-        leftUpperLeg: [-6 * s, 10 * s, 10 * s],
-        leftLowerLeg: [12 * s, 0, 0],
-        rightUpperLeg: [6 * s, -10 * s, -10 * s],
-        rightLowerLeg: [8 * s, 0, 0],
+        leftUpperLeg: [-4 * s, 10 * s, 8 * s],
+        leftLowerLeg: [4 * s, 0, 0],
+        rightUpperLeg: [-4 * s, -10 * s, -10 * s],
+        rightLowerLeg: [22 * s, 0, 0],
       },
     }
   }
@@ -1432,13 +1522,13 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         rightUpperArm: [(-48 + flow * 28 - shift * 10) * s, (16 - shift * 16) * s, (-22 + shift * 22) * s],
         rightLowerArm: [(-58 - flow * 32 + shift * 12) * s, (20 + shift * 14) * s, (8 + flow * 12) * s],
         rightHand: [(-18 - shift * 22) * s, (28 + flow * 20) * s, (-8 + shift * 18) * s],
-        // Full deep Tai Chi bow-stance transfer: deep front knee + straight trailing leg!
-        leftUpperLeg: [(-32 - flow * 36) * s, 18 * s, 24 * s],
-        leftLowerLeg: [(52 + flow * 42) * s, 0, 0],
-        leftFoot: [(-18 - flow * 12) * s, 0, 0],
-        rightUpperLeg: [(-32 + flow * 36) * s, -18 * s, -24 * s],
-        rightLowerLeg: [(52 - flow * 42) * s, 0, 0],
-        rightFoot: [(-18 + flow * 12) * s, 0, 0],
+        // Full deep Tai Chi bow-stance transfer: wide straight trailing leg matches bent weighted leg on floor!
+        leftUpperLeg: [(-26 - Math.max(0, flow) * 24 + Math.max(0, -flow) * 28) * s, 18 * s, (20 + Math.max(0, -flow) * 20) * s],
+        leftLowerLeg: [(36 + Math.max(0, flow) * 30 - Math.max(0, -flow) * 30) * s, 0, 0],
+        leftFoot: [(-14 - Math.max(0, flow) * 8 - Math.max(0, -flow) * 8) * s, 0, 0],
+        rightUpperLeg: [(-26 - Math.max(0, -flow) * 24 + Math.max(0, flow) * 28) * s, -18 * s, (-20 - Math.max(0, flow) * 20) * s],
+        rightLowerLeg: [(36 + Math.max(0, -flow) * 30 - Math.max(0, flow) * 30) * s, 0, 0],
+        rightFoot: [(-14 - Math.max(0, -flow) * 8 - Math.max(0, flow) * 8) * s, 0, 0],
       },
     }
   }
@@ -1495,26 +1585,46 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         leftUpperArm: [(-46 - 10 * dip + 34 * punch) * s, (-22 - 8 * punch) * s, (20 + 18 * punch) * s],
         leftLowerArm: [(-112 + 12 * dip - 14 * punch) * s, (-18) * s, (-8 + 12 * punch) * s],
         leftHand: [(-10 * punch) * s, 0, 0],
-        // Front leg sweeps full range (-74° deep lunge -> -18° tall drive); rear leg stays 100% STRAIGHT & grounded!
-        leftUpperLeg: [(-44 - 30 * dip + 26 * punch) * s, 10 * s, 14 * s],
-        leftLowerLeg: [(50 + 24 * dip - 28 * punch) * s, 0, 0],
-        leftFoot: [(-16 - 2 * dip + 10 * punch) * s, 0, 0],
-        rightUpperLeg: [(16 + 4 * dip) * s, (-12 + 22 * punch) * s, -14 * s],
+        // Front leg sweeps full range (-68° deep lunge -> -18° tall drive); rear leg stays 100% STRAIGHT & matched to floor!
+        leftUpperLeg: [(-42 - 26 * dip + 22 * punch) * s, 10 * s, 14 * s],
+        leftLowerLeg: [(48 + 24 * dip - 20 * punch) * s, 0, 0],
+        leftFoot: [(-14 - 4 * dip + 8 * punch) * s, 0, 0],
+        rightUpperLeg: [(8 + 2 * dip) * s, (-12 + 22 * punch) * s, -14 * s],
         rightLowerLeg: [(4 + 2 * dip - 2 * punch) * s, 0, 0],
-        rightFoot: [(-20 - 10 * dip + 14 * punch) * s, 0, 0],
+        rightFoot: [(-12 - 6 * dip + 10 * punch) * s, 0, 0],
       },
     }
   }
 
   // --- Fitness & Exercise Animations ---
   if (id === 'pushUpAnim') {
-    // 0 at top -> 1 at bottom -> 0 at top; base floor pitch & base height kept independent of intensity s
+    // 0 at top -> 1 at bottom -> 0 at top; both palms stay firmly planted on floor while body lowers cleanly!
     const down = 0.5 - 0.5 * Math.cos(p)
     const depth = Math.min(1.15, s)
     return {
-      hipsY: -0.58 - 0.19 * down * depth,
+      hipsY: -0.78 - 0.14 * down * depth,
+      handTargets: {
+        left: {
+          ref: 'floor',
+          right: 0.22,
+          up: 0.045,
+          forward: 0.02,
+          fingerDir: [0, 0, 1],
+          palmDir: [0, -1, 0],
+          elbowPole: [0.68, 0.35, -0.62],
+        },
+        right: {
+          ref: 'floor',
+          right: -0.22,
+          up: 0.045,
+          forward: 0.02,
+          fingerDir: [0, 0, 1],
+          palmDir: [0, -1, 0],
+          elbowPole: [-0.68, 0.35, -0.62],
+        },
+      },
       rotations: {
-        hips: [78 + 5 * down * depth, 0, 0],
+        hips: [70 + 14 * down * depth, 0, 0],
         spine: [-2, 0, 0],
         spine2: [-2, 0, 0],
         neck: [-24, 0, 0],
@@ -1571,25 +1681,36 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
     const spread = 0.5 - 0.5 * Math.cos(p)
     const hop = Math.abs(Math.sin(p)) * 0.2
     const clapOverhead = smoothstep(0.45, 0.96, spread)
+    // Smoothly straighten fingers & align thumbs flat as palms press flush overhead (zero penetration!)
+    const flatPalm = {
+      thumb: 0.06 * (1 - clapOverhead) - 0.14 * clapOverhead,
+      index: 0.06 * (1 - clapOverhead),
+      middle: 0.08 * (1 - clapOverhead),
+      ring: 0.1 * (1 - clapOverhead),
+      pinky: 0.12 * (1 - clapOverhead),
+      spread: 0.28 * (1 - clapOverhead) - 0.18 * clapOverhead,
+    }
     return {
       hipsY: (hop - 0.04 * (1 - Math.abs(Math.sin(p)))) * s,
+      hands: { left: flatPalm, right: flatPalm },
       handsTogether: clapOverhead > 0.01
         ? {
             mode: 'palms',
             weight: clapOverhead,
-            gap: 0.028,
-            anchor: { ref: 'head', up: 0.4, forward: 0.02 },
+            gap: 0.036,
+            anchor: { ref: 'head', up: 0.355, forward: 0.11 },
             fingerDir: [0, 1, 0],
           }
         : undefined,
       rotations: {
         hips: [0, 0, 0],
-        spine: [(-4 * spread) * s, 0, 0],
-        spine2: [(-4 * spread) * s, 0, 0],
-        leftUpperArm: [(-10 * spread) * s, 0, (10 + 150 * spread) * s],
-        leftLowerArm: [(-14 * (1 - spread)) * s, 0, (24 * spread) * s],
-        rightUpperArm: [(-10 * spread) * s, 0, (-10 - 150 * spread) * s],
-        rightLowerArm: [(-14 * (1 - spread)) * s, 0, (-24 * spread) * s],
+        spine: [(-1 * spread) * s, 0, 0],
+        spine2: [(-1 * spread) * s, 0, 0],
+        // Wide graceful overhead arch (elbows open cleanly out to ±X at z≈0; 3-joint axial twist distribution keeps wrist/elbow/shoulder silky!)
+        leftUpperArm: [0, 0, (10 + 134 * spread) * s],
+        leftLowerArm: [(-14 * (1 - spread)) * s, 0, (32 * spread) * s],
+        rightUpperArm: [0, 0, (-10 - 134 * spread) * s],
+        rightLowerArm: [(-14 * (1 - spread)) * s, 0, (-32 * spread) * s],
         leftUpperLeg: [(-8 * hop * 4) * s, 8 * spread * s, (2 + 34 * spread) * s],
         leftLowerLeg: [(12 + 16 * (1 - spread)) * s, 0, 0],
         rightUpperLeg: [(-8 * hop * 4) * s, -8 * spread * s, (-2 - 34 * spread) * s],
@@ -1601,7 +1722,23 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
   if (id === 'sitUpAnim') {
     const crunch = 0.5 - 0.5 * Math.cos(p)
     return {
-      hipsY: -0.82,
+      hipsY: -0.95,
+      handTargets: {
+        left: {
+          ref: 'head',
+          right: 0.135,
+          up: 0.08,
+          forward: -0.02,
+          elbowPole: [0.85, 0.3, 0.4],
+        },
+        right: {
+          ref: 'head',
+          right: -0.135,
+          up: 0.08,
+          forward: -0.02,
+          elbowPole: [-0.85, 0.3, 0.4],
+        },
+      },
       rotations: {
         hips: [-90, 0, 0],
         spine: [(2 + 34 * crunch) * s, 0, 0],
@@ -1612,10 +1749,12 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         leftLowerArm: [-104, -18, -28],
         rightUpperArm: [-72, 12, -48],
         rightLowerArm: [-104, 18, 28],
-        leftUpperLeg: [-22, 0, 6],
-        leftLowerLeg: [62, 0, 0],
-        rightUpperLeg: [-22, 0, -6],
-        rightLowerLeg: [62, 0, 0],
+        leftUpperLeg: [-36, 0, 8],
+        leftLowerLeg: [92, 0, 0],
+        leftFoot: [-18, 0, 0],
+        rightUpperLeg: [-36, 0, -8],
+        rightLowerLeg: [92, 0, 0],
+        rightFoot: [-18, 0, 0],
       },
     }
   }
@@ -1778,6 +1917,7 @@ export function generateCharacterAnimation(
     'fall',
     'clap',
     'prayWai',
+    'bowShoot',
     'drink',
     'eat',
   ])
@@ -1911,6 +2051,45 @@ export function generateCharacterAnimation(
       hipsPosBuffer[f * 3] = worldVec.x
       hipsPosBuffer[f * 3 + 1] = worldVec.y
       hipsPosBuffer[f * 3 + 2] = worldVec.z
+    }
+
+    const noSinkAnims = new Set<CharacterAnimId>([
+      'jump',
+      'run',
+      'walk',
+      'warmUpJog',
+      'jumpingJacks',
+      'cheer',
+      'victory',
+      'muayThai',
+      'kickCombo',
+      'kungFu',
+      'auditionGroove',
+      'idolDance',
+      'angry',
+      'surprised',
+    ])
+    const floorAnims = new Set<CharacterAnimId>([
+      'fall',
+      'sleep',
+      'sleepSide',
+      'meditate',
+      'pushUpAnim',
+      'sitUpAnim',
+    ])
+    const animGroundMode: GroundMode = floorAnims.has(id)
+      ? 'floor'
+      : noSinkAnims.has(id)
+        ? 'noSink'
+        : 'feet'
+
+    // Snap hips cleanly onto the floor plane (no sinking underground, no floating on floor/stance clips!)
+    groundHipsToFloor(bones, initial, home, canonMap, frameQuats, framePos, hipHeight, animGroundMode)
+
+    if (hipsPosBuffer && hipsIdx >= 0) {
+      hipsPosBuffer[f * 3] = framePos[hipsIdx].x
+      hipsPosBuffer[f * 3 + 1] = framePos[hipsIdx].y
+      hipsPosBuffer[f * 3 + 2] = framePos[hipsIdx].z
     }
 
     if (frame.handsTogether) {

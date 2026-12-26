@@ -26,9 +26,15 @@ export interface HandContactSpec {
   fingerDir?: [number, number, number]
 }
 
+export type GroundMode =
+  | 'feet' // Snap lowest foot sole exactly onto y = 0 (standing, combat, dance, crouch, squat, sit)
+  | 'noSink' // Never let either foot sink below y = 0, while allowing jumps/kicks/airborne arcs
+  | 'floor' // Snap lowest floor-contact landmark (feet, knees, hands, hips, head) cleanly onto y = 0 (lying, kneeling, push-up, plank)
+  | 'none' // Leave hips height unchanged
+
 export interface SingleHandTarget {
-  /** Reference bone frame ('head' rotates with the posed Head so mouth/chin/forehead track head tilt!). */
-  ref: 'head' | 'shoulders' | 'chest' | 'hips'
+  /** Reference bone frame ('head' rotates with posed Head; 'floor' anchors Y directly to floor plane y = 0!). */
+  ref: 'head' | 'shoulders' | 'chest' | 'hips' | 'floor'
   /** Offsets in ref frame (fractions of hipHeight): +right = character's left (+X), +up = +Y, +forward = +Z. */
   right?: number
   up?: number
@@ -41,6 +47,8 @@ export interface SingleHandTarget {
   palmDir?: [number, number, number]
   /** Optional elbow pole hint in character frame [left, up, forward]. */
   elbowPole?: [number, number, number]
+  /** Blend weight [0..1] for explicit elbowPole over base FK elbow plane (defaults to 0 = fallback only). */
+  poleWeight?: number
 }
 
 export interface HandTargetsSpec {
@@ -56,10 +64,10 @@ interface HandLocalBasis {
 }
 
 const DEFAULT_GAP: Record<HandContactMode, number> = {
-  palms: 0.028,
-  clasp: 0.028,
-  salute: 0.085,
-  grip: 0.032,
+  palms: 0.036,
+  clasp: 0.036,
+  salute: 0.088,
+  grip: 0.036,
 }
 
 const _mat = new T.Matrix4()
@@ -213,6 +221,80 @@ function alignHandWorldQuaternion(
   }
 }
 
+/**
+ * Blend a Hand bone toward `targetHandW` while distributing axial pronation/supination twist
+ * along the exact forearm bone axis (LowerArm -> Hand) onto LowerArm (~74%) and Hand (~26%).
+ * Rotating LowerArm around the exact E->W axis moves the wrist position by 0.000mm and preserves
+ * the final world hand orientation bit-for-bit, completely eliminating candy-wrapper wrist pinching!
+ */
+function applyHandOrientationWithForearmTwist(
+  uIdx: number,
+  lIdx: number,
+  hIdx: number,
+  targetHandW: T.Quaternion,
+  weight: number,
+  initial: T.Quaternion[],
+  bones: T.Bone[],
+  boneToIdx: Map<T.Object3D, number>,
+  localQuats: T.Quaternion[],
+  world: { mats: T.Matrix4[]; quats: T.Quaternion[]; pos: T.Vector3[] },
+  twistShare = 0.88,
+): void {
+  const curHandW = world.quats[lIdx].clone().multiply(localQuats[hIdx]).normalize()
+  const tQ = targetHandW.clone()
+  if (curHandW.dot(tQ) < 0) tQ.set(-tQ.x, -tQ.y, -tQ.z, -tQ.w)
+  const desiredHandW = curHandW.slerp(tQ, weight).normalize()
+
+  const forearmAxisW = world.pos[hIdx].clone().sub(world.pos[lIdx])
+  if (forearmAxisW.lengthSq() > 1e-8 && twistShare > 0) {
+    forearmAxisW.normalize()
+    const restHandW = world.quats[lIdx].clone().multiply(initial[hIdx]).normalize()
+    const qDeltaW = desiredHandW.clone().multiply(restHandW.clone().invert()).normalize()
+    if (qDeltaW.w < 0) qDeltaW.set(-qDeltaW.x, -qDeltaW.y, -qDeltaW.z, -qDeltaW.w)
+    const proj =
+      qDeltaW.x * forearmAxisW.x + qDeltaW.y * forearmAxisW.y + qDeltaW.z * forearmAxisW.z
+    const qTwistW = new T.Quaternion(
+      forearmAxisW.x * proj,
+      forearmAxisW.y * proj,
+      forearmAxisW.z * proj,
+      qDeltaW.w,
+    )
+    if (qTwistW.lengthSq() > 1e-10) {
+      qTwistW.normalize()
+      // For large overhead twists (>60°), also share axial humeral roll around the exact UpperArm
+      // axis (S->E) so Elbow E & Wrist W move 0.000mm while Shoulder, Elbow & Wrist stay silky smooth!
+      const twistAngle = 2 * Math.acos(T.MathUtils.clamp(qTwistW.w, -1, 1))
+      const upperAxisW = world.pos[lIdx].clone().sub(world.pos[uIdx])
+      if (twistAngle > 1.0 && upperAxisW.lengthSq() > 1e-8) {
+        upperAxisW.normalize()
+        const align = T.MathUtils.clamp((upperAxisW.dot(forearmAxisW) - 0.1) / 0.5, 0, 1)
+        const upperAng = Math.min(1.35, (twistAngle - 0.75) * 0.55) * align
+        if (upperAng > 0.02) {
+          const sign = proj >= 0 ? 1 : -1
+          const qUpperRollW = new T.Quaternion().setFromAxisAngle(upperAxisW, sign * upperAng)
+          const newUpperW = qUpperRollW.multiply(world.quats[uIdx]).normalize()
+          const uParentIdx = bones[uIdx].parent ? boneToIdx.get(bones[uIdx].parent!) : undefined
+          const uParentW =
+            uParentIdx !== undefined
+              ? world.quats[uParentIdx]
+              : bones[uIdx].parent
+                ? new T.Quaternion().setFromRotationMatrix(bones[uIdx].parent!.matrixWorld)
+                : new T.Quaternion()
+          localQuats[uIdx].copy(uParentW).invert().multiply(newUpperW).normalize()
+          world.quats[uIdx].copy(newUpperW)
+        }
+      }
+      const qRollW = new T.Quaternion().slerp(qTwistW, twistShare).normalize()
+      const newLowerW = qRollW.multiply(world.quats[lIdx]).normalize()
+      localQuats[lIdx].copy(world.quats[uIdx]).invert().multiply(newLowerW).normalize()
+      world.quats[lIdx].copy(newLowerW)
+    }
+  }
+
+  localQuats[hIdx].copy(world.quats[lIdx]).invert().multiply(desiredHandW).normalize()
+  world.quats[hIdx].copy(desiredHandW)
+}
+
 /** Closed-form 2-bone analytical IK for one arm (UpperArm -> LowerArm -> Hand). */
 function solveTwoBoneArm(
   uIdx: number,
@@ -225,6 +307,7 @@ function solveTwoBoneArm(
   localQuats: T.Quaternion[],
   localPositions: T.Vector3[],
   world: { mats: T.Matrix4[]; quats: T.Quaternion[]; pos: T.Vector3[] },
+  poleBias = 0,
 ): void {
   const S = world.pos[uIdx]
   const E = world.pos[lIdx]
@@ -244,15 +327,16 @@ function solveTwoBoneArm(
   const d = T.MathUtils.clamp(rawDist, minDist, maxDist)
   const u = toT.clone().divideScalar(rawDist)
 
-  // Preserve the base pose's natural elbow bend plane
+  // Preserve the base pose's natural elbow bend plane (or blend toward explicit overhead pole when requested)
   const sw = W.clone().sub(S)
   const swLen = sw.length()
   let pole = fallbackPoleW.clone()
-  if (swLen > 1e-4) {
+  if (swLen > 1e-4 && poleBias < 0.999) {
     const swDir = sw.divideScalar(swLen)
     const off = v1.clone().addScaledVector(swDir, -v1.dot(swDir))
     if (off.length() > L1 * 0.06) {
-      pole = off.normalize()
+      off.normalize()
+      pole = poleBias > 0 ? off.lerp(fallbackPoleW, poleBias).normalize() : off
     }
   }
   pole.addScaledVector(u, -pole.dot(u))
@@ -405,7 +489,12 @@ export function applyHandContactToLocalQuats(
     }
   }
 
-  const gap = (spec.gap ?? DEFAULT_GAP[spec.mode]) * hipHeight
+  // Enforce anatomical minimum palm thickness clearance so pressed palms kiss flush and NEVER interpenetrate!
+  const minPalmClearance = (basisL.handLen + basisR.handLen) * 0.132
+  const gap = Math.max(
+    (spec.gap ?? DEFAULT_GAP[spec.mode]) * hipHeight,
+    spec.mode === 'palms' || spec.mode === 'clasp' ? minPalmClearance : 0,
+  )
   let goalL: T.Vector3
   let goalR: T.Vector3
   let solveRight = true
@@ -463,13 +552,20 @@ export function applyHandContactToLocalQuats(
   const targetL = wL0.clone().lerp(goalL, weight)
   const targetR = wR0.clone().lerp(goalR, weight)
 
-  // Solve 2-bone analytical arm IK for each arm, keeping elbows naturally outward/down
-  const poleL = charLeft.clone().multiplyScalar(0.72).addScaledVector(charUp, -0.58).addScaledVector(charFwd, -0.25).normalize()
-  const poleR = charLeft.clone().multiplyScalar(-0.72).addScaledVector(charUp, -0.58).addScaledVector(charFwd, -0.25).normalize()
+  // Solve 2-bone analytical arm IK for each arm: keep elbows naturally outward/down at chest height,
+  // or gracefully arched WIDE outward & cleanly in the body plane (zero behind-head clipping!) overhead!
+  const isOverhead = center.clone().sub(shoulderMid).dot(charUp) > hipHeight * 0.22
+  const poleL = isOverhead
+    ? charLeft.clone().multiplyScalar(0.95).addScaledVector(charUp, 0.16).addScaledVector(charFwd, 0.26).normalize()
+    : charLeft.clone().multiplyScalar(0.72).addScaledVector(charUp, -0.58).addScaledVector(charFwd, -0.25).normalize()
+  const poleR = isOverhead
+    ? charLeft.clone().multiplyScalar(-0.95).addScaledVector(charUp, 0.16).addScaledVector(charFwd, 0.26).normalize()
+    : charLeft.clone().multiplyScalar(-0.72).addScaledVector(charUp, -0.58).addScaledVector(charFwd, -0.25).normalize()
+  const overheadBias = isOverhead ? 0.94 * weight : 0
 
-  solveTwoBoneArm(uL, lL, hL, targetL, poleL, bones, boneToIdx, localQuats, localPositions, world)
+  solveTwoBoneArm(uL, lL, hL, targetL, poleL, bones, boneToIdx, localQuats, localPositions, world, overheadBias)
   if (solveRight) {
-    solveTwoBoneArm(uR, lR, hR, targetR, poleR, bones, boneToIdx, localQuats, localPositions, world)
+    solveTwoBoneArm(uR, lR, hR, targetR, poleR, bones, boneToIdx, localQuats, localPositions, world, overheadBias)
   }
 
   // Align palm orientations cleanly for 'palms', 'clasp', and 'salute'
@@ -483,22 +579,17 @@ export function applyHandContactToLocalQuats(
       .normalize()
 
     if (spec.mode === 'palms') {
-      // Both palms face strictly inward toward each other with a gentle ~4° lotus convergence toward fingertips
-      const fL = fDirW.clone().addScaledVector(charLeft, -0.06).normalize()
-      const fR = fDirW.clone().addScaledVector(charLeft, 0.06).normalize()
+      // Both palms AND fingertips kiss flush surface-to-surface (~1–2mm, zero interpenetration!)
+      const fL = fDirW.clone().addScaledVector(charLeft, -0.062).normalize()
+      const fR = fDirW.clone().addScaledVector(charLeft, 0.062).normalize()
       const palmL = charLeft.clone().negate()
       const palmR = charLeft.clone()
 
       const qTargetLW = alignHandWorldQuaternion('left', basisL, fL, palmL)
       const qTargetRW = alignHandWorldQuaternion('right', basisR, fR, palmR)
 
-      const curLW = world.quats[lL].clone().multiply(localQuats[hL]).normalize()
-      const curRW = world.quats[lR].clone().multiply(localQuats[hR]).normalize()
-      const blendedLW = curLW.slerp(qTargetLW, weight).normalize()
-      const blendedRW = curRW.slerp(qTargetRW, weight).normalize()
-
-      localQuats[hL].copy(world.quats[lL]).invert().multiply(blendedLW).normalize()
-      localQuats[hR].copy(world.quats[lR]).invert().multiply(blendedRW).normalize()
+      applyHandOrientationWithForearmTwist(uL, lL, hL, qTargetLW, weight, initial, bones, boneToIdx, localQuats, world)
+      applyHandOrientationWithForearmTwist(uR, lR, hR, qTargetRW, weight, initial, bones, boneToIdx, localQuats, world)
     } else if (spec.mode === 'salute') {
       // Kung Fu Salute: Left open palm faces right (-charLeft), fingers pointing up/forward;
       // Right fist knuckles point straight into Left palm (+charLeft), palm facing back (-charFwd) => thumb on top!
@@ -508,32 +599,27 @@ export function applyHandContactToLocalQuats(
       const palmR = charFwd.clone().negate()
       const qTargetRW = alignHandWorldQuaternion('right', basisR, fR, palmR)
 
-      const curLW = world.quats[lL].clone().multiply(localQuats[hL]).normalize()
-      const curRW = world.quats[lR].clone().multiply(localQuats[hR]).normalize()
-      localQuats[hL].copy(world.quats[lL]).invert().multiply(curLW.slerp(qTargetLW, weight).normalize()).normalize()
-      localQuats[hR].copy(world.quats[lR]).invert().multiply(curRW.slerp(qTargetRW, weight).normalize()).normalize()
+      applyHandOrientationWithForearmTwist(uL, lL, hL, qTargetLW, weight, initial, bones, boneToIdx, localQuats, world)
+      applyHandOrientationWithForearmTwist(uR, lR, hR, qTargetRW, weight, initial, bones, boneToIdx, localQuats, world)
     } else if (spec.mode === 'clasp') {
       // Clasped hands: gently cupped palms facing each other cleanly without crossing through each other
-      const fL = fDirW.clone().addScaledVector(charLeft, -0.04).normalize()
-      const fR = fDirW.clone().addScaledVector(charLeft, 0.04).normalize()
+      const fL = fDirW.clone().addScaledVector(charLeft, -0.025).normalize()
+      const fR = fDirW.clone().addScaledVector(charLeft, 0.025).normalize()
       const palmL = charLeft.clone().multiplyScalar(-0.96).addScaledVector(charFwd, -0.26).normalize()
       const palmR = charLeft.clone().multiplyScalar(0.96).addScaledVector(charFwd, 0.26).normalize()
 
       const qTargetLW = alignHandWorldQuaternion('left', basisL, fL, palmL)
       const qTargetRW = alignHandWorldQuaternion('right', basisR, fR, palmR)
 
-      const curLW = world.quats[lL].clone().multiply(localQuats[hL]).normalize()
-      const curRW = world.quats[lR].clone().multiply(localQuats[hR]).normalize()
-      localQuats[hL].copy(world.quats[lL]).invert().multiply(curLW.slerp(qTargetLW, weight * 0.96).normalize()).normalize()
-      localQuats[hR].copy(world.quats[lR]).invert().multiply(curRW.slerp(qTargetRW, weight * 0.96).normalize()).normalize()
+      applyHandOrientationWithForearmTwist(uL, lL, hL, qTargetLW, weight * 0.96, initial, bones, boneToIdx, localQuats, world)
+      applyHandOrientationWithForearmTwist(uR, lR, hR, qTargetRW, weight * 0.96, initial, bones, boneToIdx, localQuats, world)
     }
   } else if (spec.mode === 'grip') {
     // Align Left support palm cleanly onto Right grip hand pointing forward along aim line!
     const aimDir = goalR.clone().sub(sR).normalize()
     const palmL = charLeft.clone().negate()
     const qTargetLW = alignHandWorldQuaternion('left', basisL, aimDir, palmL)
-    const curLW = world.quats[lL].clone().multiply(localQuats[hL]).normalize()
-    localQuats[hL].copy(world.quats[lL]).invert().multiply(curLW.slerp(qTargetLW, weight * 0.9).normalize()).normalize()
+    applyHandOrientationWithForearmTwist(uL, lL, hL, qTargetLW, weight * 0.9, initial, bones, boneToIdx, localQuats, world)
   }
 }
 
@@ -600,6 +686,19 @@ export function applyHandTargetsToLocalQuats(
   const headUp = restUp.clone().applyQuaternion(qHeadDelta).normalize()
   const headFwd = restFwd.clone().applyQuaternion(qHeadDelta).normalize()
 
+  const restFloorY = Math.min(
+    ...bones.map((_, i) => restWorld.pos[i].y),
+  )
+  // Rest foot ankle height (sole sits at restFloorY - restAnkleClearance ≈ 0)
+  const fLIdx0 = canonToIdx.get('leftFoot')
+  const fRIdx0 = canonToIdx.get('rightFoot')
+  const restAnkleY0 =
+    fLIdx0 !== undefined && fRIdx0 !== undefined
+      ? Math.min(restWorld.pos[fLIdx0].y, restWorld.pos[fRIdx0].y)
+      : restFloorY
+  // Actual floor Y plane (typically 0.0 on Anime Fantasy & Knight rigs!)
+  const floorPlaneY = Math.max(0, restAnkleY0 - 0.09 * hipHeight)
+
   const solveSide = (
     side: 'left' | 'right',
     spec: SingleHandTarget | undefined,
@@ -615,20 +714,35 @@ export function applyHandTargetsToLocalQuats(
     const axL = useHead ? headLeft : charLeft
     const axU = useHead ? headUp : charUp
     const axF = useHead ? headFwd : charFwd
-    const refPos =
-      spec.ref === 'head'
-        ? world.pos[headIdx]
-        : spec.ref === 'shoulders'
-          ? shoulderMid
-          : spec.ref === 'chest'
-            ? world.pos[chestIdx]
-            : world.pos[hipsIdx]
+    let goal: T.Vector3
+    if (spec.ref === 'floor') {
+      // Anchor X/Z relative to shoulder midpoint projected horizontally, and Y directly on the floor plane!
+      const horizFwd = charFwd.clone().setY(0)
+      if (horizFwd.lengthSq() < 1e-5) horizFwd.set(0, 0, 1)
+      horizFwd.normalize()
+      const horizLeft = new T.Vector3().crossVectors(new T.Vector3(0, 1, 0), horizFwd).normalize()
+      // Match left/right polarity with charLeft
+      if (horizLeft.dot(charLeft) < 0) horizLeft.negate()
+      goal = new T.Vector3(shoulderMid.x, floorPlaneY, shoulderMid.z)
+        .addScaledVector(horizLeft, (spec.right ?? 0) * hipHeight)
+        .addScaledVector(new T.Vector3(0, 1, 0), (spec.up ?? 0.065) * hipHeight)
+        .addScaledVector(horizFwd, (spec.forward ?? 0.25) * hipHeight)
+    } else {
+      const refPos =
+        spec.ref === 'head'
+          ? world.pos[headIdx]
+          : spec.ref === 'shoulders'
+            ? shoulderMid
+            : spec.ref === 'chest'
+              ? world.pos[chestIdx]
+              : world.pos[hipsIdx]
 
-    const goal = refPos
-      .clone()
-      .addScaledVector(axL, (spec.right ?? 0) * hipHeight)
-      .addScaledVector(axU, (spec.up ?? 0) * hipHeight)
-      .addScaledVector(axF, (spec.forward ?? 0) * hipHeight)
+      goal = refPos
+        .clone()
+        .addScaledVector(axL, (spec.right ?? 0) * hipHeight)
+        .addScaledVector(axU, (spec.up ?? 0) * hipHeight)
+        .addScaledVector(axF, (spec.forward ?? 0) * hipHeight)
+    }
     const targetW = world.pos[hIdx].clone().lerp(goal, weight)
 
     const ep = spec.elbowPole ?? [side === 'left' ? 0.65 : -0.65, -0.7, 0.25]
@@ -639,7 +753,19 @@ export function applyHandTargetsToLocalQuats(
       .addScaledVector(charFwd, ep[2])
       .normalize()
 
-    solveTwoBoneArm(uIdx, lIdx, hIdx, targetW, poleW, bones, boneToIdx, localQuats, localPositions, world)
+    solveTwoBoneArm(
+      uIdx,
+      lIdx,
+      hIdx,
+      targetW,
+      poleW,
+      bones,
+      boneToIdx,
+      localQuats,
+      localPositions,
+      world,
+      spec.poleWeight ?? 0,
+    )
 
     if (spec.fingerDir && spec.palmDir) {
       const basis = measureHandLocalBasis(side, hIdx, lIdx, canonToIdx, restWorld, restFwd, hipHeight)
@@ -656,9 +782,7 @@ export function applyHandTargetsToLocalQuats(
         .addScaledVector(axF, spec.palmDir[2])
         .normalize()
       const qTargetW = alignHandWorldQuaternion(side, basis, fW, pW)
-      const curW = world.quats[lIdx].clone().multiply(localQuats[hIdx]).normalize()
-      const blendedW = curW.slerp(qTargetW, weight).normalize()
-      localQuats[hIdx].copy(world.quats[lIdx]).invert().multiply(blendedW).normalize()
+      applyHandOrientationWithForearmTwist(uIdx, lIdx, hIdx, qTargetW, weight, initial, bones, boneToIdx, localQuats, world)
     }
   }
 
@@ -667,8 +791,82 @@ export function applyHandTargetsToLocalQuats(
 }
 
 /**
- * Convenience adapter for `evaluatePosePreset`: applies `HandContactSpec` and/or `HandTargetsSpec`
- * directly onto an array of local delta Euler angles (degrees) without mutating the Three.js scene.
+ * Adjust Hips local position vertically (in-place) so the character's lowest supporting landmark
+ * sits cleanly on the floor plane (no floating, no sinking underground) across ANY humanoid rig!
+ */
+export function groundHipsToFloor(
+  bones: T.Bone[],
+  initial: T.Quaternion[],
+  home: T.Vector3[],
+  canonMap: Map<T.Bone, CanonicalBone>,
+  localQuats: T.Quaternion[],
+  localPositions: T.Vector3[],
+  hipHeight: number,
+  mode: GroundMode,
+): void {
+  if (mode === 'none') return
+
+  const boneToIdx = new Map<T.Object3D, number>()
+  const canonToIdx = new Map<CanonicalBone, number>()
+  bones.forEach((b, i) => {
+    boneToIdx.set(b, i)
+    const c = canonMap.get(b)
+    if (c) canonToIdx.set(c, i)
+  })
+  const hipsIdx = canonToIdx.get('hips')
+  const fL = canonToIdx.get('leftFoot')
+  const fR = canonToIdx.get('rightFoot')
+  if (hipsIdx === undefined || fL === undefined || fR === undefined) return
+
+  const restWorld = computeBoneWorlds(bones, boneToIdx, initial, home)
+  const world = computeBoneWorlds(bones, boneToIdx, localQuats, localPositions)
+  const restAnkleY = Math.min(restWorld.pos[fL].y, restWorld.pos[fR].y)
+  const floorY = restAnkleY - 0.09 * hipHeight
+
+  let worldDeltaY = 0
+  if (mode === 'feet' || mode === 'noSink') {
+    const minFootY = Math.min(world.pos[fL].y, world.pos[fR].y)
+    const diff = restAnkleY - minFootY
+    if (mode === 'feet') {
+      worldDeltaY = diff
+    } else if (diff > 0) {
+      // 'noSink': lift only when a foot dips below the floor plane!
+      worldDeltaY = diff
+    }
+  } else if (mode === 'floor') {
+    // Find lowest body contact surface relative to floorY: feet soles, knees, hands, hips, head
+    const clearances: number[] = [
+      world.pos[fL].y - restAnkleY,
+      world.pos[fR].y - restAnkleY,
+      world.pos[hipsIdx].y - (floorY + 0.115 * hipHeight),
+    ]
+    const kL = canonToIdx.get('leftLowerLeg')
+    const kR = canonToIdx.get('rightLowerLeg')
+    if (kL !== undefined) clearances.push(world.pos[kL].y - (floorY + 0.068 * hipHeight))
+    if (kR !== undefined) clearances.push(world.pos[kR].y - (floorY + 0.068 * hipHeight))
+    const hL = canonToIdx.get('leftHand')
+    const hR = canonToIdx.get('rightHand')
+    if (hL !== undefined) clearances.push(world.pos[hL].y - (floorY + 0.055 * hipHeight))
+    if (hR !== undefined) clearances.push(world.pos[hR].y - (floorY + 0.055 * hipHeight))
+    const headIdx = canonToIdx.get('head')
+    if (headIdx !== undefined) clearances.push(world.pos[headIdx].y - (floorY + 0.12 * hipHeight))
+    const minClear = Math.min(...clearances)
+    worldDeltaY = -minClear
+  }
+
+  if (Math.abs(worldDeltaY) < 1e-4) return
+
+  // Transform pure vertical worldDeltaY into Hips parent local space
+  const hipsBone = bones[hipsIdx]
+  const parentMat = hipsBone.parent ? hipsBone.parent.matrixWorld.clone() : new T.Matrix4()
+  const invLinear = new T.Matrix3().setFromMatrix4(parentMat).invert()
+  const localDelta = new T.Vector3(0, worldDeltaY, 0).applyMatrix3(invLinear)
+  localPositions[hipsIdx].add(localDelta)
+}
+
+/**
+ * Convenience adapter for `evaluatePosePreset`: applies `groundMode`, `HandContactSpec`, and/or `HandTargetsSpec`
+ * directly onto pose local angles & positions without mutating the Three.js scene.
  */
 export function applyHandContactToPoseAngles(
   bones: T.Bone[],
@@ -680,7 +878,8 @@ export function applyHandContactToPoseAngles(
   hipHeight: number,
   spec?: HandContactSpec,
   targets?: HandTargetsSpec,
-): Angles[] {
+  groundMode: GroundMode = 'none',
+): { rotation: Angles[]; positions: (T.Vector3 | undefined)[] } {
   const localQuats = bones.map((_, i) => {
     const a = deltaAngles[i] ?? ([0, 0, 0] as Angles)
     _euler.set(
@@ -693,6 +892,11 @@ export function applyHandContactToPoseAngles(
     return initial[i].clone().multiply(_dq).normalize()
   })
   const localPositions = bones.map((_, i) => (positions[i] ?? home[i]).clone())
+
+  // 1) Ground the skeleton first so floor-anchored hand targets (e.g. Hero Landing fist, Push-Up palms) meet the true floor!
+  if (groundMode !== 'none') {
+    groundHipsToFloor(bones, initial, home, canonMap, localQuats, localPositions, hipHeight, groundMode)
+  }
 
   if (spec) {
     applyHandContactToLocalQuats(
@@ -719,13 +923,23 @@ export function applyHandContactToPoseAngles(
     )
   }
 
-  return bones.map((_, i) => {
+  const outPositions = positions.slice()
+  if (groundMode !== 'none') {
+    for (let i = 0; i < bones.length; i++) {
+      if (localPositions[i].distanceToSquared(home[i]) > 1e-8) {
+        outPositions[i] = localPositions[i].clone()
+      }
+    }
+  }
+
+  const rotation = bones.map((_, i) => {
     _quat.copy(initial[i]).invert().multiply(localQuats[i]).normalize()
     _euler.setFromQuaternion(_quat, 'XYZ')
     return [
       T.MathUtils.radToDeg(_euler.x),
       T.MathUtils.radToDeg(_euler.y),
       T.MathUtils.radToDeg(_euler.z),
-    ]
+    ] as Angles
   })
+  return { rotation, positions: outPositions }
 }

@@ -128,10 +128,10 @@ export function humanoid(m: Model): Joint[] {
         const pt = new T.Vector3(lx * hs, ly * hs, lz * hs).applyMatrix4(handMatL)
         return [s < 0 ? -pt.x : pt.x, pt.y, pt.z]
       }
-      // Opposable thumb (3 phalanges)
-      const t1 = place('Thumb1' + side, handIdx, ...toWorld(-0.005, -0.02, 0.025))
-      const t2 = place('Thumb2' + side, t1, ...toWorld(-0.012, -0.044, 0.042))
-      place('Thumb3' + side, t2, ...toWorld(-0.0165, -0.066, 0.055))
+      // Opposable thumb (3 phalanges aligned cleanly with palm plane -> zero thumb-to-thumb clip in flat palms!)
+      const t1 = place('Thumb1' + side, handIdx, ...toWorld(-0.0025, -0.02, 0.026))
+      const t2 = place('Thumb2' + side, t1, ...toWorld(-0.0044, -0.044, 0.043))
+      place('Thumb3' + side, t2, ...toWorld(-0.0062, -0.066, 0.056))
       // 4 fingers (Index, Middle, Ring, Pinky — 3 phalanges each matching scripts/anime-aaa.mjs!)
       const specs: [string, number, number, number, number][] = [
         ['Index', 0.0265, -0.063, 0.03, 0.021],
@@ -154,7 +154,7 @@ export function humanoid(m: Model): Joint[] {
       place('Head', 3, 0, 1.402, 0.004)
       for (const s of [-1, 1]) {
         const side = s < 0 ? '_R' : '_L'
-        const upper = place('UpperArm' + side, 2, s * 0.148, 1.298, -0.008)
+        const upper = place('UpperArm' + side, 2, s * 0.138, 1.29, -0.008)
         const lower = place('LowerArm' + side, upper, s * 0.222, 1.072, -0.012)
         const hand = place('Hand' + side, lower, s * handX, handY, handZ)
         addFingers(hand, side, s)
@@ -170,7 +170,7 @@ export function humanoid(m: Model): Joint[] {
       place('Head', 3, 0, 1.515, 0.004)
       for (const s of [-1, 1]) {
         const side = s < 0 ? '_R' : '_L'
-        const upper = place('UpperArm' + side, 2, s * 0.19, 1.4, -0.008)
+        const upper = place('UpperArm' + side, 2, s * 0.174, 1.388, -0.008)
         const lower = place('LowerArm' + side, upper, s * 0.275, 1.145, -0.014)
         const hand = place('Hand' + side, lower, s * handX, handY, handZ)
         addFingers(hand, side, s)
@@ -526,10 +526,14 @@ function computeHumanoidVertexMasks(
   }
   const SPINE_SET = makeSet('Hips', 'Spine', 'Chest', 'Neck', 'Head')
   const PELVIS_C_SET = makeSet('Hips', 'Spine')
-  const ARM_L_SET = makeSet('Chest', 'UpperArm_L', 'LowerArm_L', 'Hand_L')
-  const ARM_R_SET = makeSet('Chest', 'UpperArm_R', 'LowerArm_R', 'Hand_R')
+  // Independent side arm shells rotate cleanly as a true ball-in-socket around UpperArm without
+  // 50/50 Chest+UpperArm LBS collapse (which creates black armpit tears at +150°..+165° overhead!).
+  const ARM_L_SET = makeSet('UpperArm_L', 'LowerArm_L', 'Hand_L')
+  const ARM_R_SET = makeSet('UpperArm_R', 'LowerArm_R', 'Hand_R')
   const HAND_L_SET = makeSet('LowerArm_L', 'Hand_L')
   const HAND_R_SET = makeSet('LowerArm_R', 'Hand_R')
+  const PALM_L_SET = makeSet('Hand_L')
+  const PALM_R_SET = makeSet('Hand_R')
   const LEG_L_SET = makeSet('Hips', 'UpperLeg_L', 'LowerLeg_L', 'Foot_L')
   const LEG_R_SET = makeSet('Hips', 'UpperLeg_R', 'LowerLeg_R', 'Foot_R')
   const FOOT_L_SET = makeSet('LowerLeg_L', 'Foot_L')
@@ -666,15 +670,17 @@ function computeHumanoidVertexMasks(
     my: number,
     mz: number,
     handIdx: number | undefined,
-    fallback: Set<number>,
+    cuffFallback: Set<number>,
+    palmFallback: Set<number>,
     chains: { ids: number[]; set: Set<number> }[],
   ): Set<number> | MaskedSkin => {
-    if (!chains.length || handIdx === undefined) return fallback
+    if (!chains.length || handIdx === undefined) return cuffFallback
     const hp = joints[handIdx].point
-    // Wrist cuff and sculpted palm span behind handZ and start up near wrist height;
-    // individual fingers start below knuckles (maxY < handY - 0.012) and thumb sits strictly in front (+Z).
+    // Wrist cuff extends well above the wrist onto the forearm (maxY > hp.y + 0.028) and blends with LowerArm;
+    // the anatomical metacarpal palm sits strictly at/below the wrist (maxY <= hp.y + 0.028) -> rigid 100% Hand
+    // so bending the wrist never shears or drags the palm sideways across x = 0 into the opposite hand!
     const isWristOrPalm = b.maxY > hp[1] - 0.012 && b.minZ < hp[2] - 0.01
-    if (isWristOrPalm) return fallback
+    if (isWristOrPalm) return b.maxY <= hp[1] + 0.028 ? palmFallback : cuffFallback
     let bestChain = chains[0]
     let bestD = Infinity
     for (const ch of chains) {
@@ -703,7 +709,7 @@ function computeHumanoidVertexMasks(
         shellKind.set(
           rootId,
           b.maxY < elbY - shHalf * 0.35
-            ? classifyHandShell(b, mx, my, mz, handL, HAND_L_SET, leftFingers)
+            ? classifyHandShell(b, mx, my, mz, handL, HAND_L_SET, PALM_L_SET, leftFingers)
             : ARM_L_SET,
         )
       } else {
@@ -716,7 +722,7 @@ function computeHumanoidVertexMasks(
         shellKind.set(
           rootId,
           b.maxY < elbY - shHalf * 0.35
-            ? classifyHandShell(b, mx, my, mz, handR, HAND_R_SET, rightFingers)
+            ? classifyHandShell(b, mx, my, mz, handR, HAND_R_SET, PALM_R_SET, rightFingers)
             : ARM_R_SET,
         )
       } else {

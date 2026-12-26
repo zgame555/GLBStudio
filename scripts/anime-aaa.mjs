@@ -1004,8 +1004,8 @@ function generateCharacter(gender) {
         neckY: 1.345,
         headMinY: 1.378,
         headMaxY: 1.635,
-        shX: 0.148,
-        shY: 1.298,
+        shX: 0.138,
+        shY: 1.29,
         elbX: 0.222,
         elbY: 1.072,
         handX: 0.288,
@@ -1023,8 +1023,8 @@ function generateCharacter(gender) {
         neckY: 1.455,
         headMinY: 1.488,
         headMaxY: 1.765,
-        shX: 0.19,
-        shY: 1.4,
+        shX: 0.174,
+        shY: 1.388,
         elbX: 0.275,
         elbY: 1.145,
         handX: 0.348,
@@ -1075,14 +1075,17 @@ function generateCharacter(gender) {
           { y: 1.468, rx: 0.052 + pad * 0.25, rz: 0.05 + pad * 0.25, cz: -0.004 },
         ]
 
-  // Dense-joint arm tubes: tapered rounded deltoid root + 5 elbow loops + 4 wrist loops for silky bending!
+  // Dense-joint arm tubes: sleek spherical deltoid cap matching bicep radius centered on UpperArm pivot
+  // (zero protruding shoulder bulb AND zero armpit tear at +165° overhead!) + 5 elbow loops + 4 wrist loops!
   const armNodes = (pad = 0) =>
     female
       ? [
-          { p: [0.092, 1.258, -0.006], rx: 0.024 + pad * 0.35, rz: 0.024 + pad * 0.35 },
-          { p: [0.122, 1.272, -0.007], rx: 0.037 + pad * 0.75, rz: 0.037 + pad * 0.75 },
-          { p: [0.148, 1.268, -0.008], rx: 0.039 + pad, rz: 0.039 + pad },
-          { p: [0.168, 1.242, -0.009], rx: 0.036 + pad, rz: 0.036 + pad },
+          // 4-ring sleek spherical deltoid dome centered on S=(0.138, 1.290, -0.008), R=0.0365+pad
+          { p: [0.125, 1.322, -0.007], rx: 0.011 + pad * 0.3, rz: 0.011 + pad * 0.3 },
+          { p: [0.13, 1.312, -0.007], rx: 0.026 + pad * 0.72, rz: 0.026 + pad * 0.72 },
+          { p: [0.135, 1.298, -0.008], rx: 0.0355 + pad * 0.97, rz: 0.0355 + pad * 0.97 },
+          { p: [0.14, 1.285, -0.008], rx: 0.0365 + pad, rz: 0.0365 + pad },
+          { p: [0.165, 1.238, -0.009], rx: 0.0345 + pad, rz: 0.0345 + pad },
           { p: [0.186, 1.192, -0.011], rx: 0.033 + pad, rz: 0.033 + pad },
           { p: [0.205, 1.132, -0.012], rx: 0.031 + pad, rz: 0.031 + pad },
           { p: [0.214, 1.098, -0.012], rx: 0.03 + pad, rz: 0.03 + pad },
@@ -1096,11 +1099,13 @@ function generateCharacter(gender) {
           { p: [0.293, 0.838, 0.016], rx: 0.0135 + pad, rz: 0.023 + pad },
         ]
       : [
-          { p: [0.118, 1.345, -0.006], rx: 0.03 + pad * 0.35, rz: 0.03 + pad * 0.35 },
-          { p: [0.156, 1.362, -0.007], rx: 0.048 + pad * 0.75, rz: 0.047 + pad * 0.75 },
-          { p: [0.186, 1.356, -0.008], rx: 0.05 + pad, rz: 0.049 + pad },
-          { p: [0.208, 1.325, -0.01], rx: 0.047 + pad, rz: 0.047 + pad },
-          { p: [0.228, 1.272, -0.012], rx: 0.044 + pad, rz: 0.044 + pad },
+          // 4-ring sleek spherical deltoid dome centered on S=(0.174, 1.388, -0.008), R=0.0455+pad
+          { p: [0.157, 1.428, -0.007], rx: 0.013 + pad * 0.28, rz: 0.013 + pad * 0.28 },
+          { p: [0.162, 1.416, -0.007], rx: 0.033 + pad * 0.73, rz: 0.033 + pad * 0.73 },
+          { p: [0.17, 1.398, -0.008], rx: 0.0445 + pad * 0.97, rz: 0.044 + pad * 0.97 },
+          { p: [0.177, 1.382, -0.008], rx: 0.0455 + pad, rz: 0.045 + pad },
+          { p: [0.204, 1.326, -0.01], rx: 0.0445 + pad, rz: 0.0445 + pad },
+          { p: [0.228, 1.272, -0.012], rx: 0.043 + pad, rz: 0.043 + pad },
           { p: [0.252, 1.206, -0.014], rx: 0.041 + pad, rz: 0.041 + pad },
           { p: [0.264, 1.172, -0.014], rx: 0.04 + pad, rz: 0.04 + pad },
           { p: [0.275, 1.145, -0.014], rx: 0.0395 + pad, rz: 0.0395 + pad },
@@ -1207,17 +1212,17 @@ function generateCharacter(gender) {
           true,
         )
       }
-      // Opposable anatomical thumb along front-inner palm edge (+Z, slightly -X) with 6 smooth rings
+      // Opposable anatomical thumb along front edge of palm (stays flush without crossing x=0 in flat-palm poses!)
       const tPad = fingerPad * 1.15
       smoothTube(
         fingerMat,
         [
-          { p: [-0.004 * hs, -0.018 * hs, 0.023 * hs], rx: 0.0094 * hs + tPad, rz: 0.0094 * hs + tPad },
-          { p: [-0.008 * hs, -0.032 * hs, 0.033 * hs], rx: 0.0086 * hs + tPad, rz: 0.0086 * hs + tPad },
-          { p: [-0.012 * hs, -0.044 * hs, 0.042 * hs], rx: 0.008 * hs + tPad, rz: 0.008 * hs + tPad },
-          { p: [-0.0145 * hs, -0.055 * hs, 0.049 * hs], rx: 0.0074 * hs + tPad, rz: 0.0074 * hs + tPad },
-          { p: [-0.0165 * hs, -0.066 * hs, 0.055 * hs], rx: 0.0068 * hs + tPad, rz: 0.0068 * hs + tPad },
-          { p: [-0.0185 * hs - extraTip * 0.15, -0.083 * hs - extraTip * 0.85, 0.063 * hs + extraTip * 0.55], rx: 0.0055 * hs + tPad * 0.85, rz: 0.0055 * hs + tPad * 0.85 },
+          { p: [-0.002 * hs, -0.018 * hs, 0.024 * hs], rx: 0.009 * hs + tPad, rz: 0.009 * hs + tPad },
+          { p: [-0.0032 * hs, -0.032 * hs, 0.034 * hs], rx: 0.0084 * hs + tPad, rz: 0.0084 * hs + tPad },
+          { p: [-0.0044 * hs, -0.044 * hs, 0.043 * hs], rx: 0.0078 * hs + tPad, rz: 0.0078 * hs + tPad },
+          { p: [-0.0054 * hs, -0.055 * hs, 0.05 * hs], rx: 0.0072 * hs + tPad, rz: 0.0072 * hs + tPad },
+          { p: [-0.0062 * hs, -0.066 * hs, 0.056 * hs], rx: 0.0066 * hs + tPad, rz: 0.0066 * hs + tPad },
+          { p: [-0.0068 * hs - extraTip * 0.1, -0.083 * hs - extraTip * 0.85, 0.064 * hs + extraTip * 0.55], rx: 0.0054 * hs + tPad * 0.85, rz: 0.0054 * hs + tPad * 0.85 },
         ],
         10,
         true,
@@ -1483,53 +1488,64 @@ function generateCharacter(gender) {
     })
     // Subtle flush cleavage bow strictly inside Tunic_Shirt front clearance
     smoothOrb(undieTrim, 0, 1.158, 0.086, 0.0065, 0.0055, 0.005, 1)
-    // Snug clean briefs completely enclosing upper hips & leg-junction (strictly inside Skirt/Trousers!)
+    // Snug clean briefs completely enclosing upper hips & leg-junction (32-seg concentric over Body, strictly inside Trousers!)
     sculptLathe(
       [undieTrim, undieMat, undieMat, undieMat, undieTrim],
       [
-        { y: 0.775, rx: 0.134, rz: 0.088, cz: -0.004 },
-        { y: 0.808, rx: 0.141, rz: 0.097, cz: -0.005 },
-        { y: 0.845, rx: 0.141, rz: 0.1, cz: -0.006 },
+        { y: 0.77, rx: 0.132, rz: 0.088, cz: -0.004 },
+        { y: 0.808, rx: 0.14, rz: 0.097, cz: -0.005 },
+        { y: 0.848, rx: 0.14, rz: 0.1, cz: -0.006 },
         { y: 0.888, rx: 0.138, rz: 0.099, cz: -0.006 },
-        { y: 0.916, rx: 0.124, rz: 0.09, cz: -0.004 },
-        { y: 0.934, rx: 0.114, rz: 0.084, cz: -0.002 },
+        { y: 0.918, rx: 0.123, rz: 0.09, cz: -0.004 },
+        { y: 0.936, rx: 0.114, rz: 0.084, cz: -0.002 },
       ],
-      28,
+      32,
+      { capTop: false },
     )
     sides(() => {
+      // Concentric 22-seg leg cuffs derived directly from legNodes(+0.006) up over hip dome -> ZERO skin poke on wide leg spread!
+      const fLegU = legNodes(0.006)
       smoothTube(
-        [undieTrim, undieMat],
+        [undieMat, undieMat, undieTrim],
         [
-          { p: [0.075, 0.77, -0.004], rx: 0.063, rz: 0.066 },
-          { p: [0.07, 0.822, -0.005], rx: 0.065, rz: 0.068 },
+          fLegU[0],
+          fLegU[1],
+          fLegU[2],
+          { p: [0.077, 0.774, -0.003], rx: 0.0655, rz: 0.068 },
         ],
-        18,
+        22,
         true,
         true,
       )
     })
   } else {
-    // Crisp athletic boxer-briefs enclosing Male hips cleanly, strictly inside Trousers (y >= 0.844)!
+    // Crisp athletic boxer-briefs enclosing Male hips cleanly (32-seg concentric, strictly inside Trousers!)
     sculptLathe(
       [undieTrim, undieMat, undieMat, undieMat, undieTrim],
       [
-        { y: 0.844, rx: 0.141, rz: 0.09, cz: -0.002 },
-        { y: 0.876, rx: 0.145, rz: 0.096, cz: -0.003 },
-        { y: 0.912, rx: 0.145, rz: 0.098, cz: -0.003 },
-        { y: 0.952, rx: 0.136, rz: 0.096, cz: -0.003 },
-        { y: 0.978, rx: 0.128, rz: 0.093, cz: -0.001 },
-        { y: 0.996, rx: 0.123, rz: 0.09, cz: 0.0 },
+        { y: 0.83, rx: 0.138, rz: 0.09, cz: -0.002 },
+        { y: 0.872, rx: 0.146, rz: 0.097, cz: -0.003 },
+        { y: 0.912, rx: 0.146, rz: 0.099, cz: -0.003 },
+        { y: 0.955, rx: 0.138, rz: 0.097, cz: -0.003 },
+        { y: 0.98, rx: 0.13, rz: 0.094, cz: -0.001 },
+        { y: 0.998, rx: 0.125, rz: 0.092, cz: 0.0 },
       ],
-      28,
+      32,
+      { capTop: false },
     )
     sides(() => {
+      // Concentric 22-seg boxer leg cuffs tucked cleanly inside briefs at hip dome, flaring +6.5mm at blue hem -> ZERO hip crease seam & ZERO skin poke!
+      const mLegIn = legNodes(0.005)
+      const mLegU = legNodes(0.0065)
       smoothTube(
-        [undieTrim, undieMat],
+        [undieMat, undieMat, undieTrim],
         [
-          { p: [0.083, 0.804, -0.001], rx: 0.068, rz: 0.07 },
-          { p: [0.08, 0.858, -0.002], rx: 0.067, rz: 0.069 },
+          mLegIn[0],
+          mLegIn[1],
+          mLegU[2],
+          { p: [0.0867, 0.805, -0.0004], rx: 0.0707, rz: 0.0729 },
         ],
-        18,
+        22,
         true,
         true,
       )
@@ -1554,9 +1570,9 @@ function generateCharacter(gender) {
     diamond(hairRibbon, 0, 1.258, 0.104, 0.02, 0.017, 0.011)
     sides(() => {
       // Smooth rounded puff-sleeve cap flowing seamlessly out of shoulder slope (NO boxy square corners!)
-      const sArm = armNodes(0.014).slice(0, 7)
+      const sArm = armNodes(0.014).slice(0, 8)
       smoothTube(
-        [tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicAccent],
+        [tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicAccent],
         sArm,
         20,
         true,
@@ -1576,9 +1592,9 @@ function generateCharacter(gender) {
     )
     sides(() => {
       // Smooth rounded deltoid sleeve following armNodes(+0.014) -> ZERO pointy shoulder ears!
-      const sArm = armNodes(0.014).slice(0, 7)
+      const sArm = armNodes(0.014).slice(0, 8)
       smoothTube(
-        [tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicAccent],
+        [tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicAccent],
         sArm,
         20,
         true,
@@ -1675,7 +1691,7 @@ function generateCharacter(gender) {
   part('Gloves')
   sides(() => {
     // Follow exact armNodes lower-forearm & wrist centerline at pad=+0.009 (+9mm outside bare skin!)
-    const gloveCuff = armNodes(0.009).slice(10)
+    const gloveCuff = armNodes(0.009).slice(11)
     smoothTube(
       gloveCuff.slice(0, -1).map((_, idx) => (idx === 0 ? goldMat : leatherMat)),
       gloveCuff,
@@ -1779,7 +1795,7 @@ function generateCharacter(gender) {
   sides(() => {
     // Sleek layered outer-deltoid dome seated cleanly outboard of shoulder (no sharp inward neck-stab wing!)
     const ps = female ? 0.86 : 1.08
-    place([D.shX + 0.024, D.shY - 0.01, -0.008], [0, 0, -0.46], () => {
+    place([D.shX + 0.03, D.shY - 0.002, -0.008], [0, 0, -0.46], () => {
       smoothOrb(armorMat, 0.022 * ps, 0.006 * ps, 0, 0.074 * ps, 0.05 * ps, 0.074 * ps, 2)
       smoothOrb(goldMat, 0.042 * ps, -0.016 * ps, 0, 0.062 * ps, 0.034 * ps, 0.068 * ps, 2)
       smoothOrb(bronzeMat, 0.056 * ps, -0.034 * ps, 0, 0.05 * ps, 0.024 * ps, 0.058 * ps, 1)
@@ -1790,7 +1806,7 @@ function generateCharacter(gender) {
   part('Gauntlets')
   sides(() => {
     // Follow exact armNodes forearm centerline at pad=+0.019 (+10mm outside Gloves!)
-    const gNodes = armNodes(0.019).slice(8, 13)
+    const gNodes = armNodes(0.019).slice(9, 14)
     smoothTube(
       gNodes.slice(0, -1).map((_, idx, arr) =>
         idx === 0 || idx === arr.length - 1 ? goldMat : armorMat,
