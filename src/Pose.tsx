@@ -25,6 +25,16 @@ import {
   WandSparkles,
   Upload,
   Smile,
+  Sparkles,
+  BookmarkPlus,
+  Play,
+  FileDown,
+  FileUp,
+  Sword,
+  GitCompareArrows,
+  Footprints,
+  Ghost,
+  PlaySquare,
 } from 'lucide-react'
 import { Model, Part } from './model'
 import { Joint, humanoid, rigModel } from './rig'
@@ -48,6 +58,30 @@ import {
 } from './weightPaint'
 import { applyVrmExpressions } from './vrm'
 import { EXPORT_PRESETS, type ExportPresetId } from './exportPresets'
+import {
+  POSE_PRESETS,
+  applyCustomPose,
+  captureCustomPose,
+  evaluatePosePreset,
+  loadCustomPoses,
+  saveCustomPoses,
+  type CustomPose,
+  type PoseCategory,
+  type PosePreset,
+} from './poses'
+import { CHARACTER_ANIMS, type CharacterAnimId } from './characterAnims'
+import {
+  EQUIPMENT_SLOTS,
+  resolveSlotBone,
+  type EquipmentAttachment,
+  type EquipmentSlotId,
+} from './equipment'
+import type { FootSlideReport } from './diagnostics'
+import type { ProjectPoseState } from './project'
+
+export interface PoseBridge {
+  getState: () => { customRig: Custom | null; pose: ProjectPoseState }
+}
 
 const zero = (): Angles => [0, 0, 0]
 type Custom = { joints: Joint[]; bind: Int32Array }
@@ -60,8 +94,28 @@ type Params = {
   view: View
   lang: Lang
   preset: ExportPresetId
+  autoKey: boolean
+  poseSyncTick: number
+  initialCustomRig?: Custom | null
+  initialPoseState?: ProjectPoseState | null
+  bridgeRef?: { current: PoseBridge | null }
+  equipment: EquipmentAttachment[]
+  restGhost: boolean
+  sequencePlaying: boolean
+  footSlide: FootSlideReport | null
   onPresetChange: (preset: ExportPresetId) => void
   onImportMixamo: (file: File) => void
+  onOpenBoneMapper: (file: File) => void
+  onAttachEquipment: (file: File, slot: EquipmentSlotId) => void
+  onUpdateEquipment: (id: string, patch: Partial<EquipmentAttachment>) => void
+  onRemoveEquipment: (id: string) => void
+  onToggleRestGhost: () => void
+  onPlayFourPosePreview: () => void
+  onCheckFootSlide: () => void
+  onGenerateAnim: (id: CharacterAnimId, intensity: number) => void
+  onAutoKeyPose: () => void
+  onPausePlayback: () => void
+  onPoseMutated?: () => void
   onActiveBoneChange?: (name: string) => void
   externalBoneName?: string
   refresh: (m: Model) => void
@@ -81,8 +135,28 @@ export function Pose({
   view: v,
   lang,
   preset,
+  autoKey,
+  poseSyncTick,
+  initialCustomRig,
+  initialPoseState,
+  bridgeRef,
+  equipment,
+  restGhost,
+  sequencePlaying,
+  footSlide,
   onPresetChange,
   onImportMixamo,
+  onOpenBoneMapper,
+  onAttachEquipment,
+  onUpdateEquipment,
+  onRemoveEquipment,
+  onToggleRestGhost,
+  onPlayFourPosePreview,
+  onCheckFootSlide,
+  onGenerateAnim,
+  onAutoKeyPose,
+  onPausePlayback,
+  onPoseMutated,
   onActiveBoneChange,
   externalBoneName,
   refresh,
@@ -93,11 +167,26 @@ export function Pose({
   const t = (th: string, en: string) => translate(lang, th, en)
   const [active, select] = useState(0),
     [visible, show] = useState(true),
-    [custom, config] = useState<Custom | null>(null),
+    [custom, config] = useState<Custom | null>(initialCustomRig ?? null),
     [pending, busy] = useState(false)
+  const [equipSlot, setEquipSlot] = useState<EquipmentSlotId>('rightHand')
+  const equipFileInput = useRef<HTMLInputElement>(null)
+  const boneMapFileInput = useRef<HTMLInputElement>(null)
   const [poseMode, setPoseMode] = useState<'rotate' | 'limb' | 'weight'>('rotate')
   const [mirrorPoseLive, setMirrorPoseLive] = useState(false)
   const [mixamoNamingOnCreate, setMixamoNamingOnCreate] = useState(false)
+
+  // Character Pose Library & Custom Poses
+  const [poseCat, setPoseCat] = useState<'all' | PoseCategory>('all')
+  const [activePresetId, setActivePresetId] = useState<string>('')
+  const [poseBlend, setPoseBlend] = useState(100)
+  const blendStart = useRef<{ rotation: Angles[]; positions: (Vector3 | undefined)[] } | null>(null)
+  const [savedPoses, setSavedPoses] = useState<CustomPose[]>(() => loadCustomPoses())
+  const [poseNameDraft, setPoseNameDraft] = useState('')
+  const poseFileInput = useRef<HTMLInputElement>(null)
+
+  // Procedural Character Animations intensity
+  const [animIntensity, setAnimIntensity] = useState(100)
 
   // Weight paint controls
   const [wMode, setWMode] = useState<WeightBrushMode>('add')
@@ -150,14 +239,59 @@ export function Pose({
     if (i >= 0 && i !== active) select(i)
   }, [externalBoneName])
 
+  // Sync pose sliders when user scrubs or pauses the Timeline
+  useEffect(() => {
+    if (!poseSyncTick || !bones.length || !v.joints.length) return
+    const nextRot: Angles[] = bones.map((_, i) => {
+      const joint = v.joints[i]
+      if (!joint || !initial[i]) return zero()
+      const local = initial[i].clone().invert().multiply(joint.quaternion)
+      const delta = new Euler().setFromQuaternion(local, 'XYZ')
+      return [delta.x, delta.y, delta.z].map(MathUtils.radToDeg) as Angles
+    })
+    const nextLoc: (Vector3 | undefined)[] = bones.map((_, i) => {
+      const joint = v.joints[i]
+      if (!joint || !home[i]) return undefined
+      return joint.position.distanceTo(home[i]) > 1e-4 ? joint.position.clone() : undefined
+    })
+    last.current = nextRot
+    locations.current = nextLoc
+    setPose(nextRot)
+  }, [poseSyncTick])
+
+  // Expose current custom rig & pose state upward for Project Save & Autosave
+  useLayoutEffect(() => {
+    if (!bridgeRef) return
+    bridgeRef.current = {
+      getState: () => ({
+        customRig: custom,
+        pose: {
+          rotations: last.current.map((a) => (a ? ([...a] as Angles) : zero())),
+          positions: locations.current.map((p) => (p ? ([p.x, p.y, p.z] as [number, number, number]) : null)),
+        },
+      }),
+    }
+  })
+
+  // Apply restored project pose once when opening a saved .glbs project
+  const restoredOnce = useRef(false)
+  useEffect(() => {
+    if (restoredOnce.current || !initialPoseState || !bones.length) return
+    restoredOnce.current = true
+    locations.current = initialPoseState.positions.map((p) => (p ? new Vector3(p[0], p[1], p[2]) : undefined))
+    if (initialPoseState.rotations.length) apply(initialPoseState.rotations)
+  }, [bones.length])
+
   const remember = () => {
     history.current.push({ rotation: last.current.slice(), positions: locations.current.slice() })
     if (history.current.length > 32) history.current.shift()
   }
-  function apply(values: Angles[]) {
+  function apply(values: Angles[], triggerAutoKey = false) {
     last.current = values
     setPose(values)
     if (m !== v.model) return
+    onPausePlayback()
+    v.mixer?.stopAllAction()
     bones.forEach((b, i) => {
       b.position.copy(locations.current[i] ?? home[i])
       const a = values[i] || zero()
@@ -176,6 +310,8 @@ export function Pose({
     v.sync()
     v.dirty = true
     v.thumbDirty = true
+    if (triggerAutoKey && autoKey) onAutoKeyPose()
+    if (triggerAutoKey) onPoseMutated?.()
   }
   function setJoint(i: number, angles: Angles) {
     const next = last.current.slice()
@@ -186,7 +322,8 @@ export function Pose({
         next[pair] = mirrorDeltaAngles(angles, restWorld[i], restWorld[pair])
       }
     }
-    apply(next)
+    setActivePresetId('')
+    apply(next, true)
   }
   useLayoutEffect(() => {
     last.current = []
@@ -197,6 +334,9 @@ export function Pose({
     setWeightUndoCount(0)
     setVrmWeights({})
     setPoseMode('rotate')
+    setActivePresetId('')
+    setPoseBlend(100)
+    blendStart.current = null
     select(
       Math.max(
         0,
@@ -217,7 +357,7 @@ export function Pose({
     v.activeBone = active
     v.dirty = v.thumbDirty = true
     if (v.skel) v.skel.visible = !live && v.prefs.bones
-    if (live && v.model === m) {
+    if (live && v.model === m && !v.playing) {
       v.mixer?.stopAllAction()
       apply(last.current)
     }
@@ -281,7 +421,8 @@ export function Pose({
           }
         }
       }
-      apply(next)
+      setActivePresetId('')
+      apply(next, true)
     }
   })
 
@@ -322,7 +463,7 @@ export function Pose({
       next[mirrorIndex] = mirrorPositionOffset(next[active], home[active], home[mirrorIndex])
     }
     locations.current = next
-    apply(last.current.slice())
+    apply(last.current.slice(), true)
   }
   useLayoutEffect(() => {
     if (!live || !bone || poseMode === 'weight') return
@@ -432,7 +573,7 @@ export function Pose({
     remember()
     const res = mirrorFullPose(bones, initial, last.current, locations.current, home, mode, m.vrm)
     locations.current = res.positions
-    apply(res.rotation)
+    apply(res.rotation, true)
     flash(
       mode === 'flip'
         ? t('สลับท่าซ้าย-ขวาแล้ว', 'Flipped pose L ↔ R')
@@ -460,30 +601,105 @@ export function Pose({
     refresh({ ...m })
     flash(t('ตั้งชื่อกระดูก Mixamo แล้ว • ', 'Mixamo bone naming • ') + renamed.length)
   }
-  function posture(type: number) {
+
+  // Apply a preset pose from the Pose Library (with full 100% or live blend)
+  function selectPresetPose(presetPose: PosePreset) {
+    if (!bones.length) return
     remember()
-    locations.current = []
-    apply(
-      bones.map((b) => {
-        const k = b.name.replace(/[^a-z]/gi, '').toLowerCase(),
-          side = /(left|l$)/.test(k) ? 1 : -1
-        if (type === 1) {
-          if (k.includes('upperarm') || k.endsWith('rightarm') || k.endsWith('leftarm'))
-            return [-15, 0, side * 35]
-          if (k.includes('lowerarm') || k.includes('forearm')) return [-53, 0, 0]
-          if (k.includes('chest') || k.endsWith('spine2')) return [8, -15, 0]
-          if (k.includes('head')) return [0, 18, 0]
-          if (k.includes('upperleg') || k.endsWith('upleg')) return [side * 14, 0, side * 9]
-        } else if (type === 2) {
-          if (k.includes('upperarm') || k.endsWith('rightarm') || k.endsWith('leftarm'))
-            return [0, 0, side * 70]
-          if (k.includes('lowerarm') || k.includes('forearm')) return [0, 0, side * 6]
-        }
-        return zero()
-      }),
-    )
-    v.fitPose()
+    blendStart.current = {
+      rotation: last.current.slice(),
+      positions: locations.current.slice(),
+    }
+    setActivePresetId(presetPose.id)
+    setPoseBlend(100)
+    const res = evaluatePosePreset(presetPose, bones, initial, home, {
+      vrm: m.vrm,
+      blend: 1,
+    })
+    locations.current = res.positions
+    apply(res.rotation, true)
+    if (presetPose.id === 'rest' || presetPose.id === 'tpose' || presetPose.id === 'guard') v.fitPose()
   }
+
+  function updatePoseBlend(pct: number) {
+    setPoseBlend(pct)
+    const chosen = POSE_PRESETS.find((p) => p.id === activePresetId)
+    if (!chosen || !bones.length) return
+    const baseState = blendStart.current ?? { rotation: bones.map(() => zero()), positions: [] }
+    const res = evaluatePosePreset(chosen, bones, initial, home, {
+      vrm: m.vrm,
+      blend: pct / 100,
+      currentAngles: baseState.rotation,
+      currentLocations: baseState.positions,
+    })
+    locations.current = res.positions
+    apply(res.rotation, true)
+  }
+
+  function handleSaveCustomPose() {
+    if (!bones.length) return
+    const label = poseNameDraft.trim() || t('ท่าของฉัน ', 'My Pose ') + (savedPoses.length + 1)
+    const entry = captureCustomPose(label, bones, last.current, locations.current, home)
+    const next = [entry, ...savedPoses].slice(0, 32)
+    setSavedPoses(next)
+    saveCustomPoses(next)
+    setPoseNameDraft('')
+    flash(t('บันทึกท่าทางแล้ว • ', 'Saved pose • ') + entry.name)
+  }
+
+  function handleLoadCustomPose(entry: CustomPose) {
+    if (!bones.length) return
+    remember()
+    const res = applyCustomPose(entry, bones, home, 1)
+    locations.current = res.positions
+    setActivePresetId('')
+    apply(res.rotation, true)
+    flash(t('ใช้ท่าทางแล้ว • ', 'Applied pose • ') + entry.name)
+  }
+
+  function handleDeleteCustomPose(id: string) {
+    const next = savedPoses.filter((p) => p.id !== id)
+    setSavedPoses(next)
+    saveCustomPoses(next)
+  }
+
+  function handleExportPoseJson() {
+    if (!bones.length) return
+    const entry = captureCustomPose(
+      poseNameDraft.trim() || m.name.replace(/\.(glb|fbx|vrm)$/i, '') + '_Pose',
+      bones,
+      last.current,
+      locations.current,
+      home,
+    )
+    const blob = new Blob([JSON.stringify(entry, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = entry.name.replace(/[^a-z0-9_\-ก-๙]+/gi, '_') + '.pose.json'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  }
+
+  async function handleImportPoseJson(file: File) {
+    try {
+      const parsed = JSON.parse(await file.text()) as CustomPose
+      if (!parsed || typeof parsed.rotations !== 'object') throw Error('Invalid pose JSON')
+      const entry: CustomPose = {
+        id: 'pose_' + Date.now(),
+        name: parsed.name || file.name.replace(/\.json$/i, ''),
+        rotations: parsed.rotations,
+        positions: parsed.positions,
+      }
+      const next = [entry, ...savedPoses].slice(0, 32)
+      setSavedPoses(next)
+      saveCustomPoses(next)
+      handleLoadCustomPose(entry)
+    } catch (e) {
+      fail(String(e))
+    }
+  }
+
   const handleVrmExpr = (exprName: string, val: number) => {
     if (!m.vrm) return
     const next = { ...vrmWeights, [exprName]: val }
@@ -492,6 +708,11 @@ export function Pose({
     v.dirty = true
     v.thumbDirty = true
   }
+
+  const visiblePresets = useMemo(
+    () => (poseCat === 'all' ? POSE_PRESETS : POSE_PRESETS.filter((p) => p.category === poseCat)),
+    [poseCat],
+  )
   const warning = t('แก้โครงหรือผูกผิวใหม่จะคืนท่าเริ่มต้น', 'Rebinding resets the current pose.')
   return (
     <div className="rigpanel" style={{ display: live ? 'flex' : 'none' }}>
@@ -503,6 +724,39 @@ export function Pose({
         onChange={(e) => {
           const f = e.target.files?.[0]
           if (f) onImportMixamo(f)
+          e.target.value = ''
+        }}
+      />
+      <input
+        ref={poseFileInput}
+        hidden
+        type="file"
+        accept=".json"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f) handleImportPoseJson(f)
+          e.target.value = ''
+        }}
+      />
+      <input
+        ref={equipFileInput}
+        hidden
+        type="file"
+        accept=".glb,.fbx,.vrm"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f) onAttachEquipment(f, equipSlot)
+          e.target.value = ''
+        }}
+      />
+      <input
+        ref={boneMapFileInput}
+        hidden
+        type="file"
+        accept=".fbx,.glb,.vrm"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f) onOpenBoneMapper(f)
           e.target.value = ''
         }}
       />
@@ -796,21 +1050,316 @@ export function Pose({
                     />
                   </div>
                 ))}
-                <div className="postures">
-                  {bones.length >= 15 && (
-                    <>
-                      <button className="secondary" onClick={() => posture(1)}>
-                        {t('ตั้งการ์ด', 'Guard')}
-                      </button>
-                      <button className="secondary" onClick={() => posture(2)}>
-                        T-Pose
-                      </button>
-                    </>
-                  )}
-                  <button className="secondary" onClick={() => posture(0)}>
-                    {t('คืนท่า', 'Rest')}
+
+                {/* Character Pose Library */}
+                <div className="sectionLabel">
+                  <PersonStanding />
+                  <h3>{t('คลังท่าทางตัวละคร', 'Character poses')}</h3>
+                </div>
+                <div className="poseCats">
+                  {(
+                    [
+                      ['all', t('ทั้งหมด', 'All')],
+                      ['base', t('พื้นฐาน', 'Base')],
+                      ['combat', t('ต่อสู้', 'Combat')],
+                      ['action', t('เคลื่อนไหว', 'Action')],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      className={poseCat === key ? 'active' : ''}
+                      onClick={() => setPoseCat(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="poseGrid">
+                  {visiblePresets.map((p) => (
+                    <button
+                      key={p.id}
+                      className={'secondary ' + (activePresetId === p.id ? 'accent' : '')}
+                      onClick={() => selectPresetPose(p)}
+                    >
+                      {t(p.labelTh, p.labelEn)}
+                    </button>
+                  ))}
+                </div>
+                {activePresetId && (
+                  <label className="texSlider" style={{ marginTop: 8 }}>
+                    <div>
+                      <span>{t('น้ำหนักการผสมท่า', 'Pose blend')}</span>
+                      <small>{poseBlend}%</small>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={poseBlend}
+                      onChange={(e) => updatePoseBlend(+e.target.value)}
+                    />
+                  </label>
+                )}
+
+                {/* Saved Custom Poses */}
+                <div className="savedPoseBar">
+                  <input
+                    placeholder={t('ตั้งชื่อท่าที่บันทึก...', 'Save pose name...')}
+                    value={poseNameDraft}
+                    onChange={(e) => setPoseNameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSaveCustomPose()
+                    }}
+                  />
+                  <button
+                    className="icon"
+                    title={t('บันทึกท่าปัจจุบัน', 'Save current pose')}
+                    onClick={handleSaveCustomPose}
+                  >
+                    <BookmarkPlus />
+                  </button>
+                  <button
+                    className="icon"
+                    title={t('ส่งออกไฟล์ท่าทาง (.json)', 'Export pose JSON')}
+                    onClick={handleExportPoseJson}
+                  >
+                    <FileDown />
+                  </button>
+                  <button
+                    className="icon"
+                    title={t('นำเข้าไฟล์ท่าทาง (.json)', 'Import pose JSON')}
+                    onClick={() => poseFileInput.current?.click()}
+                  >
+                    <FileUp />
                   </button>
                 </div>
+                {!!savedPoses.length && (
+                  <div className="savedPoseList">
+                    {savedPoses.map((sp) => (
+                      <div key={sp.id} className="savedPoseItem">
+                        <button onClick={() => handleLoadCustomPose(sp)}>{sp.name}</button>
+                        <button
+                          className="icon"
+                          title={t('ลบ', 'Delete')}
+                          onClick={() => handleDeleteCustomPose(sp.id)}
+                        >
+                          <Trash2 />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Character Animation Library */}
+                <div className="sectionLabel">
+                  <Sparkles />
+                  <h3>{t('แอนิเมชันตัวละคร', 'Character animations')}</h3>
+                </div>
+                <label className="texSlider" style={{ marginTop: 6 }}>
+                  <div>
+                    <span>{t('ความเข้มการเคลื่อนไหว', 'Motion intensity')}</span>
+                    <small>{animIntensity}%</small>
+                  </div>
+                  <input
+                    type="range"
+                    min={40}
+                    max={160}
+                    step={5}
+                    value={animIntensity}
+                    onChange={(e) => setAnimIntensity(+e.target.value)}
+                  />
+                </label>
+                <div className="poseGrid animGrid">
+                  {CHARACTER_ANIMS.map((a) => (
+                    <button
+                      key={a.id}
+                      className="secondary"
+                      disabled={pending}
+                      onClick={() => onGenerateAnim(a.id, animIntensity / 100)}
+                    >
+                      <Play className="small" />
+                      {t(a.labelTh, a.labelEn)}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Preview & QA before Export */}
+                <div className="sectionLabel">
+                  <PlaySquare />
+                  <h3>{t('ลองท่าและตรวจก่อนส่งออก', 'Preview & QA')}</h3>
+                </div>
+                <div className="postures">
+                  <button
+                    className={'secondary ' + (sequencePlaying ? 'accent' : '')}
+                    onClick={onPlayFourPosePreview}
+                  >
+                    <Play className="small" />
+                    {sequencePlaying ? t('หยุดชุดท่า', 'Stop test') : t('ลอง 4 ท่า', '4-Pose test')}
+                  </button>
+                  <button className="secondary" onClick={() => v.orient([1, 0, 0])}>
+                    {t('ด้านข้าง', 'Side view')}
+                  </button>
+                  <button
+                    className={'secondary ' + (restGhost ? 'accent' : '')}
+                    onClick={onToggleRestGhost}
+                  >
+                    <Ghost className="small" />
+                    {t('เงาท่าพัก', 'Rest ghost')}
+                  </button>
+                </div>
+                <button
+                  className="secondary block"
+                  style={{ marginTop: 6 }}
+                  onClick={onCheckFootSlide}
+                >
+                  <Footprints />
+                  {t('ตรวจเท้าไถลในคลิปปัจจุบัน', 'Check foot sliding')}
+                </button>
+                {footSlide && (
+                  <div className={'qaBadge ' + footSlide.status}>
+                    <b>{footSlide.clipName}</b>
+                    <span>
+                      {footSlide.status === 'clean'
+                        ? t('ผ่าน • แทบไม่ไถล', 'Clean')
+                        : footSlide.status === 'minor'
+                          ? t('ไถลเล็กน้อย', 'Minor slide')
+                          : t('พบเท้าไถล', 'Foot sliding')}{' '}
+                      ({footSlide.slidePct}%)
+                    </span>
+                  </div>
+                )}
+
+                {/* Equipment Attachment Slots (Cross-character weapon/armor transfer) */}
+                <div className="sectionLabel">
+                  <Sword />
+                  <h3>{t('ช่องติดอุปกรณ์', 'Equipment slots')}</h3>
+                  <div className="flex" />
+                  <small>{equipment.length}</small>
+                </div>
+                <div className="equipAddRow">
+                  <div className="sel">
+                    <select
+                      aria-label={t('ช่องติดอุปกรณ์', 'Equipment slot')}
+                      value={equipSlot}
+                      onChange={(e) => setEquipSlot(e.target.value as EquipmentSlotId)}
+                    >
+                      {EQUIPMENT_SLOTS.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {t(s.labelTh, s.labelEn)}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown />
+                  </div>
+                  <button
+                    className="outline"
+                    disabled={pending}
+                    onClick={() => equipFileInput.current?.click()}
+                  >
+                    <Plus />
+                    {t('ติดอุปกรณ์', 'Attach')}
+                  </button>
+                </div>
+                {!!equipment.length && (
+                  <div className="equipList">
+                    {equipment.map((eq) => (
+                      <div key={eq.id} className="equipCard">
+                        <div className="line">
+                          <Sword size={14} />
+                          <b title={eq.name}>{eq.name}</b>
+                          <div className="flex" />
+                          <button
+                            className="icon"
+                            title={eq.visible ? t('ซ่อน', 'Hide') : t('แสดง', 'Show')}
+                            onClick={() => onUpdateEquipment(eq.id, { visible: !eq.visible })}
+                          >
+                            {eq.visible ? <Eye /> : <EyeOff />}
+                          </button>
+                          <button
+                            className="icon"
+                            title={t('ถอดอุปกรณ์', 'Detach')}
+                            onClick={() => onRemoveEquipment(eq.id)}
+                          >
+                            <Trash2 />
+                          </button>
+                        </div>
+                        <div className="sel" style={{ marginTop: 4 }}>
+                          <select
+                            aria-label={t('กระดูกที่ติด', 'Attached bone')}
+                            value={eq.boneName}
+                            onChange={(e) => onUpdateEquipment(eq.id, { boneName: e.target.value })}
+                          >
+                            {bones.map((b, i) => (
+                              <option key={i} value={b.name}>
+                                {b.name}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown />
+                        </div>
+                        <div className="equipGrid">
+                          <small>{t('เยื้อง (XYZ)', 'Offset')}</small>
+                          {[0, 1, 2].map((ax) => (
+                            <input
+                              key={ax}
+                              type="number"
+                              step={Number((v.size / 120).toPrecision(2))}
+                              value={Number(eq.offset[ax].toFixed(3))}
+                              onChange={(e) => {
+                                const next = [...eq.offset] as [number, number, number]
+                                next[ax] = +e.target.value || 0
+                                onUpdateEquipment(eq.id, { offset: next })
+                              }}
+                            />
+                          ))}
+                          <small>{t('หมุน (°)', 'Rot (°)')}</small>
+                          {[0, 1, 2].map((ax) => (
+                            <input
+                              key={ax}
+                              type="number"
+                              step={5}
+                              value={Math.round(eq.rotation[ax])}
+                              onChange={(e) => {
+                                const next = [...eq.rotation] as [number, number, number]
+                                next[ax] = +e.target.value || 0
+                                onUpdateEquipment(eq.id, { rotation: next })
+                              }}
+                            />
+                          ))}
+                        </div>
+                        <label className="texSlider" style={{ marginTop: 4 }}>
+                          <div>
+                            <span>{t('ขนาด', 'Scale')}</span>
+                            <small>{eq.scale.toFixed(2)}×</small>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.1}
+                            max={3}
+                            step={0.05}
+                            value={eq.scale}
+                            onChange={(e) => onUpdateEquipment(eq.id, { scale: +e.target.value })}
+                          />
+                        </label>
+                        <div className="subrow" style={{ marginTop: 4 }}>
+                          <button
+                            onClick={() =>
+                              onUpdateEquipment(eq.id, {
+                                boneName: resolveSlotBone(m, eq.slot),
+                                offset: [0, 0, 0],
+                                rotation: [0, 0, 0],
+                                scale: 1,
+                              })
+                            }
+                          >
+                            {t('คืนตำแหน่งอุปกรณ์', 'Reset transform')}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {/* Bone Mirroring Controls */}
                 <div className="sectionLabel">
@@ -841,10 +1390,10 @@ export function Pose({
                   </button>
                 </div>
 
-                {/* Mixamo Integration */}
+                {/* Mixamo & Bone Mapping */}
                 <div className="sectionLabel">
                   <WandSparkles />
-                  <h3>Mixamo</h3>
+                  <h3>{t('Mixamo และจับคู่กระดูก', 'Mixamo & Bone Map')}</h3>
                 </div>
                 <button
                   className="secondary block"
@@ -862,6 +1411,14 @@ export function Pose({
                 >
                   <Upload />
                   {t('นำเข้าแอนิเมชัน Mixamo', 'Import Mixamo animation')}
+                </button>
+                <button
+                  className="secondary block"
+                  disabled={pending}
+                  onClick={() => boneMapFileInput.current?.click()}
+                >
+                  <GitCompareArrows />
+                  {t('จับคู่กระดูกเองก่อนนำเข้า', 'Custom Bone Map import')}
                 </button>
 
                 {/* VRM Expressions */}

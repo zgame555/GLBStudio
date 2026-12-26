@@ -83,19 +83,25 @@ A full walkthrough recording is included at [`assets/demo.mp4`](assets/demo.mp4)
 - **Multi-Format Character Import:** Open **GLB 2.0**, **FBX** (binary/ASCII with multi-material splitting & PBR conversion), and **VRM** (`0.x` and `1.0` with humanoid bone mapping, MToon cutout/transparency handling, metadata inspection, and live **VRM Expressions** sliders).
 - **1-Click 17-Joint Humanoid Rig & Mixamo Bone Naming:** Estimates joint positions and skin weights automatically from proportions, with a 1-click **Auto-name for Mixamo** option (`mixamorigHips`, `mixamorigLeftArm`, …) for both custom and imported skeletons.
 - **Mixamo Animation Import & Retargeting:** Import `.fbx` or `.glb` animations (including skeleton-only Mixamo clips) onto any rigged model with cross-skeleton rest-pose delta retargeting and automatic hip-height root-motion scaling.
-- **Interactive Animation Timeline:** Play/pause, loop, playback speed (`0.25×`–`2×`), frame stepping, clip creation/duplication/deletion, live pose-to-keyframe recording, per-bone diamond keyframe lanes, and interactive ruler scrubbing.
+- **Character Pose Library & Custom Poses:** 15 built-in humanoid poses (`Rest`, `T-Pose`, `A-Pose`, `Relaxed Idle`, `Guard`, `Battle Ready`, `Sword Slash`, `Hero Landing`, `Walk Stride`, `Sprint`, `Jump`, `Wave`, `Victory`, `Sit`, `Crouch`) categorized into `Base`, `Combat`, and `Action`, with real-time **Pose Blend (0–100%)**, saved custom poses (`localStorage`), and `.pose.json` export/import.
+- **Built-in Procedural Character Animations:** 1-click seamless-loop character animations (`Idle`, `Walk`, `Run`, `Jump`, `Slash`, `Wave`, `Dance`, `Victory`) with adjustable **Motion Intensity**, crossfade clip switching, and full glTF 2.0 export compatibility across GLBStudio, Mixamo, VRM, Unity, and FBX rigs.
+- **Interactive Animation Timeline:** Play/pause, loop, playback speed (`0.25×`–`2×`), frame counter & stepping, clip rename/create/duplicate/delete, **Auto-Keyframe** recording, **Reverse**, **Mirror Clip L↔R**, **Easing Curves (`Linear` / `Smooth` / `Step`)**, per-bone diamond keyframe lanes, and live Timeline ↔ Pose slider synchronization.
 - **Bone Mirroring:** Real-time **Live X-Mirror Pose**, 1-click **L → R**, **R → L**, and **Flip L↔R**, plus rest-pose **Mirror position** and **Mirror bone** creation in the skeleton editor.
 - **3D Weight Painting:** Real-time blue-to-red weight heatmap visualization with **Add**, **Subtract**, **Set**, and **Smooth** brushes, adjustable weight/strength/radius, **Mirror X** painting, strict 4-weight glTF normalization, and stroke undo.
 - **Custom Skeleton Editor & 100% Rigid Gear Binding:** Start from a single `Root` bone, add/remove/mirror child bones, bind weapons rigidly at 100% weight, and pose with presets (`Guard`, `T-Pose`, `Rest`), direct weapon drag, 2-bone IK (`Shift + Drag`), or arrow-key nudging.
 
 ### 3. 🎨 Texture Editing & Validated Engine Export Pipeline
 - **Built-in 2D Texture & PBR Material Editor:** Paint directly on material textures with **Brush**, **Fill**, **Eyedropper**, and optional **UV Wireframe** overlay; adjust **Hue / Saturation / Brightness / Contrast**; tweak live PBR sliders (`Base Color`, `Metalness`, `Roughness`, `Emissive`, `Opacity`); upload replacement images; or download PNGs.
-- **Godot 4 & Unity Export Presets:** Export with **Standard glTF 2.0**, **Godot 4** (`-Z` forward, sanitized `NodePath` names, automatic cm-to-meter scaling), or **Unity** (Unity Humanoid Avatar bone naming, sanitized paths, cm-to-meter scaling) with engine metadata in `manifest.json`.
+- **Project Save / Open (`.glbs`) & Crash Recovery:** Save full editing sessions (source asset, part splits, custom rig, painted skin weights, current pose, animations, equipment slots, edited textures/PBR, and export settings) in versioned `.glbs` files (`⌘/Ctrl + S`), with automatic **IndexedDB Autosave** and instant crash recovery on reload.
+- **Equipment Slots & Cross-Character Weapon Transfer:** Attach external `.glb` / `.fbx` / `.vrm` weapons or gear to `Right Hand`, `Left Hand`, `Back / Chest`, `Head`, `Waist / Hips`, or any custom bone with live Offset / Rotation / Scale controls, preview across animations, and export rigidly mounted on the character skeleton.
+- **Interactive Bone Mapper (`BoneMap`):** Side-by-side source ↔ target bone matching with auto-suggestion, axis/scale/hierarchy/rest-pose compatibility warnings, saved reusable profiles (`localStorage`), and `.bonemap.json` import/export.
+- **Pre-Export QA & Diagnostics:** Continuous **4-Pose Test** (`Idle → Walk → Run → Slash`), quick **Side View**, **Rest Ghost** overlay, **Open Boundary Edges** visualizer, **Foot-Sliding** diagnostics, and pre-export **Preflight** warnings.
+- **Godot 4, Unity & Three.js Export Presets + Optimizer:** Export with **Standard glTF 2.0**, **Godot 4** (`-Z` forward, sanitized `NodePath`s, cm-to-meter scaling), **Unity** (Unity Humanoid Avatar naming, cm-to-meter scaling), or **Three.js** (`AnimationMixer`-safe names, cm-to-meter scaling), plus optional max texture downscaling, redundant keyframe pruning, and static vertex deduplication. See [`examples/godot/`](examples/godot/) and [`examples/threejs/`](examples/threejs/) for ready-to-run engine preview scenes.
 - **Flexible Export Targets:** Single selected part (`.glb`), merged selection (`.glb`), `Remainder.glb`, multi-part / all-parts `.zip` archive with `manifest.json`, full rigged + animated character (`_Rig.glb`), or frozen static pose (`_Pose.glb`).
 - **Pivot Control & Lossless Verification:** Keep `Original position`, `Center of part`, or custom `Grip point`; preserves unmodified `PNG`/`JPEG` bytes verbatim, writes freshly edited textures cleanly, and re-opens and verifies every exported `.glb` before download.
 
 ### 4. 🌐 7 Languages & 100% Offline
-- Instant live UI switching across **7 languages**: **ไทย · English · 简体中文 · 日本語 · 한국어 · Español · Bahasa Indonesia** (persisted in `localStorage`).
+- Instant live UI switching across **7 languages**: **ไทย · English · 简体中文 · 日本語 · 한국어 · Español · Bahasa Indonesia**, with automatic browser language detection (`Use device language`) and `localStorage` persistence.
 - [`dist/index.html`](dist/index.html) bundles React 19, Three.js, embedded fonts (`Inter` + `IBM Plex Sans Thai`), third-party notices, and the built-in `Aether_Knight.glb` sample model into a single offline file.
 
 ---
@@ -115,7 +121,7 @@ A full walkthrough recording is included at [`assets/demo.mp4`](assets/demo.mp4)
    - Click **Guard** or hold `Shift` and drag the sword blade to pose the entire arm with IK.
    - Export **Full rigged .glb** to keep posing elsewhere, or **Bake static pose .glb** for a frozen mesh.
 
-> ⚠️ **Note:** Projects are not auto-saved. Export your work before closing the tab or opening another model.
+> 💡 Projects auto-save locally to IndexedDB for crash recovery, and you can press `⌘/Ctrl + S` anytime to save a portable `.glbs` project file.
 
 ---
 
@@ -131,6 +137,7 @@ A full walkthrough recording is included at [`assets/demo.mp4`](assets/demo.mp4)
 | Right-drag (while painting) | Orbit camera without breaking brush strokes |
 | `Shift` + Drag weapon (`Rig & Pose`) | 2-Bone IK limb drag (bends elbow/knee & keeps world wrist angle) |
 | `↑ ↓` / `← →` / `Alt (Option) + ↑ ↓` | Nudge selected joint on `Y` / `X` / `Z` (`Shift` ×5 step) |
+| `⌘/Ctrl + S` / `Space` / `K` | Save project (`.glbs`) / Play or Pause animation / Add keyframe (`Rig & Pose`) |
 | `⌘/Ctrl + Z` / `⇧⌘Z` (`Ctrl + Y`) | Undo / Redo |
 | `⌘/Ctrl + A` / `⌘/Ctrl + O` | Select all visible unlocked parts / Open `.glb` file |
 | `Esc` | Close modal / cancel active drag / clear selection |
@@ -162,11 +169,20 @@ GLBStudio/
 │   ├── mixamo.ts          # Automatic Mixamo bone naming & cross-skeleton animation retargeting
 │   ├── mirror.ts          # Live X-mirror pose, L↔R flip & rest-pose skeleton mirroring
 │   ├── weightPaint.ts     # 3D skin weight brush (Add/Sub/Set/Smooth/Mirror) & heatmap overlay
-│   ├── animation.ts       # Keyframe clip editor, track compiler & timeline helpers
+│   ├── poses.ts           # 15-pose humanoid library, pose blending & custom pose persistence
+│   ├── characterAnims.ts  # 8 procedural character animations (Idle/Walk/Run/Jump/Slash/Wave/Dance/Victory)
+│   ├── animation.ts       # Keyframe clip editor, reverse, mirror, easing & track compiler
 │   ├── Timeline.tsx       # Collapsible animation timeline dock & keyframe lane UI
 │   ├── textureEdit.ts     # 2D canvas texture & PBR editing, UV wireframe & HSL adjustments
 │   ├── TextureEditor.tsx  # Interactive 2D texture & material editor modal
-│   ├── exportPresets.ts   # Godot 4 and Unity export presets (facing, meters, Humanoid naming)
+│   ├── project.ts         # Versioned .glbs project save/open & IndexedDB autosave/recovery
+│   ├── equipment.ts       # Equipment slots & cross-character weapon/gear loader
+│   ├── equipmentMount.ts  # Pure Three.js bone-mounted equipment attachment helper
+│   ├── boneMap.ts         # BoneMap auto-suggestion, compatibility report & profiles
+│   ├── BoneMapper.tsx     # Interactive source ↔ target Bone Mapping modal
+│   ├── diagnostics.ts     # Open boundary edges, foot-sliding analysis & export preflight
+│   ├── optimize.ts        # Texture downscaling, keyframe pruning & vertex deduplication
+│   ├── exportPresets.ts   # Godot 4, Unity & Three.js export presets (facing, meters, Humanoid naming)
 │   ├── topology.ts        # Triangle adjacency graph, Island/Angle/Grow/Shrink
 │   ├── paint.ts           # Brush / Box / Lasso face selection engine
 │   ├── rig.ts             # 17-joint humanoid rig generator & auto skin weighting
@@ -180,7 +196,11 @@ GLBStudio/
 │   ├── download.ts        # ZIP + manifest.json packager & reopen verification
 │   ├── languages.ts       # 7-language system (th, en, zh, ja, ko, es, id) + errors.ts
 │   └── knight.glb         # Built-in Aether_Knight sample model (14 parts · 9,950 tris)
-└── scripts/               # 13 automated test suites, sample generator & notice bundler
+├── examples/              # Ready-to-run Godot 4 & Three.js character preview scenes
+├── LICENSE                # MIT License (code & bundled procedural Knight)
+├── CONTRIBUTING.md        # Contributor setup, architecture rules & good first issues
+├── CHANGELOG.md           # Release history
+└── scripts/               # 15 automated test suites, sample generator & notice bundler
 ```
 
 ---
@@ -208,7 +228,7 @@ npm run preview
 ### Testing & Utility Scripts
 
 ```bash
-# Run all 13 test suites + 7-language locale checks + glTF Validator checks
+# Run all 15 test suites + 7-language locale checks + glTF Validator checks
 npm test
 
 # Generate & validate sample exports in examples/ (Knight-Rig, Knight-Guard & 14 Guard-Parts)

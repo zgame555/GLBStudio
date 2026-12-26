@@ -1,10 +1,44 @@
-import { Pose } from './Pose'
+import { Pose, type PoseBridge } from './Pose'
 import { Timeline } from './Timeline'
 import { TextureEditor } from './TextureEditor'
-import { Lang, initial, languages, translate } from './languages'
+import { BoneMapper } from './BoneMapper'
+import {
+  Lang,
+  LANG_STORAGE_KEY,
+  detectBrowserLang,
+  initial,
+  languages,
+  translate,
+} from './languages'
 import { localizeError } from './errors'
-import { importMixamoAnimation } from './mixamo'
+import { importMixamoAnimation, loadAnimationSourceFile } from './mixamo'
+import { generateCharacterAnimation, type CharacterAnimId } from './characterAnims'
+import { createEmptyClip, mirrorClip, upsertPoseKeyframe } from './animation'
+import { extractSkeletonNodes } from './boneMap'
+import {
+  loadEquipmentAsset,
+  type EquipmentAttachment,
+  type EquipmentSlotId,
+} from './equipment'
+import {
+  analyzeFootSliding,
+  computeOpenBoundaryEdges,
+  runExportPreflight,
+  type FootSlideReport,
+} from './diagnostics'
+import {
+  clearAutosaveRecord,
+  loadAutosaveRecord,
+  packProject,
+  saveAutosaveRecord,
+  unpackProject,
+  type AutosaveRecord,
+  type ProjectPoseState,
+} from './project'
+import { rigModel, type Joint } from './rig'
+import { updateMaterialPbr } from './textureEdit'
 import type { ExportPresetId } from './exportPresets'
+import type { ExportOptimizeOptions, MaxTextureSize } from './optimize'
 import { useState, useRef, useEffect, useLayoutEffect, useMemo, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import * as T from 'three'
@@ -80,6 +114,9 @@ import {
   SquareDashedMousePointer,
   Film,
   Paintbrush,
+  Save,
+  AlertTriangle,
+  History,
 } from 'lucide-react'
 import { View, Tool, defaults, Prefs } from './view'
 import {
@@ -259,7 +296,7 @@ function App() {
   useEffect(() => {
     document.documentElement.lang = lang === 'zh' ? 'zh-Hans' : lang
     try {
-      localStorage.setItem('glb-parts-studio.lang', lang)
+      localStorage.setItem(LANG_STORAGE_KEY, lang)
     } catch {}
   }, [lang])
   const joints = useRef<HTMLCanvasElement>(null),
@@ -303,18 +340,55 @@ function App() {
     [rig, keep] = useState(true),
     [clips, include] = useState(false),
     [clipNames, chooseClips] = useState<string[]>([]),
-    [preset, setPreset] = useState<ExportPresetId>('standard')
+    [preset, setPreset] = useState<ExportPresetId>('standard'),
+    [optTexSize, setOptTexSize] = useState<MaxTextureSize>(0),
+    [optPruneKeys, setOptPruneKeys] = useState(false),
+    [optDedupeVerts, setOptDedupeVerts] = useState(false)
   const [playing, play] = useState(false),
     [clip, index] = useState(0),
     [time, timeSet] = useState(0),
     [speed, setSpeed] = useState(1),
     [loop, setLoop] = useState(true),
+    [autoKey, setAutoKey] = useState(false),
+    [poseSyncTick, setPoseSyncTick] = useState(0),
     [showTimeline, setShowTimeline] = useState(false),
     [activeBoneName, setActiveBoneName] = useState(''),
     [selectedBoneName, setSelectedBoneName] = useState(''),
     [texEditMat, setTexEditMat] = useState<T.Material | null>(null),
     [texEditorOpen, setTexEditorOpen] = useState(false),
+    [equipment, setEquipment] = useState<EquipmentAttachment[]>([]),
+    [showOpenEdges, setShowOpenEdges] = useState(false),
+    [openEdgeCount, setOpenEdgeCount] = useState(0),
+    [restGhost, setRestGhost] = useState(false),
+    [sequencePlaying, setSequencePlaying] = useState(false),
+    [footSlide, setFootSlide] = useState<FootSlideReport | null>(null),
+    [boneMapPending, setBoneMapPending] = useState<{
+      file: File
+      raw: ArrayBuffer
+      root: T.Object3D
+      nodes: T.Object3D[]
+    } | null>(null),
+    [recoveryBanner, setRecoveryBanner] = useState<AutosaveRecord | null>(null),
+    [autosaveTime, setAutosaveTime] = useState(''),
+    [autosaveQuotaWarn, setAutosaveQuotaWarn] = useState(false),
+    [restoredCustomRig, setRestoredCustomRig] = useState<{ joints: Joint[]; bind: Int32Array } | null>(null),
+    [restoredPoseState, setRestoredPoseState] = useState<ProjectPoseState | null>(null),
+    [projectRevision, setProjectRevision] = useState(0),
     [ex, how] = useState('all')
+  const poseBridgeRef = useRef<PoseBridge | null>(null)
+  const dirtyProjectRef = useRef(false)
+  const restPoseRef = useRef<{ initial: T.Quaternion[]; home: T.Vector3[] }>({ initial: [], home: [] })
+  const captureRestPose = (modelData: Model) => {
+    const initial: T.Quaternion[] = []
+    const home: T.Vector3[] = []
+    modelData.gltf.scene.traverse((o) => {
+      if (o instanceof T.Bone) {
+        initial.push(o.quaternion.clone())
+        home.push(o.position.clone())
+      }
+    })
+    restPoseRef.current = { initial, home }
+  }
   const [editName, edit] = useState('')
   const timer = useRef<number | undefined>(undefined)
   const flash = (s: string) => {
@@ -366,7 +440,167 @@ function App() {
     if (path.current.length > 24) path.current.shift()
     future.current = []
     set({ parts: next, sel: selected })
+    dirtyProjectRef.current = true
+    setProjectRevision((r) => r + 1)
     if (!selected.length) pref({ solo: false })
+  }
+  function buildProjectBytes(): Uint8Array | null {
+    if (!m || !base) return null
+    const bridge = poseBridgeRef.current?.getState()
+    return packProject({
+      baseModel: base,
+      liveModel: m,
+      parts,
+      exportSettings: {
+        pivot,
+        grip: grip ? ([grip.x, grip.y, grip.z] as [number, number, number]) : undefined,
+        keepRig: rig,
+        includeAnimations: clips,
+        preset,
+      },
+      customRig: bridge?.customRig ?? null,
+      pose: bridge?.pose ?? null,
+      equipment,
+    })
+  }
+  function handleSaveProjectFile() {
+    const bytes = buildProjectBytes()
+    if (!bytes || !m) return
+    const stem = m.name.replace(/\.(glb|fbx|vrm|glbs)$/i, '') || 'project'
+    downloadFile(bytes, stem + '.glbs')
+    setAutosaveTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
+    setAutosaveQuotaWarn(false)
+    flash(t('บันทึกโปรเจกต์แล้ว • ', 'Saved project • ') + stem + '.glbs')
+  }
+  async function loadProjectArchive(raw: ArrayBuffer, labelName?: string) {
+    work(t('กำลังเปิดโปรเจกต์', 'Opening project'))
+    percentage(0)
+    show('')
+    pop('')
+    try {
+      const v = view.current!
+      const proj = unpackProject(raw)
+      const baseData = await readModel(proj.sourceRaw, proj.sourceName, v.renderer)
+      let liveData = baseData
+      if (proj.customRig) {
+        liveData = rigModel(baseData, proj.customRig.joints, proj.customRig.bind, proj.parts)
+      }
+      // Restore painted weight overrides
+      for (const w of proj.weightOverrides) {
+        const s = liveData.sources[w.sourceIndex]
+        if (!s || !(s.mesh instanceof T.SkinnedMesh)) continue
+        const si = s.mesh.geometry.getAttribute('skinIndex') as T.BufferAttribute | undefined
+        const sw = s.mesh.geometry.getAttribute('skinWeight') as T.BufferAttribute | undefined
+        if (si && sw && si.array.length === w.skinIndex.length && sw.array.length === w.skinWeight.length) {
+          ;(si.array as Uint16Array).set(w.skinIndex)
+          ;(sw.array as Float32Array).set(w.skinWeight)
+          si.needsUpdate = true
+          sw.needsUpdate = true
+        }
+      }
+      // Restore animations
+      if (proj.animations.length) {
+        liveData.gltf.animations = proj.animations
+        liveData.stats.animations = proj.animations.length
+      }
+      // Restore material PBR edits & edited textures
+      for (const me of proj.materialEdits) {
+        const s = liveData.sources[me.meta.sourceIndex]
+        if (!s || !(s.material instanceof T.MeshStandardMaterial)) continue
+        updateMaterialPbr(s.material, {
+          color: me.meta.color,
+          metalness: me.meta.metalness,
+          roughness: me.meta.roughness,
+          emissive: me.meta.emissive,
+          emissiveIntensity: me.meta.emissiveIntensity,
+          opacity: me.meta.opacity,
+        })
+        if (me.texturePng && typeof createImageBitmap !== 'undefined') {
+          try {
+            const bmp = await createImageBitmap(new Blob([me.texturePng as Uint8Array<ArrayBuffer>], { type: 'image/png' }))
+            const c = document.createElement('canvas')
+            c.width = bmp.width
+            c.height = bmp.height
+            c.getContext('2d')!.drawImage(bmp, 0, 0)
+            bmp.close()
+            const tex = new T.CanvasTexture(c)
+            tex.colorSpace = T.SRGBColorSpace
+            tex.flipY = false
+            tex.userData = { edited: true }
+            tex.needsUpdate = true
+            s.material.map = tex
+            s.material.needsUpdate = true
+          } catch {}
+        }
+      }
+      // Restore attached equipment
+      const restoredEquip: EquipmentAttachment[] = []
+      for (const ef of proj.equipmentFiles) {
+        try {
+          const att = await loadEquipmentAsset(
+            ef.raw,
+            ef.meta.name + '.glb',
+            ef.meta.slot,
+            liveData,
+            ef.meta.boneName,
+            v.renderer,
+          )
+          att.id = ef.meta.id
+          att.name = ef.meta.name
+          att.offset = ef.meta.offset
+          att.rotation = ef.meta.rotation
+          att.scale = ef.meta.scale
+          att.visible = ef.meta.visible
+          restoredEquip.push(att)
+        } catch {}
+      }
+
+      v.selected = empty()
+      v.configure(defaults)
+      v.setModel(liveData)
+      v.setEquipment(restoredEquip)
+      v.playbackSpeed = 1
+      v.setLoop(true)
+      path.current = []
+      future.current = []
+      captureRestPose(liveData)
+      setRestoredCustomRig(proj.customRig)
+      setRestoredPoseState(proj.pose)
+      setEquipment(restoredEquip)
+      model(liveData)
+      original(baseData)
+      posing(Boolean(proj.customRig || proj.pose))
+      setAutoKey(false)
+      setRestGhost(false)
+      setSequencePlaying(false)
+      setFootSlide(null)
+      setRecoveryBanner(null)
+      setTexEditorOpen(false)
+      setTexEditMat(null)
+      reload((n) => n + 1)
+      set({ parts: proj.parts, sel: empty() })
+      search('')
+      expand(true)
+      preferences(defaults)
+      play(false)
+      setSpeed(1)
+      setLoop(true)
+      timeSet(0)
+      index(0)
+      setShowTimeline(liveData.gltf.animations.length > 0)
+      point(proj.exportSettings.grip ? new Vector3(...proj.exportSettings.grip) : undefined)
+      setPivot(proj.exportSettings.pivot)
+      keep(proj.exportSettings.keepRig)
+      include(proj.exportSettings.includeAnimations)
+      setPreset(proj.exportSettings.preset)
+      chooseClips(liveData.gltf.animations.map((c) => c.name))
+      dirtyProjectRef.current = false
+      flash(t('เปิดโปรเจกต์แล้ว • ', 'Opened project • ') + (labelName || proj.sourceName))
+    } catch (e) {
+      fail(formatErr(e))
+    } finally {
+      work('')
+    }
   }
   function undo(redo = false) {
     const [a, b] = redo ? [future.current, path.current] : [path.current, future.current]
@@ -378,8 +612,12 @@ function App() {
     }
   }
   async function load(f?: File) {
+    if (f && /\.glbs$/i.test(f.name)) {
+      await loadProjectArchive(await f.arrayBuffer(), f.name)
+      return
+    }
     if (f && !/\.(glb|fbx|vrm)$/i.test(f.name)) {
-      fail(t('กรุณาเลือกไฟล์ .glb, .fbx หรือ .vrm', 'Please select a .glb, .fbx, or .vrm file'))
+      fail(t('กรุณาเลือกไฟล์ .glb, .fbx, .vrm หรือ .glbs', 'Please select a .glb, .fbx, .vrm, or .glbs file'))
       return
     }
     work(t('กำลังเปิดโมเดล', 'Opening model'))
@@ -398,9 +636,20 @@ function App() {
       v.setLoop(true)
       path.current = []
       future.current = []
+      captureRestPose(modelData)
+      setRestoredCustomRig(null)
+      setRestoredPoseState(null)
+      setEquipment([])
+      setRestGhost(false)
+      setShowOpenEdges(false)
+      setOpenEdgeCount(0)
+      setSequencePlaying(false)
+      setFootSlide(null)
+      dirtyProjectRef.current = false
       model(modelData)
       original(modelData)
       posing(false)
+      setAutoKey(false)
       setTexEditorOpen(false)
       setTexEditMat(null)
       reload((n) => n + 1)
@@ -448,6 +697,9 @@ function App() {
       ))
       v.onTick = timeSet
       load()
+      loadAutosaveRecord().then((rec) => {
+        if (rec?.bytes?.byteLength) setRecoveryBanner(rec)
+      })
       return () => {
         cancelAnimationFrame(v.timer)
         v.dragController.dispose()
@@ -467,6 +719,59 @@ function App() {
   useLayoutEffect(() => {
     view.current?.configure(prefs)
   }, [prefs])
+  // Sync mounted equipment to viewport
+  useEffect(() => {
+    view.current?.setEquipment(equipment)
+  }, [equipment, m])
+  // Sync open boundary edge overlay when enabled
+  useEffect(() => {
+    const v = view.current
+    if (!v || !m) return
+    if (!showOpenEdges) {
+      v.clearOpenEdges()
+      setOpenEdgeCount(0)
+      return
+    }
+    const targetIds = sel.length ? sel : range(m.count)
+    const rep = computeOpenBoundaryEdges(m, targetIds, v.refs)
+    setOpenEdgeCount(rep.edgeCount)
+    v.setOpenEdges(rep.positions)
+  }, [showOpenEdges, m, sel, parts])
+  // Sync rest-pose ghost overlay
+  useEffect(() => {
+    view.current?.setRestGhost(restGhost, restPoseRef.current.initial, restPoseRef.current.home)
+  }, [restGhost, m])
+  // Sequence playback (cycles through available animation clips every 2.2s for QA preview)
+  useEffect(() => {
+    if (!sequencePlaying || !m || !m.gltf.animations.length) return
+    const timerId = window.setInterval(() => {
+      index((cur) => {
+        const next = (cur + 1) % m.gltf.animations.length
+        timeSet(0)
+        view.current?.clip(next, 0, 0.25)
+        return next
+      })
+    }, 2400)
+    return () => window.clearInterval(timerId)
+  }, [sequencePlaying, m])
+  // Debounced IndexedDB Autosave whenever workspace changes
+  useEffect(() => {
+    if (!dirtyProjectRef.current || !m || !base) return
+    const handle = window.setTimeout(async () => {
+      try {
+        const bytes = buildProjectBytes()
+        if (!bytes) return
+        const res = await saveAutosaveRecord(bytes, m.name, parts.length)
+        if (res.ok) {
+          setAutosaveQuotaWarn(false)
+          setAutosaveTime(new Date(res.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
+        } else if (res.quotaExceeded) {
+          setAutosaveQuotaWarn(true)
+        }
+      } catch {}
+    }, 3500)
+    return () => window.clearTimeout(handle)
+  }, [projectRevision, m, equipment, pivot, rig, clips, preset])
   useLayoutEffect(() => {
     edit(single?.name || '')
   }, [single])
@@ -613,7 +918,192 @@ function App() {
         play(false)
       }
     }
+    dirtyProjectRef.current = true
+    setProjectRevision((r) => r + 1)
     model({ ...m })
+  }
+  async function handleAttachEquipment(f: File, slot: EquipmentSlotId) {
+    if (!m) return
+    work(t('กำลังติดอุปกรณ์', 'Attaching equipment'))
+    try {
+      const buf = await f.arrayBuffer()
+      const att = await loadEquipmentAsset(buf, f.name, slot, m, undefined, view.current?.renderer)
+      setEquipment((prev) => [...prev, att])
+      dirtyProjectRef.current = true
+      setProjectRevision((r) => r + 1)
+      flash(t('ติดอุปกรณ์แล้ว • ', 'Attached equipment • ') + att.name + ' → ' + att.boneName)
+    } catch (e) {
+      fail(formatErr(e))
+    } finally {
+      work('')
+    }
+  }
+  function handleUpdateEquipment(id: string, patchData: Partial<EquipmentAttachment>) {
+    setEquipment((prev) => prev.map((e) => (e.id === id ? { ...e, ...patchData } : e)))
+    dirtyProjectRef.current = true
+    setProjectRevision((r) => r + 1)
+  }
+  function handleRemoveEquipment(id: string) {
+    setEquipment((prev) => prev.filter((e) => e.id !== id))
+    dirtyProjectRef.current = true
+    setProjectRevision((r) => r + 1)
+  }
+  async function handleOpenBoneMapper(f: File) {
+    if (!m || !m.stats.bones) {
+      fail(t('กรุณาสร้างโครงกระดูกก่อนจับคู่กระดูก', 'Create or load a skeleton first'))
+      return
+    }
+    work(t('กำลังอ่านโครงกระดูกต้นทาง', 'Reading source skeleton'))
+    try {
+      const raw = await f.arrayBuffer()
+      const { root, clips: srcClips } = await loadAnimationSourceFile(raw, f.name)
+      const nodes = extractSkeletonNodes(root, srcClips)
+      setBoneMapPending({ file: f, raw, root, nodes })
+    } catch (e) {
+      fail(formatErr(e))
+    } finally {
+      work('')
+    }
+  }
+  async function handleApplyBoneMap(mapping: Record<string, string>) {
+    if (!boneMapPending || !m) return
+    const { raw, file: srcFile } = boneMapPending
+    setBoneMapPending(null)
+    work(t('กำลังแปลงแอนิเมชันตามการจับคู่', 'Retargeting with Bone Map'))
+    try {
+      const { clips: imported, matchedBones } = await importMixamoAnimation(raw, srcFile.name, m, mapping)
+      const nextClips = [...m.gltf.animations, ...imported]
+      const newIdx = m.gltf.animations.length
+      setShowTimeline(true)
+      updateClips(nextClips, newIdx)
+      timeSet(0)
+      view.current?.clip(newIdx, 0)
+      setPlaying(true)
+      flash(
+        t('นำเข้าแอนิเมชัน Mixamo แล้ว • ', 'Imported Mixamo animation • ') +
+          matchedBones +
+          t(' กระดูก', ' bones'),
+      )
+    } catch (e) {
+      fail(formatErr(e))
+    } finally {
+      work('')
+    }
+  }
+  function handlePlayFourPosePreview() {
+    if (!m || !m.stats.bones) return
+    if (sequencePlaying) {
+      setSequencePlaying(false)
+      setPlaying(false)
+      return
+    }
+    // Ensure the 4 core locomotion/combat test clips exist (Idle, Walk, Run, Slash)
+    const needed: CharacterAnimId[] = ['idle', 'walk', 'run', 'slash']
+    const nextClips = m.gltf.animations.slice()
+    const rest = restPoseRef.current
+    for (const id of needed) {
+      const exists = nextClips.some((c) => c.name.toLowerCase().includes(id))
+      if (!exists) {
+        nextClips.push(
+          generateCharacterAnimation(m, id, {
+            initialQuaternions: rest.initial.length ? rest.initial : undefined,
+            homePositions: rest.home.length ? rest.home : undefined,
+          }),
+        )
+      }
+    }
+    if (nextClips.length !== m.gltf.animations.length) {
+      m.gltf.animations = nextClips
+      m.stats.animations = nextClips.length
+      chooseClips(nextClips.map((c) => c.name))
+      include(true)
+      dirtyProjectRef.current = true
+      setProjectRevision((r) => r + 1)
+      model({ ...m })
+    }
+    setShowTimeline(true)
+    index(0)
+    timeSet(0)
+    view.current?.clip(0, 0)
+    setPlaying(true)
+    setSequencePlaying(true)
+    flash(t('กำลังเล่นชุดทดสอบ 4 ท่าต่อเนื่อง', 'Playing 4-pose QA sequence'))
+  }
+  function handleCheckFootSlide() {
+    if (!m) return
+    const curClip = m.gltf.animations[clip]
+    if (!curClip) {
+      flash(t('ยังไม่มีคลิปแอนิเมชันให้ตรวจ', 'No animation clip to inspect'))
+      return
+    }
+    const report = analyzeFootSliding(m, curClip)
+    setFootSlide(report)
+    if (!report) flash(t('ไม่พบกระดูกเท้าในโครงกระดูกนี้', 'No foot bones found'))
+  }
+  function handleGenerateCharacterAnim(id: CharacterAnimId, intensity = 1) {
+    if (!m) return
+    if (!m.stats.bones) {
+      fail(t('กรุณาสร้างโครงกระดูกก่อนสร้างแอนิเมชัน', 'Create or load a skeleton first'))
+      return
+    }
+    try {
+      const rest = restPoseRef.current
+      const generated = generateCharacterAnimation(m, id, {
+        intensity,
+        initialQuaternions: rest.initial.length ? rest.initial : undefined,
+        homePositions: rest.home.length ? rest.home : undefined,
+      })
+      const nextClips = [...m.gltf.animations, generated]
+      const newIdx = m.gltf.animations.length
+      setShowTimeline(true)
+      m.gltf.animations = nextClips
+      m.stats.animations = nextClips.length
+      index(newIdx)
+      chooseClips(nextClips.map((c) => c.name))
+      include(true)
+      timeSet(0)
+      view.current?.clip(newIdx, 0, playing ? 0.22 : 0)
+      setPlaying(true)
+      model({ ...m })
+      flash(t('สร้างแอนิเมชันแล้ว • ', 'Generated animation • ') + generated.name)
+    } catch (e) {
+      fail(formatErr(e))
+    }
+  }
+  function handleAutoKeyPose() {
+    if (!m || !view.current?.joints.length) return
+    let nextClips = m.gltf.animations.slice()
+    let idx = clip
+    let target = nextClips[idx]
+    if (!target) {
+      target = createEmptyClip('Animation_1', 2)
+      nextClips = [target]
+      idx = 0
+    }
+    nextClips[idx] = upsertPoseKeyframe(target, view.current.joints, time, true)
+    m.gltf.animations = nextClips
+    m.stats.animations = nextClips.length
+    index(idx)
+    chooseClips(nextClips.map((c) => c.name))
+    include(true)
+    setShowTimeline(true)
+    model({ ...m })
+  }
+  function handleMirrorCurrentClip() {
+    if (!m) return
+    const cur = m.gltf.animations[clip]
+    if (!cur) return
+    const bones: T.Bone[] = []
+    m.gltf.scene.traverse((o) => {
+      if (o instanceof T.Bone) bones.push(o)
+    })
+    const rest = restPoseRef.current
+    const initial = rest.initial.length === bones.length ? rest.initial : bones.map((b) => b.quaternion.clone())
+    const home = rest.home.length === bones.length ? rest.home : bones.map((b) => b.position.clone())
+    const nextClips = m.gltf.animations.slice()
+    nextClips[clip] = mirrorClip(cur, bones, initial, home, m.vrm)
+    updateClips(nextClips, clip)
+    flash(t('สะท้อนแอนิเมชันซ้าย-ขวาแล้ว', 'Mirrored animation clip L ↔ R'))
   }
   async function handleImportMixamo(f: File) {
     if (!m) return
@@ -669,6 +1159,14 @@ function App() {
     pop('')
     show('')
     try {
+      const optimize: ExportOptimizeOptions | undefined =
+        optTexSize || optPruneKeys || optDedupeVerts
+          ? {
+              maxTextureSize: optTexSize,
+              pruneKeyframes: optPruneKeys,
+              dedupeVertices: optDedupeVerts,
+            }
+          : undefined
       const res = await download(
         m,
         chosen,
@@ -680,6 +1178,8 @@ function App() {
           clipNames,
           zip: which === 'all' || which === 'selected',
           preset,
+          equipment: full && equipment.length ? equipment : undefined,
+          optimize,
         },
         (i, n, k) => {
           percentage((100 * i) / n)
@@ -726,7 +1226,14 @@ function App() {
     play(x)
     if (view.current) {
       view.current.playing = x
-      if (x) view.current.action?.play()
+      if (x) {
+        if (!view.current.action && m?.gltf.animations.length) {
+          view.current.clip(clip, time)
+        }
+        view.current.action?.play()
+      } else {
+        setPoseSyncTick((n) => n + 1)
+      }
     }
   }
   const allowed = () => concat(parts.filter((p) => !p.hidden && !p.lock).map((p) => p.ids))
@@ -782,6 +1289,21 @@ function App() {
           e.preventDefault()
           file.current?.click()
         }
+        if (k === 's') {
+          e.preventDefault()
+          handleSaveProjectFile()
+        }
+        return
+      }
+      if (e.key === ' ' && m?.gltf.animations.length) {
+        e.preventDefault()
+        setPlaying(!playing)
+        return
+      }
+      if (k === 'k' && pose && m?.stats.bones) {
+        e.preventDefault()
+        handleAutoKeyPose()
+        flash(t('บันทึกคีย์เฟรมแล้ว', 'Keyframe added'))
         return
       }
       if (k === 'f') view.current?.focus()
@@ -831,6 +1353,7 @@ function App() {
             ['standard', t('มาตรฐาน glTF 2.0', 'Standard glTF 2.0')],
             ['godot', 'Godot 4 (.glb)'],
             ['unity', 'Unity (glTFast / Humanoid)'],
+            ['threejs', 'Three.js (WebGL / R3F)'],
           ]}
         />
       </label>
@@ -838,7 +1361,9 @@ function App() {
         <small>
           {preset === 'godot'
             ? t('หันหน้า -Z ปรับชื่อโหนดและสเกลเมตรสำหรับ Godot 4', 'Faces -Z, sanitizes NodePaths & normalizes meters for Godot 4')
-            : t('ตั้งชื่อกระดูก Unity Humanoid และสเกลเมตรสำหรับ Unity', 'Maps Unity Humanoid bones & normalizes meters for Unity')}
+            : preset === 'unity'
+              ? t('ตั้งชื่อกระดูก Unity Humanoid และสเกลเมตรสำหรับ Unity', 'Maps Unity Humanoid bones & normalizes meters for Unity')
+              : t('ปรับชื่อโหนดสำหรับ AnimationMixer และสเกลเมตรสำหรับ Three.js', 'Sanitizes bone names for AnimationMixer & normalizes meters for Three.js')}
         </small>
       )}
       <label className="field">
@@ -968,6 +1493,18 @@ function App() {
                   {lang === key && <Check />}
                 </button>
               ))}
+              <button
+                onClick={() => {
+                  try {
+                    localStorage.removeItem(LANG_STORAGE_KEY)
+                  } catch {}
+                  language(detectBrowserLang())
+                  pop('')
+                }}
+              >
+                <small>AUTO</small>
+                {t('ใช้ภาษาของอุปกรณ์', 'Use device language')}
+              </button>
             </nav>
           )}
         </div>
@@ -976,7 +1513,7 @@ function App() {
             ref={file}
             hidden
             type="file"
-            accept=".glb,.fbx,.vrm,model/gltf-binary"
+            accept=".glb,.fbx,.vrm,.glbs,model/gltf-binary"
             onChange={(e) => {
               chooseFile(e.target.files?.[0])
               e.target.value = ''
@@ -984,12 +1521,20 @@ function App() {
           />
           <button
             className="secondary"
-            title={t('เปิดไฟล์ GLB, FBX หรือ VRM', 'Open GLB, FBX, or VRM')}
+            title={t('เปิดไฟล์ GLB, FBX, VRM หรือโปรเจกต์ .glbs', 'Open GLB, FBX, VRM, or .glbs project')}
             onClick={() => file.current?.click()}
           >
             <FolderOpen />
             {t('เปิดไฟล์', 'Open')}
-            <span className="desktop">3D</span>
+          </button>
+          <button
+            className="secondary"
+            disabled={!m}
+            title={t('บันทึกโปรเจกต์ (.glbs) เพื่อกลับมาแก้ไขต่อ (⌘S)', 'Save project (.glbs) to resume later (⌘S)')}
+            onClick={handleSaveProjectFile}
+          >
+            <Save />
+            <span className="desktop">{t('บันทึก', 'Save')}</span>
           </button>
           <button className="primary" disabled={!m} onClick={exportDialog}>
             <Download />
@@ -1217,6 +1762,10 @@ function App() {
                     >
                       {t('โครงกระดูก', 'Skeleton')}
                     </Toggle>
+                    <Toggle on={showOpenEdges} action={() => setShowOpenEdges(!showOpenEdges)}>
+                      {t('แสดงขอบเปิด', 'Open edges')}
+                      {showOpenEdges ? ` (${openEdgeCount})` : ''}
+                    </Toggle>
                   </div>
                 )}
               </div>
@@ -1306,6 +1855,7 @@ function App() {
                 playing={playing}
                 speed={speed}
                 loop={loop}
+                autoKey={autoKey}
                 hasBones={!!m.stats.bones}
                 activeBoneName={activeBoneName}
                 bones={view.current?.joints ?? []}
@@ -1313,12 +1863,14 @@ function App() {
                 onSelectClip={(i) => {
                   index(i)
                   timeSet(0)
-                  view.current?.clip(i, 0)
+                  view.current?.clip(i, 0, playing ? 0.22 : 0)
+                  if (!playing) setPoseSyncTick((n) => n + 1)
                 }}
                 onPlayToggle={() => setPlaying(!playing)}
                 onSeek={(x) => {
                   timeSet(x)
                   view.current?.seek(x)
+                  setPoseSyncTick((n) => n + 1)
                 }}
                 onSpeedChange={(s) => {
                   setSpeed(s)
@@ -1329,8 +1881,19 @@ function App() {
                   setLoop(next)
                   view.current?.setLoop(next)
                 }}
+                onAutoKeyToggle={() => {
+                  const next = !autoKey
+                  setAutoKey(next)
+                  flash(
+                    next
+                      ? t('เปิดบันทึกคีย์เฟรมอัตโนมัติแล้ว', 'Auto-keyframe enabled')
+                      : t('ปิดบันทึกคีย์เฟรมอัตโนมัติแล้ว', 'Auto-keyframe disabled'),
+                  )
+                }}
                 onUpdateClips={updateClips}
                 onImportMixamo={handleImportMixamo}
+                onGenerateAnim={(id) => handleGenerateCharacterAnim(id, 1)}
+                onMirrorClip={handleMirrorCurrentClip}
                 onSelectBoneName={(bn) => setSelectedBoneName(bn)}
               />
             )}
@@ -1357,6 +1920,60 @@ function App() {
               </div>
             )}
           </div>
+          {recoveryBanner && (
+            <div className="recoveryBar floating">
+              <History size={16} />
+              <span>
+                {t('พบฉบับกู้คืนอัตโนมัติ', 'Recovery available')} · <b>{recoveryBanner.modelName}</b> (
+                {new Date(recoveryBanner.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})
+              </span>
+              <button
+                className="primary"
+                onClick={() =>
+                  loadProjectArchive(
+                    recoveryBanner.bytes.buffer.slice(
+                      recoveryBanner.bytes.byteOffset,
+                      recoveryBanner.bytes.byteOffset + recoveryBanner.bytes.byteLength,
+                    ) as ArrayBuffer,
+                    recoveryBanner.modelName,
+                  )
+                }
+              >
+                {t('กู้คืนงาน', 'Recover')}
+              </button>
+              <button
+                className="secondary"
+                onClick={() =>
+                  downloadFile(
+                    recoveryBanner.bytes,
+                    recoveryBanner.modelName.replace(/\.(glb|fbx|vrm)$/i, '') + '_recovery.glbs',
+                  )
+                }
+              >
+                {t('ดาวน์โหลดสำเนา', 'Backup')}
+              </button>
+              <button
+                className="icon"
+                title={t('ปิด', 'Close')}
+                onClick={() => {
+                  setRecoveryBanner(null)
+                  clearAutosaveRecord()
+                }}
+              >
+                <X />
+              </button>
+            </div>
+          )}
+          {autosaveQuotaWarn && (
+            <div className="recoveryBar warn floating">
+              <AlertTriangle size={16} />
+              <span>{t('พื้นที่บันทึกอัตโนมัติในเบราว์เซอร์เต็ม แนะนำดาวน์โหลดโปรเจกต์เก็บไว้', 'Autosave storage full — download a .glbs backup')}</span>
+              <button className="primary" onClick={handleSaveProjectFile}>
+                <Save />
+                {t('บันทึก .glbs', 'Save .glbs')}
+              </button>
+            </div>
+          )}
           {statusText && (
             <div className="toast">
               <Check />
@@ -1399,8 +2016,37 @@ function App() {
               view={view.current}
               lang={lang}
               preset={preset}
+              autoKey={autoKey}
+              poseSyncTick={poseSyncTick}
+              initialCustomRig={restoredCustomRig}
+              initialPoseState={restoredPoseState}
+              bridgeRef={poseBridgeRef}
+              equipment={equipment}
+              restGhost={restGhost}
+              sequencePlaying={sequencePlaying}
+              footSlide={footSlide}
               onPresetChange={setPreset}
               onImportMixamo={handleImportMixamo}
+              onOpenBoneMapper={handleOpenBoneMapper}
+              onAttachEquipment={handleAttachEquipment}
+              onUpdateEquipment={handleUpdateEquipment}
+              onRemoveEquipment={handleRemoveEquipment}
+              onToggleRestGhost={() => setRestGhost(!restGhost)}
+              onPlayFourPosePreview={handlePlayFourPosePreview}
+              onCheckFootSlide={handleCheckFootSlide}
+              onGenerateAnim={handleGenerateCharacterAnim}
+              onAutoKeyPose={handleAutoKeyPose}
+              onPoseMutated={() => {
+                dirtyProjectRef.current = true
+                setProjectRevision((r) => r + 1)
+              }}
+              onPausePlayback={() => {
+                if (playing) {
+                  play(false)
+                  setSequencePlaying(false)
+                  if (view.current) view.current.playing = false
+                }
+              }}
               onActiveBoneChange={setActiveBoneName}
               externalBoneName={selectedBoneName}
               flash={flash}
@@ -1408,6 +2054,7 @@ function App() {
               save={(keepRig) => exportNow(keepRig ? 'rig' : 'static')}
               refresh={(data) => {
                 const v = view.current!
+                captureRestPose(data)
                 v.setModel(data)
                 v.setParts(parts)
                 v.selection(sel)
@@ -1562,6 +2209,14 @@ function App() {
         <i />
         <Box />
         {num(m?.stats.vertices || 0)} verts
+        {autosaveTime && (
+          <>
+            <i />
+            <span className="autosaveTag">
+              {t('บันทึกอัตโนมัติ', 'Autosaved')} {autosaveTime}
+            </span>
+          </>
+        )}
         <div className="flex" />
         <div className="hints">
           <Mouse />
@@ -1881,6 +2536,58 @@ function App() {
                   </button>
                 ))}
                 {exportPrefs}
+                {m && (() => {
+                  const pre = runExportPreflight(
+                    m,
+                    ex === 'all' ? parts : ex === 'selected' ? hits : single ? [single] : [],
+                    {
+                      keepRig: rig,
+                      includeAnimations: clips,
+                      clipCount: clipNames.length,
+                      preset,
+                    },
+                  )
+                  return (
+                    <>
+                      {(pre.warnings.length > 0 || pre.info.length > 0) && (
+                        <div className="preflightBox">
+                          <div className="line" style={{ minHeight: 20, marginBottom: 4 }}>
+                            <AlertTriangle size={15} />
+                            <b>{t('ตรวจก่อนส่งออก', 'Pre-export check')}</b>
+                          </div>
+                          {pre.warnings.map((w, i) => (
+                            <div key={'w' + i} className="pfWarn">• {w}</div>
+                          ))}
+                          {pre.info.map((info, i) => (
+                            <div key={'i' + i} className="pfInfo">• {info}</div>
+                          ))}
+                        </div>
+                      )}
+                      <div className="sectionLabel" style={{ marginTop: 12, paddingTop: 12 }}>
+                        <h3>{t('ลดขนาดไฟล์ก่อนส่งออก', 'Optimize export')}</h3>
+                      </div>
+                      <label className="field" style={{ marginTop: 8 }}>
+                        {t('ขนาดพื้นผิวสูงสุด', 'Max texture size')}
+                        <Select
+                          value={String(optTexSize)}
+                          change={(v) => setOptTexSize(+v as MaxTextureSize)}
+                          list={[
+                            ['0', t('ต้นฉบับ (ไม่ย่อ)', 'Original')],
+                            ['2048', '2048 px'],
+                            ['1024', '1024 px'],
+                            ['512', '512 px'],
+                          ]}
+                        />
+                      </label>
+                      <Toggle on={optPruneKeys} action={() => setOptPruneKeys(!optPruneKeys)}>
+                        {t('ลดคีย์เฟรมซ้ำซ้อนในแอนิเมชัน', 'Prune redundant keyframes')}
+                      </Toggle>
+                      <Toggle on={optDedupeVerts} action={() => setOptDedupeVerts(!optDedupeVerts)}>
+                        {t('รวมจุดยอดซ้ำ (เมชนิ่ง)', 'Deduplicate static vertices')}
+                      </Toggle>
+                    </>
+                  )
+                })()}
                 {clips &&
                   m?.gltf.animations.map((c, i) => (
                     <Toggle
@@ -1919,13 +2626,28 @@ function App() {
           lang={lang}
           initialMaterial={texEditMat ?? undefined}
           onClose={() => setTexEditorOpen(false)}
-          onApplied={() => model({ ...m })}
+          onApplied={() => {
+            dirtyProjectRef.current = true
+            setProjectRevision((r) => r + 1)
+            model({ ...m })
+          }}
+        />
+      )}
+      {boneMapPending && m && (
+        <BoneMapper
+          sourceName={boneMapPending.file.name}
+          sourceRoot={boneMapPending.root}
+          sourceNodes={boneMapPending.nodes}
+          targetModel={m}
+          lang={lang}
+          onApply={handleApplyBoneMap}
+          onClose={() => setBoneMapPending(null)}
         />
       )}
       {drag && (
         <div className="drop" onDragLeave={() => dragging(false)}>
           <FileUp />
-          {t('วางไฟล์ GLB / FBX / VRM ที่นี่', 'Drop GLB / FBX / VRM here')}
+          {t('วางไฟล์ GLB / FBX / VRM / โปรเจกต์ .glbs ที่นี่', 'Drop GLB / FBX / VRM / .glbs project here')}
         </div>
       )}
       {busy && (

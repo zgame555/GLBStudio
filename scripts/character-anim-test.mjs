@@ -1,0 +1,225 @@
+// Run with: node --import tsx scripts/character-anim-test.mjs
+import { registerHooks } from 'node:module'
+import { readFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import * as T from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { validateBytes } from 'gltf-validator'
+
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier.endsWith('?url'))
+      return { url: 'data:text/javascript,export default "asset"', shortCircuit: true }
+    return next(specifier, context)
+  },
+})
+globalThis.FileReader = class {
+  async readAsArrayBuffer(blob) {
+    this.result = await blob.arrayBuffer()
+    this.onloadend?.()
+  }
+}
+
+const { readModel, range } = await import('../src/model.ts')
+const { humanoid, rigModel } = await import('../src/rig.ts')
+const { autoNameJointsForMixamo } = await import('../src/mixamo.ts')
+const { exportPart } = await import('../src/exporter.ts')
+const {
+  POSE_PRESETS,
+  evaluatePosePreset,
+  captureCustomPose,
+  applyCustomPose,
+} = await import('../src/poses.ts')
+const { CHARACTER_ANIMS, generateCharacterAnimation } = await import('../src/characterAnims.ts')
+const { reverseClip, mirrorClip, applyClipEasing, renameClip, upsertBoneKeyframe, createEmptyClip } =
+  await import('../src/animation.ts')
+
+const input = readFileSync(new URL('../src/knight.glb', import.meta.url))
+const base = await readModel(
+  input.buffer.slice(input.byteOffset, input.byteOffset + input.length),
+  'knight.glb',
+)
+
+const joints = humanoid(base)
+const knight = rigModel(base, joints, new Int32Array(base.count).fill(-1), base.parts)
+const mixamoKnight = rigModel(
+  base,
+  autoNameJointsForMixamo(joints).joints,
+  new Int32Array(base.count).fill(-1),
+  base.parts,
+)
+
+function collectBones(model) {
+  const bones = []
+  model.gltf.scene.traverse((o) => {
+    if (o instanceof T.Bone) bones.push(o)
+  })
+  return {
+    bones,
+    initial: bones.map((b) => b.quaternion.clone()),
+    home: bones.map((b) => b.position.clone()),
+  }
+}
+
+// --- 1. Pose Library (all 15 presets) on GLBStudio & Mixamo skeletons ---
+const kRig = collectBones(knight)
+const mRig = collectBones(mixamoKnight)
+assert.ok(POSE_PRESETS.length >= 15)
+
+for (const preset of POSE_PRESETS) {
+  for (const rig of [kRig, mRig]) {
+    const out = evaluatePosePreset(preset, rig.bones, rig.initial, rig.home)
+    assert.equal(out.rotation.length, rig.bones.length)
+    for (const ang of out.rotation) {
+      assert.ok(ang.every(Number.isFinite), `Non-finite angle in pose ${preset.id}`)
+    }
+  }
+}
+
+const crouchPose = evaluatePosePreset(
+  POSE_PRESETS.find((p) => p.id === 'crouch'),
+  kRig.bones,
+  kRig.initial,
+  kRig.home,
+)
+assert.ok(crouchPose.positions[0] && crouchPose.positions[0].y < kRig.home[0].y, 'Crouch lowers hips')
+
+const jumpPose = evaluatePosePreset(
+  POSE_PRESETS.find((p) => p.id === 'jump'),
+  kRig.bones,
+  kRig.initial,
+  kRig.home,
+)
+assert.ok(jumpPose.positions[0] && jumpPose.positions[0].y > kRig.home[0].y, 'Jump raises hips')
+
+// Pose Blending (0% vs 50% vs 100%)
+const tposePreset = POSE_PRESETS.find((p) => p.id === 'tpose')
+const armLIdx = kRig.bones.findIndex((b) => b.name === 'UpperArm_L')
+const blendHalf = evaluatePosePreset(tposePreset, kRig.bones, kRig.initial, kRig.home, {
+  blend: 0.5,
+  currentAngles: kRig.bones.map(() => [0, 0, 0]),
+})
+assert.ok(Math.abs(blendHalf.rotation[armLIdx][2] - 36) < 0.5, `Expected ~36 deg at 50% blend, got ${blendHalf.rotation[armLIdx][2]}`)
+
+// Custom Pose capture & round-trip apply
+const captured = captureCustomPose('Hero Stance', kRig.bones, crouchPose.rotation, crouchPose.positions, kRig.home)
+assert.equal(captured.name, 'Hero Stance')
+assert.ok(Object.keys(captured.rotations).length >= 8)
+const restored = applyCustomPose(captured, kRig.bones, kRig.home, 1)
+assert.ok(Math.abs(restored.rotation[armLIdx][2] - crouchPose.rotation[armLIdx][2]) < 0.05)
+console.log(`Pose library (${POSE_PRESETS.length} presets), blending, and custom pose save/load passed`)
+
+// --- 2. Procedural Character Animations (all 8 clips) ---
+assert.equal(CHARACTER_ANIMS.length, 8)
+const generatedClips = []
+
+for (const spec of CHARACTER_ANIMS) {
+  const clip = generateCharacterAnimation(knight, spec.id, {
+    initialQuaternions: kRig.initial,
+    homePositions: kRig.home,
+  })
+  assert.ok(clip.tracks.length >= 4, `Clip ${spec.id} should animate multiple bones`)
+  assert.ok(Math.abs(clip.duration - spec.defaultDuration) < 1e-4)
+
+  // Verify seamless loop: first & last keyframes align cleanly
+  for (const tr of clip.tracks) {
+    const n = tr.times.length
+    assert.ok(n >= 8)
+    if (tr instanceof T.QuaternionKeyframeTrack) {
+      const a = new T.Quaternion(tr.values[0], tr.values[1], tr.values[2], tr.values[3])
+      const b = new T.Quaternion(
+        tr.values[(n - 1) * 4],
+        tr.values[(n - 1) * 4 + 1],
+        tr.values[(n - 1) * 4 + 2],
+        tr.values[(n - 1) * 4 + 3],
+      )
+      assert.ok(Math.abs(a.dot(b)) > 0.995, `Seamless loop quaternion mismatch in ${spec.id} (${tr.name})`)
+    }
+  }
+  generatedClips.push(clip)
+
+  // Also verify generation works directly on Mixamo-named skeleton
+  const mixClip = generateCharacterAnimation(mixamoKnight, spec.id, {
+    initialQuaternions: mRig.initial,
+    homePositions: mRig.home,
+  })
+  assert.ok(mixClip.tracks.some((tr) => tr.name.startsWith('mixamorig')))
+}
+
+// Intensity scaling check on Walk
+const walkSoft = generateCharacterAnimation(knight, 'walk', { intensity: 0.5 })
+const walkStrong = generateCharacterAnimation(knight, 'walk', { intensity: 1.5 })
+const maxAngle = (clip, trackName) => {
+  const tr = clip.tracks.find((t) => t.name === trackName)
+  let best = 0
+  for (let i = 0; i < tr.times.length; i++) {
+    best = Math.max(best, 2 * Math.acos(Math.min(1, Math.abs(tr.values[i * 4 + 3]))))
+  }
+  return best
+}
+assert.ok(
+  maxAngle(walkStrong, 'UpperLeg_L.quaternion') > maxAngle(walkSoft, 'UpperLeg_L.quaternion') * 1.8,
+  'Higher intensity must produce wider stride amplitude',
+)
+
+// --- 3. Clip Tools: Reverse, Mirror L<->R, Easing (Smooth/Step/Linear), Rename ---
+const slashClip = generatedClips.find((c) => c.name === 'Slash')
+const renamed = renameClip(slashClip, 'PowerSlash')
+assert.equal(renamed.name, 'PowerSlash')
+assert.equal(slashClip.name, 'Slash')
+
+const rev = reverseClip(slashClip)
+const origTrack = slashClip.tracks[1]
+const revTrack = rev.tracks[1]
+assert.ok(Math.abs(revTrack.values[0] - origTrack.values[(origTrack.times.length - 1) * 4]) < 1e-5)
+
+// Mirror a right-arm-only clip and confirm it flips onto UpperArm_L
+let oneArm = createEmptyClip('RightRaise', 1)
+const armR = kRig.bones.find((b) => b.name === 'UpperArm_R')
+armR.quaternion.setFromEuler(new T.Euler(-0.5, 0.3, -0.7))
+oneArm = upsertBoneKeyframe(oneArm, armR, 0.5)
+armR.quaternion.identity()
+const mirroredOneArm = mirrorClip(oneArm, kRig.bones, kRig.initial, kRig.home)
+assert.ok(
+  mirroredOneArm.tracks.some((tr) => tr.name === 'UpperArm_L.quaternion'),
+  'Mirrored right-arm clip should target UpperArm_L',
+)
+
+// Smooth easing densifies sparse keyframes cleanly; Step sets discrete interpolation
+let sparse = createEmptyClip('Sparse', 1)
+armR.quaternion.identity()
+sparse = upsertBoneKeyframe(sparse, armR, 0)
+armR.quaternion.setFromEuler(new T.Euler(0, 0, -1.2))
+sparse = upsertBoneKeyframe(sparse, armR, 1)
+armR.quaternion.identity()
+
+const smoothed = applyClipEasing(sparse, 'smooth')
+assert.ok(smoothed.tracks[0].times.length > sparse.tracks[0].times.length)
+const stepped = applyClipEasing(sparse, 'step')
+assert.equal(stepped.tracks[0].getInterpolation(), T.InterpolateDiscrete)
+
+// --- 4. Export procedural character clips into GLB (Standard, Godot 4, Unity) & validate ---
+const exportSet = [
+  generatedClips.find((c) => c.name === 'Idle'),
+  generatedClips.find((c) => c.name === 'Walk'),
+  generatedClips.find((c) => c.name === 'Slash'),
+  smoothed,
+]
+for (const preset of ['standard', 'godot', 'unity']) {
+  const res = await exportPart({
+    root: knight.gltf.scene,
+    faces: new Map(knight.sources.map((s) => [s.mesh, range(s.n)])),
+    keepRig: true,
+    animations: true,
+    pivot: 'original',
+    clips: exportSet,
+    name: `Knight_Anims_${preset}`,
+    preset,
+  })
+  const { issues } = await validateBytes(res.bytes)
+  assert.equal(issues.numErrors, 0, `${preset} GLB errors: ${JSON.stringify(issues.messages)}`)
+  const loaded = await new GLTFLoader().parseAsync(res.bytes.buffer, '')
+  assert.equal(loaded.animations.length, exportSet.length)
+}
+
+console.log('Procedural character animations (8 presets), clip tools (reverse/mirror/easing), and GLB exports passed')

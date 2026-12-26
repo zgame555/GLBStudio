@@ -13,12 +13,29 @@ export const languages = {
   id: 'Bahasa Indonesia',
 }
 export type Lang = keyof typeof languages
-export function initial(): Lang {
+export const LANG_STORAGE_KEY = 'glb-parts-studio.lang'
+
+/** Detect the closest supported UI language from browser preferences (`navigator.languages`). */
+export function detectBrowserLang(): Lang {
   try {
-    const saved = localStorage.getItem('glb-parts-studio.lang')
-    if (saved && Object.hasOwn(languages, saved)) return saved as Lang
+    const candidates =
+      typeof navigator !== 'undefined'
+        ? [...(navigator.languages ?? []), navigator.language].filter(Boolean)
+        : []
+    for (const raw of candidates) {
+      const code = raw.toLowerCase().split(/[-_]/)[0]
+      if (Object.hasOwn(languages, code)) return code as Lang
+    }
   } catch {}
   return 'th'
+}
+
+export function initial(): Lang {
+  try {
+    const saved = localStorage.getItem(LANG_STORAGE_KEY)
+    if (saved && Object.hasOwn(languages, saved)) return saved as Lang
+  } catch {}
+  return detectBrowserLang()
 }
 const tables: Record<string, Record<string, string>> = { zh, ja, ko, es, id }
 export const translate = (lang: Lang, th: string, en: string) =>

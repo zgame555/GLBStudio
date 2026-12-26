@@ -1,4 +1,8 @@
 import * as T from 'three'
+import type { VrmInfo } from './vrm'
+import { computeRestWorldQuaternions, findMirrorBoneIndex } from './mirror'
+
+export type ClipEasingMode = 'linear' | 'smooth' | 'step'
 
 export interface TrackSummary {
   trackName: string
@@ -205,4 +209,191 @@ export function adjacentKeyframe(times: number[], current: number, dir: -1 | 1):
     if (times[i] > current + TIME_EPS) return times[i]
   }
   return times[times.length - 1]
+}
+
+
+/** Rename an AnimationClip immutably. */
+export function renameClip(clip: T.AnimationClip, name: string): T.AnimationClip {
+  const next = clip.clone()
+  next.name = name.trim() || clip.name
+  return next
+}
+
+/** Reverse all keyframe times & values in an AnimationClip so it plays backward cleanly. */
+export function reverseClip(clip: T.AnimationClip): T.AnimationClip {
+  const duration = Math.max(0.1, clip.duration)
+  const tracks = clip.tracks.map((tr) => {
+    const stride = tr.getValueSize()
+    const n = tr.times.length
+    const revTimes = new Float32Array(n)
+    const revVals = new Float32Array(n * stride)
+    for (let i = 0; i < n; i++) {
+      const src = n - 1 - i
+      revTimes[i] = Math.max(0, Number((duration - tr.times[src]).toFixed(4)))
+      for (let k = 0; k < stride; k++) revVals[i * stride + k] = tr.values[src * stride + k]
+    }
+    if (tr instanceof T.QuaternionKeyframeTrack) {
+      return new T.QuaternionKeyframeTrack(tr.name, revTimes, revVals)
+    }
+    if (tr instanceof T.VectorKeyframeTrack) {
+      return new T.VectorKeyframeTrack(tr.name, revTimes, revVals)
+    }
+    return new T.NumberKeyframeTrack(tr.name, revTimes, revVals)
+  })
+  return new T.AnimationClip(clip.name, duration, tracks)
+}
+
+/**
+ * Mirror an AnimationClip across the YZ symmetry plane (X -> -X), swapping Left <-> Right
+ * bone tracks and mirroring rotation & root-translation axes cleanly.
+ */
+export function mirrorClip(
+  clip: T.AnimationClip,
+  bones: T.Bone[],
+  initial: T.Quaternion[],
+  home: T.Vector3[],
+  vrm?: VrmInfo,
+): T.AnimationClip {
+  if (!bones.length) return clip.clone()
+  const restWorld = computeRestWorldQuaternions(bones, initial)
+  const indexByName = new Map(bones.map((b, i) => [b.name, i]))
+
+  const nextTracks: T.KeyframeTrack[] = []
+  const qSrc = new T.Quaternion()
+  const qDeltaLocal = new T.Quaternion()
+  const qDeltaWorld = new T.Quaternion()
+  const qMirroredWorld = new T.Quaternion()
+  const qDstLocal = new T.Quaternion()
+
+  for (const tr of clip.tracks) {
+    const parsed = T.PropertyBinding.parseTrackName(tr.name)
+    const boneName = parsed.nodeName || tr.name.slice(0, tr.name.lastIndexOf('.'))
+    const prop = parsed.propertyName || tr.name.slice(tr.name.lastIndexOf('.') + 1)
+    const srcIdx = indexByName.get(boneName)
+    if (srcIdx === undefined) {
+      nextTracks.push(tr.clone())
+      continue
+    }
+    const pairIdx = findMirrorBoneIndex(bones, srcIdx, vrm)
+    const dstIdx = pairIdx >= 0 ? pairIdx : srcIdx
+    const dstBone = bones[dstIdx]
+    const n = tr.times.length
+
+    if (tr instanceof T.QuaternionKeyframeTrack && prop === 'quaternion') {
+      const out = new Float32Array(n * 4)
+      const prev = new T.Quaternion()
+      const srcInitInv = initial[srcIdx].clone().invert()
+      const srcRestInv = restWorld[srcIdx].clone().invert()
+      const dstRestInv = restWorld[dstIdx].clone().invert()
+
+      for (let f = 0; f < n; f++) {
+        qSrc.set(tr.values[f * 4], tr.values[f * 4 + 1], tr.values[f * 4 + 2], tr.values[f * 4 + 3])
+        // Local delta from src rest
+        qDeltaLocal.copy(srcInitInv).multiply(qSrc)
+        // World delta
+        qDeltaWorld.copy(restWorld[srcIdx]).multiply(qDeltaLocal).multiply(srcRestInv)
+        // Reflect across YZ plane
+        qMirroredWorld.set(qDeltaWorld.x, -qDeltaWorld.y, -qDeltaWorld.z, qDeltaWorld.w).normalize()
+        // Convert to dst local quaternion
+        qDstLocal.copy(dstRestInv).multiply(qMirroredWorld).multiply(restWorld[dstIdx])
+        qDstLocal.premultiply(initial[dstIdx]).normalize()
+
+        if (f > 0 && prev.dot(qDstLocal) < 0) {
+          qDstLocal.set(-qDstLocal.x, -qDstLocal.y, -qDstLocal.z, -qDstLocal.w)
+        }
+        prev.copy(qDstLocal)
+        out[f * 4] = qDstLocal.x
+        out[f * 4 + 1] = qDstLocal.y
+        out[f * 4 + 2] = qDstLocal.z
+        out[f * 4 + 3] = qDstLocal.w
+      }
+      nextTracks.push(new T.QuaternionKeyframeTrack(dstBone.name + '.quaternion', tr.times.slice(), out))
+    } else if (tr instanceof T.VectorKeyframeTrack && prop === 'position') {
+      const out = new Float32Array(n * 3)
+      for (let f = 0; f < n; f++) {
+        const dx = tr.values[f * 3] - home[srcIdx].x
+        const dy = tr.values[f * 3 + 1] - home[srcIdx].y
+        const dz = tr.values[f * 3 + 2] - home[srcIdx].z
+        out[f * 3] = home[dstIdx].x - dx
+        out[f * 3 + 1] = home[dstIdx].y + dy
+        out[f * 3 + 2] = home[dstIdx].z + dz
+      }
+      nextTracks.push(new T.VectorKeyframeTrack(dstBone.name + '.position', tr.times.slice(), out))
+    } else {
+      nextTracks.push(tr.clone())
+    }
+  }
+  return new T.AnimationClip(clip.name, clip.duration, nextTracks)
+}
+
+/**
+ * Apply interpolation / easing mode to an AnimationClip:
+ * - `'linear'`: standard linear interpolation
+ * - `'step'`: discrete stepped / hold frames (great for pose blocking)
+ * - `'smooth'`: resamples sparse keyframe spans with smoothstep ease-in-out so
+ *   smooth curves survive glTF 2.0 LINEAR export cleanly across Godot/Unity/Blender
+ */
+export function applyClipEasing(clip: T.AnimationClip, mode: ClipEasingMode): T.AnimationClip {
+  if (mode === 'step' || mode === 'linear') {
+    const interp = mode === 'step' ? T.InterpolateDiscrete : T.InterpolateLinear
+    const tracks = clip.tracks.map((tr) => {
+      const c = tr.clone()
+      c.setInterpolation(interp)
+      return c
+    })
+    return new T.AnimationClip(clip.name, clip.duration, tracks)
+  }
+
+  // Smoothstep ease-in-out baking between keyframes for glTF-universal smooth motion
+  const tracks = clip.tracks.map((tr) => {
+    const n = tr.times.length
+    if (n < 2) return tr.clone()
+    const stride = tr.getValueSize()
+    const outTimes: number[] = []
+    const outVals: number[] = []
+    const qA = new T.Quaternion()
+    const qB = new T.Quaternion()
+    const qOut = new T.Quaternion()
+
+    for (let i = 0; i < n - 1; i++) {
+      const t0 = tr.times[i]
+      const t1 = tr.times[i + 1]
+      const dt = t1 - t0
+      const steps = Math.max(1, Math.min(8, Math.round(dt * 24)))
+      for (let s = 0; s < steps; s++) {
+        const u = s / steps
+        const eased = u * u * (3 - 2 * u)
+        outTimes.push(Number((t0 + dt * u).toFixed(4)))
+        if (tr instanceof T.QuaternionKeyframeTrack) {
+          qA.set(tr.values[i * 4], tr.values[i * 4 + 1], tr.values[i * 4 + 2], tr.values[i * 4 + 3])
+          qB.set(
+            tr.values[(i + 1) * 4],
+            tr.values[(i + 1) * 4 + 1],
+            tr.values[(i + 1) * 4 + 2],
+            tr.values[(i + 1) * 4 + 3],
+          )
+          qOut.copy(qA).slerp(qB, eased)
+          outVals.push(qOut.x, qOut.y, qOut.z, qOut.w)
+        } else {
+          for (let k = 0; k < stride; k++) {
+            const v0 = tr.values[i * stride + k]
+            const v1 = tr.values[(i + 1) * stride + k]
+            outVals.push(v0 + (v1 - v0) * eased)
+          }
+        }
+      }
+    }
+    // Append final keyframe
+    outTimes.push(tr.times[n - 1])
+    for (let k = 0; k < stride; k++) outVals.push(tr.values[(n - 1) * stride + k])
+
+    if (tr instanceof T.QuaternionKeyframeTrack) {
+      return new T.QuaternionKeyframeTrack(tr.name, outTimes, outVals)
+    }
+    if (tr instanceof T.VectorKeyframeTrack) {
+      return new T.VectorKeyframeTrack(tr.name, outTimes, outVals)
+    }
+    return new T.NumberKeyframeTrack(tr.name, outTimes, outVals)
+  })
+  return new T.AnimationClip(clip.name, clip.duration, tracks)
 }

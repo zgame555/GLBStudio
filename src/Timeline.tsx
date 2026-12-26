@@ -15,18 +15,28 @@ import {
   KeyRound,
   Upload,
   Film,
+  Sparkles,
+  Circle,
+  ArrowLeftRight,
+  FlipHorizontal2,
+  Spline,
 } from 'lucide-react'
 import { Lang, translate } from './languages'
 import {
   adjacentKeyframe,
+  applyClipEasing,
   cloneClip,
   createEmptyClip,
   removeKeyframeAt,
+  renameClip,
+  reverseClip,
   setClipDuration,
   summarizeClip,
   upsertBoneKeyframe,
   upsertPoseKeyframe,
+  type ClipEasingMode,
 } from './animation'
+import { CHARACTER_ANIMS, type CharacterAnimId } from './characterAnims'
 
 export interface TimelineProps {
   clips: T.AnimationClip[]
@@ -35,6 +45,7 @@ export interface TimelineProps {
   playing: boolean
   speed: number
   loop: boolean
+  autoKey: boolean
   hasBones: boolean
   activeBoneName?: string
   bones: T.Bone[]
@@ -44,8 +55,11 @@ export interface TimelineProps {
   onSeek: (time: number) => void
   onSpeedChange: (speed: number) => void
   onLoopToggle: () => void
+  onAutoKeyToggle: () => void
   onUpdateClips: (clips: T.AnimationClip[], selectIndex?: number) => void
   onImportMixamo: (file: File) => void
+  onGenerateAnim: (id: CharacterAnimId) => void
+  onMirrorClip: () => void
   onSelectBoneName?: (name: string) => void
 }
 
@@ -56,6 +70,7 @@ export function Timeline({
   playing,
   speed,
   loop,
+  autoKey,
   hasBones,
   activeBoneName,
   bones,
@@ -65,21 +80,27 @@ export function Timeline({
   onSeek,
   onSpeedChange,
   onLoopToggle,
+  onAutoKeyToggle,
   onUpdateClips,
   onImportMixamo,
+  onGenerateAnim,
+  onMirrorClip,
   onSelectBoneName,
 }: TimelineProps) {
   const t = (th: string, en: string) => translate(lang, th, en)
   const [expanded, setExpanded] = useState(false)
   const [fps, setFps] = useState(30)
+  const [showPresets, setShowPresets] = useState(false)
+  const [easeMode, setEaseMode] = useState<ClipEasingMode>('linear')
   const mixamoFile = useRef<HTMLInputElement>(null)
   const trackArea = useRef<HTMLDivElement>(null)
 
   const currentClip = clips[clipIndex]
   const summary = useMemo(() => (currentClip ? summarizeClip(currentClip) : null), [currentClip])
   const duration = summary?.duration ?? 2
+  const currentFrame = Math.round(Math.min(time, duration) * fps)
+  const totalFrames = Math.max(1, Math.round(duration * fps))
 
-  // Group track summaries by boneName so each bone shows one clean lane
   const boneLanes = useMemo(() => {
     if (!summary) return []
     const byBone = new Map<string, number[]>()
@@ -113,6 +134,28 @@ export function Timeline({
     if (!currentClip) return
     const next = clips.filter((_, i) => i !== clipIndex)
     onUpdateClips(next, Math.max(0, Math.min(clipIndex, next.length - 1)))
+  }
+
+  const handleReverseClip = () => {
+    if (!currentClip) return
+    const next = clips.slice()
+    next[clipIndex] = reverseClip(currentClip)
+    onUpdateClips(next, clipIndex)
+  }
+
+  const handleApplyEasing = (mode: ClipEasingMode) => {
+    setEaseMode(mode)
+    if (!currentClip) return
+    const next = clips.slice()
+    next[clipIndex] = applyClipEasing(currentClip, mode)
+    onUpdateClips(next, clipIndex)
+  }
+
+  const handleRenameClip = (name: string) => {
+    if (!currentClip) return
+    const next = clips.slice()
+    next[clipIndex] = renameClip(currentClip, name)
+    onUpdateClips(next, clipIndex)
   }
 
   const ensureClipAndKeyframe = (allBones: boolean) => {
@@ -280,7 +323,7 @@ export function Timeline({
           onChange={(e) => onSeek(Number(e.target.value))}
         />
         <small className="tlTime">
-          {time.toFixed(2)}s / {duration.toFixed(1)}s
+          {time.toFixed(2)}s · F{currentFrame}/{totalFrames}
         </small>
 
         <div className="sel tlSpeed">
@@ -302,6 +345,15 @@ export function Timeline({
           <>
             <button
               type="button"
+              className={'tlAction tlAutoKey ' + (autoKey ? 'on' : '')}
+              title={t('บันทึกคีย์เฟรมอัตโนมัติเมื่อจัดท่า', 'Auto-keyframe poses')}
+              onClick={onAutoKeyToggle}
+            >
+              <Circle />
+              <span>{t('ออโต้คีย์', 'Auto')}</span>
+            </button>
+            <button
+              type="button"
               className="tlAction"
               title={t('บันทึกคีย์เฟรมท่าปัจจุบัน', 'Add keyframe')}
               onClick={() => ensureClipAndKeyframe(true)}
@@ -309,6 +361,35 @@ export function Timeline({
               <KeyRound />
               <span>{t('คีย์เฟรม', 'Keyframe')}</span>
             </button>
+            <div className="tlPresetWrap">
+              <button
+                type="button"
+                className={'tlAction ' + (showPresets ? 'active' : '')}
+                title={t('แอนิเมชันตัวละครสำเร็จรูป', 'Character animation presets')}
+                onClick={() => setShowPresets(!showPresets)}
+              >
+                <Sparkles />
+                <span>{t('แอนิเมชัน', 'Presets')}</span>
+              </button>
+              {showPresets && (
+                <div className="tlPresetMenu">
+                  {CHARACTER_ANIMS.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => {
+                        setShowPresets(false)
+                        onGenerateAnim(a.id)
+                      }}
+                    >
+                      <Play className="small" />
+                      <span>{t(a.labelTh, a.labelEn)}</span>
+                      <small>{a.defaultDuration}s</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <button
               type="button"
               className="tlAction"
@@ -375,9 +456,51 @@ export function Timeline({
                 >
                   <ChevronRight />
                 </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  title={t('เล่นคลิปย้อนกลับ', 'Reverse clip')}
+                  disabled={!currentClip}
+                  onClick={handleReverseClip}
+                >
+                  <ArrowLeftRight />
+                  {t('ย้อนกลับ', 'Reverse')}
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  title={t('สะท้อนแอนิเมชันซ้าย-ขวา', 'Mirror clip L↔R')}
+                  disabled={!currentClip}
+                  onClick={onMirrorClip}
+                >
+                  <FlipHorizontal2 />
+                  {t('สะท้อนคลิป', 'Mirror clip')}
+                </button>
+                <label className="tlMeta" title={t('รูปแบบการเคลื่อนไหวระหว่างคีย์เฟรม', 'Easing curve')}>
+                  <Spline size={14} />
+                  <select
+                    value={easeMode}
+                    disabled={!currentClip}
+                    onChange={(e) => handleApplyEasing(e.target.value as ClipEasingMode)}
+                  >
+                    <option value="linear">{t('เส้นตรง', 'Linear')}</option>
+                    <option value="smooth">{t('นุ่มนวล', 'Smooth')}</option>
+                    <option value="step">{t('ขั้นบันได', 'Step')}</option>
+                  </select>
+                </label>
               </>
             )}
             <div className="flex" />
+            {currentClip && (
+              <label className="tlMeta">
+                <span>{t('ชื่อคลิป', 'Clip name')}</span>
+                <input
+                  style={{ width: 108 }}
+                  value={currentClip.name}
+                  onChange={(e) => handleRenameClip(e.target.value)}
+                />
+              </label>
+            )}
             <label className="tlMeta">
               <span>{t('ความยาว (วินาที)', 'Duration (s)')}</span>
               <input
@@ -468,8 +591,8 @@ export function Timeline({
                 <div className="tlEmpty">
                   {hasBones
                     ? t(
-                        'จัดท่าในแท็บกระดูกและท่า แล้วกด “คีย์เฟรม” หรือกดนำเข้าแอนิเมชัน Mixamo',
-                        'Pose in Rig & Pose and click Keyframe, or import a Mixamo animation.',
+                        'จัดท่าในแท็บกระดูกและท่า แล้วกด “คีย์เฟรม” หรือเลือกแอนิเมชันสำเร็จรูป / Mixamo',
+                        'Pose in Rig & Pose and click Keyframe, pick a preset animation, or import Mixamo.',
                       )
                     : t(
                         'สร้างโครงกระดูกในแท็บกระดูกและท่าเพื่อสร้างหรือนำเข้าแอนิเมชัน',

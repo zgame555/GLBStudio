@@ -2084,3 +2084,369 @@ canvas.view:focus {
     grid-template-columns: 92px 1fr;
   }
 }
+
+
+/* --- Character Pose Library & Procedural Animations --- */
+.poseCats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  padding: 3px;
+  margin-top: 8px;
+  border-radius: 8px;
+  background: #101117;
+}
+.poseCats button {
+  height: 27px;
+  font-size: 11.5px;
+  color: var(--fg2);
+  border-radius: 6px;
+}
+.poseCats button.active {
+  background: #393055;
+  color: #cab9ff;
+}
+.poseGrid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+  margin-top: 8px;
+}
+.poseGrid button {
+  height: 31px;
+  padding: 0 7px;
+  font-size: 12px;
+  gap: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.poseGrid.animGrid button {
+  justify-content: flex-start;
+  padding: 0 9px;
+}
+.poseGrid.animGrid svg {
+  width: 13px;
+  height: 13px;
+  color: #b49eff;
+}
+.savedPoseBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 10px;
+}
+.savedPoseBar input {
+  height: 32px;
+  font-size: 12.5px;
+  flex: 1;
+}
+.savedPoseBar .icon {
+  min-width: 30px;
+  height: 32px;
+  background: #23242e;
+  border: 1px solid var(--line2);
+}
+.savedPoseList {
+  display: grid;
+  gap: 4px;
+  margin-top: 7px;
+  max-height: 128px;
+  overflow-y: auto;
+}
+.savedPoseItem {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: #1d1f29;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 2px 4px 2px 8px;
+}
+.savedPoseItem > button:first-child {
+  flex: 1;
+  justify-content: flex-start;
+  height: 27px;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.savedPoseItem .icon {
+  min-width: 24px;
+  height: 24px;
+}
+.savedPoseItem .icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* --- Auto-Key & Preset Popover in Timeline --- */
+.tlAutoKey.on {
+  background: #481d29;
+  border-color: #c94865;
+  color: #ff9fb3;
+}
+.tlAutoKey.on svg {
+  fill: #ff5979;
+  color: #ff5979;
+}
+.tlPresetWrap {
+  position: relative;
+}
+.tlPresetMenu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  width: 196px;
+  display: grid;
+  gap: 3px;
+  padding: 6px;
+  background: #1c1d26;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px #0809109c;
+  z-index: 12;
+}
+.tlPresetMenu button {
+  height: 31px;
+  padding: 0 9px;
+  justify-content: flex-start;
+  font-size: 12.5px;
+  gap: 7px;
+}
+.tlPresetMenu button span {
+  flex: 1;
+  text-align: left;
+}
+.tlPresetMenu button small {
+  font-variant-numeric: tabular-nums;
+}
+
+
+/* --- Recovery Banner, Equipment Slots, QA Badges, Preflight & Bone Mapper --- */
+.recoveryBar {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 8;
+  padding: 7px 11px;
+  gap: 9px;
+  font-size: 12.5px;
+  max-width: 92%;
+  flex-wrap: wrap;
+}
+.recoveryBar.warn {
+  border-color: #c9863b;
+  background: rgba(44, 30, 18, 0.95);
+  color: #ffd7a6;
+}
+.recoveryBar .primary,
+.recoveryBar .secondary {
+  height: 29px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.autosaveTag {
+  color: #8ee0bc;
+  font-size: 11.5px;
+}
+.equipAddRow {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  margin-top: 8px;
+}
+.equipAddRow .outline {
+  height: 36px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.equipList {
+  display: grid;
+  gap: 8px;
+  margin-top: 9px;
+}
+.equipCard {
+  background: #1d1f29;
+  border: 1px solid var(--line2);
+  border-radius: 9px;
+  padding: 8px 9px;
+}
+.equipCard b {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.equipGrid {
+  display: grid;
+  grid-template-columns: 54px repeat(3, 1fr);
+  gap: 4px;
+  align-items: center;
+  margin-top: 6px;
+}
+.equipGrid input {
+  height: 27px;
+  padding: 0 4px;
+  font-size: 11.5px;
+}
+.qaBadge {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 7px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  border: 1px solid var(--line2);
+}
+.qaBadge.clean {
+  background: #173026;
+  border-color: #2f7a59;
+  color: #8df0c4;
+}
+.qaBadge.minor {
+  background: #332a17;
+  border-color: #8c6c2d;
+  color: #ffdd8a;
+}
+.qaBadge.sliding {
+  background: #3b1c24;
+  border-color: #a13a52;
+  color: #ff9cb2;
+}
+.preflightBox {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #1f1c29;
+  border: 1px solid #4c3f73;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.preflightBox .pfWarn {
+  color: #ffc685;
+}
+.preflightBox .pfInfo {
+  color: #b7bed4;
+}
+.modal > section.bmModal {
+  width: min(680px, 94vw);
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bmSummary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  background: #13141c;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 9px 11px;
+}
+.bmSummary > div {
+  display: grid;
+  gap: 2px;
+}
+.bmSummary span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.bmSummary b {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bmWarnings {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #302517;
+  border: 1px solid #8a642c;
+  color: #ffd591;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.bmToolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.bmToolbar .secondary {
+  height: 34px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.bmToolbar input {
+  height: 34px;
+  font-size: 12.5px;
+  flex: 1;
+}
+.bmToolbar .icon {
+  min-width: 34px;
+  height: 34px;
+  border: 1px solid var(--line2);
+  background: #23242e;
+}
+.bmProfiles {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.bmChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: #252236;
+  border: 1px solid #483d70;
+  border-radius: 7px;
+  padding: 2px 4px 2px 9px;
+  font-size: 12px;
+}
+.bmChip .icon {
+  min-width: 22px;
+  height: 22px;
+}
+.bmTableHead,
+.bmRow {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  gap: 10px;
+  align-items: center;
+}
+.bmTableHead {
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 0 8px;
+}
+.bmTable {
+  max-height: 280px;
+  overflow-y: auto;
+  display: grid;
+  gap: 5px;
+  background: #13141c;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px;
+}
+.bmRow {
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: #1a1b24;
+  font-size: 12.5px;
+}
+.bmRow.mapped {
+  border-left: 2px solid #75e2b2;
+}
+.bmRow span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bmRow select {
+  height: 30px;
+  font-size: 12px;
+}

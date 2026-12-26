@@ -1,11 +1,12 @@
 import * as T from 'three'
 import { detectCanonicalBone, UNITY_BONE_NAMES } from './mixamo'
 
-export type ExportPresetId = 'standard' | 'godot' | 'unity'
+export type ExportPresetId = 'standard' | 'godot' | 'unity' | 'threejs'
 
 export interface ExportPresetSpec {
   id: ExportPresetId
   label: string
+  testedVersion: string
   coordinateSystem: string
   scaleUnit: string
   facingForwardNegZ: boolean
@@ -20,6 +21,7 @@ export const EXPORT_PRESETS: Record<ExportPresetId, ExportPresetSpec> = {
   standard: {
     id: 'standard',
     label: 'Standard glTF 2.0',
+    testedVersion: 'glTF 2.0 / Khronos Validator',
     coordinateSystem: 'Right-handed Y-up, +Z forward',
     scaleUnit: 'Original',
     facingForwardNegZ: false,
@@ -32,6 +34,7 @@ export const EXPORT_PRESETS: Record<ExportPresetId, ExportPresetSpec> = {
   godot: {
     id: 'godot',
     label: 'Godot 4',
+    testedVersion: 'Godot 4.3+',
     coordinateSystem: 'Right-handed Y-up, -Z forward',
     scaleUnit: 'Meters (auto-scales cm assets)',
     facingForwardNegZ: true,
@@ -45,6 +48,7 @@ export const EXPORT_PRESETS: Record<ExportPresetId, ExportPresetSpec> = {
   unity: {
     id: 'unity',
     label: 'Unity (glTFast / UniGLTF)',
+    testedVersion: 'Unity 2022.3+ / Unity 6 (glTFast 6.x)',
     coordinateSystem: 'Y-up, +Z forward (Unity Humanoid ready)',
     scaleUnit: 'Meters (auto-scales cm assets)',
     facingForwardNegZ: false,
@@ -54,6 +58,20 @@ export const EXPORT_PRESETS: Record<ExportPresetId, ExportPresetSpec> = {
     fileSuffix: '_Unity',
     notes:
       'Maps humanoid bones to Unity Avatar names, sanitizes hierarchy paths, and normalizes cm models to meters.',
+  },
+  threejs: {
+    id: 'threejs',
+    label: 'Three.js (WebGL / R3F)',
+    testedVersion: 'Three.js r180+',
+    coordinateSystem: 'Right-handed Y-up, +Z forward',
+    scaleUnit: 'Meters (auto-scales cm assets)',
+    facingForwardNegZ: false,
+    normalizeCentimeters: true,
+    sanitizeNodeNames: true,
+    mapUnityHumanoidBones: false,
+    fileSuffix: '_ThreeJS',
+    notes:
+      'Sanitizes PropertyBinding bone names for AnimationMixer, preserves +Z forward, and normalizes cm models to meters.',
   },
 }
 
@@ -104,7 +122,7 @@ export function applyExportPreset(
 
   if (scale !== 1 || rotatedY) {
     const root = new T.Group()
-    root.name = presetId === 'godot' ? 'GodotRoot' : 'UnityRoot'
+    root.name = presetId === 'godot' ? 'GodotRoot' : presetId === 'threejs' ? 'ThreeRoot' : 'UnityRoot'
     if (rotatedY) root.rotation.y = Math.PI
     if (scale !== 1) {
       root.scale.setScalar(scale)

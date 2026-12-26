@@ -4,6 +4,14 @@ import { GLTFLoader, type GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
 import * as textureUtils from 'three/addons/utils/WebGLTextureUtils.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { applyExportPreset, type ExportPresetId } from './exportPresets'
+import { mountEquipmentOnScene, type EquipmentAttachment } from './equipmentMount'
+import {
+  dedupeStaticVertices,
+  downscaleExportTextures,
+  pruneClipKeyframes,
+  type ExportOptimizeOptions,
+  type OptimizeStats,
+} from './optimize'
 
 export interface ExportInput {
   root: THREE.Object3D
@@ -18,6 +26,8 @@ export interface ExportInput {
   grip?: THREE.Vector3
   name: string
   preset?: ExportPresetId
+  equipment?: EquipmentAttachment[]
+  optimize?: ExportOptimizeOptions
 }
 
 type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute
@@ -444,9 +454,29 @@ export async function exportPart(input: ExportInput) {
     node.bind(shared.get(skin)!, source.bindMatrix)
   }
 
-  const clips = keepClips(input, copies)
+  let clips = keepClips(input, copies)
+  const optimizeStats: OptimizeStats = { prunedKeyframes: 0, resizedTextures: 0, removedVertices: 0 }
+  if (input.optimize?.pruneKeyframes && clips.length) {
+    clips = clips.map((c) => {
+      const res = pruneClipKeyframes(c)
+      optimizeStats.prunedKeyframes += res.pruned
+      return res.clip
+    })
+  }
   if (input.animations && input.clips.length && !clips.length)
     warnings.push('No animation tracks target this part.')
+  // Mount any attached equipment pieces onto their target bones in the export scene
+  let extraEquipmentTris = 0
+  if (input.equipment?.length) {
+    const mounted = mountEquipmentOnScene(scene, input.equipment)
+    for (const grp of mounted) {
+      grp.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          extraEquipmentTris += (o.geometry.index?.count ?? o.geometry.getAttribute('position').count) / 3
+        }
+      })
+    }
+  }
   // GLTFLoader returns a synthetic group around the actual glTF scene nodes.
   // Do not add it as an extra parent above a root-level skinned mesh.
   const wrapper = copies.get(root)!
@@ -460,6 +490,12 @@ export async function exportPart(input: ExportInput) {
     scene.remove(wrapper)
   }
   if (hasSkin && !clips.length) liftGeneratedSkins(scene, copies)
+  if (input.optimize?.dedupeVertices) {
+    optimizeStats.removedVertices = dedupeStaticVertices(scene)
+  }
+  if (input.optimize?.maxTextureSize) {
+    optimizeStats.resizedTextures = downscaleExportTextures(scene, input.optimize.maxTextureSize)
+  }
   const original = stats(scene)
   const offset = new THREE.Vector3()
   if (hasSkin && input.pivot !== 'original') {
@@ -479,6 +515,7 @@ export async function exportPart(input: ExportInput) {
   const presetId: ExportPresetId = input.preset ?? 'standard'
   const presetResult = applyExportPreset(scene, presetId, warnings)
   const expected = presetId === 'standard' ? original : stats(scene)
+  const totalTriangles = triangles + extraEquipmentTris
 
   const writer = new GLTFExporter()
   if (input.parser) preserveImages(writer, input.parser)
@@ -502,7 +539,7 @@ export async function exportPart(input: ExportInput) {
   try {
     const read = stats(check.scene)
     if (
-      read.triangles !== triangles ||
+      read.triangles !== totalTriangles ||
       read.skinned !== expected.skinned ||
       read.morphs !== expected.morphs ||
       check.animations.length !== clips.length ||
@@ -524,10 +561,11 @@ export async function exportPart(input: ExportInput) {
   }
   return {
     bytes: new Uint8Array(binary),
-    triangles,
+    triangles: totalTriangles,
     offset: offset.toArray(),
     preset: presetId,
     presetTransform: presetResult,
+    optimizeStats,
     warnings,
   }
 }

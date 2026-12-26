@@ -551,7 +551,7 @@ export function retargetClipToModel(
   sourceRoot: T.Object3D,
   sourceClip: T.AnimationClip,
   targetModel: Model,
-  options: { name?: string; fps?: number } = {},
+  options: { name?: string; fps?: number; customBoneMap?: Record<string, string> } = {},
 ): { clip: T.AnimationClip; matchedBones: number } {
   sourceRoot.updateMatrixWorld(true)
   targetModel.gltf.scene.updateMatrixWorld(true)
@@ -568,11 +568,23 @@ export function retargetClipToModel(
     if (o instanceof T.Bone) srcBones.push(o)
   })
   if (!srcBones.length) {
+    const picked = new Set<T.Object3D>()
     sourceRoot.traverse((o) => {
-      if (o === sourceRoot || o instanceof T.Mesh) return
-      if (o.name && (trackedNodeNames.has(o.name) || detectCanonicalBone(o.name))) {
-        srcBones.push(o)
+      if (o === sourceRoot || o instanceof T.Mesh || o instanceof T.Light || o instanceof T.Camera) return
+      if (
+        o.name &&
+        (trackedNodeNames.has(o.name) ||
+          detectCanonicalBone(o.name) ||
+          options.customBoneMap && Object.values(options.customBoneMap).includes(o.name))
+      ) {
+        picked.add(o)
+        for (let p = o.parent; p && p !== sourceRoot; p = p.parent) {
+          if (p.name && !(p instanceof T.Mesh)) picked.add(p)
+        }
       }
+    })
+    sourceRoot.traverse((o) => {
+      if (picked.has(o)) srcBones.push(o)
     })
   }
   const dstBones: T.Bone[] = []
@@ -601,9 +613,19 @@ export function retargetClipToModel(
   const srcByNormName = new Map<string, T.Object3D>()
   for (const b of srcBones) srcByNormName.set(normalizeName(b.name), b)
 
-  // Match each target bone to a source bone
+  const srcByExactName = new Map<string, T.Object3D>()
+  for (const b of srcBones) if (b.name) srcByExactName.set(b.name, b)
+
+  // Match each target bone to a source bone (custom BoneMap takes highest priority)
   const dstToSrc = new Map<T.Bone, T.Object3D>()
   for (const dst of dstBones) {
+    if (options.customBoneMap) {
+      const mapped = options.customBoneMap[dst.name]
+      if (mapped && srcByExactName.has(mapped)) {
+        dstToSrc.set(dst, srcByExactName.get(mapped)!)
+      }
+      continue
+    }
     const canon = dstCanonByBone.get(dst)
     const matched = (canon && lookupSource(canon)) || srcByNormName.get(normalizeName(dst.name))
     if (matched) dstToSrc.set(dst, matched)
@@ -777,15 +799,11 @@ export function retargetClipToModel(
   return { clip, matchedBones: dstToSrc.size }
 }
 
-/**
- * Load a Mixamo (or any humanoid) FBX or GLB animation file and retarget its clips
- * onto the target rigged Model.
- */
-export async function importMixamoAnimation(
+/** Parse an animation file (FBX / GLB / VRM) into raw scene + clips for BoneMap inspection or retargeting. */
+export async function loadAnimationSourceFile(
   raw: ArrayBuffer,
   filename: string,
-  targetModel: Model,
-): Promise<{ clips: T.AnimationClip[]; matchedBones: number }> {
+): Promise<{ root: T.Object3D; clips: T.AnimationClip[] }> {
   let sourceRoot: T.Object3D
   let sourceClips: T.AnimationClip[]
 
@@ -810,6 +828,20 @@ export async function importMixamoAnimation(
   if (!sourceClips.length) {
     throw Error('No animations found in file')
   }
+  return { root: sourceRoot, clips: sourceClips }
+}
+
+/**
+ * Load a Mixamo (or any humanoid) FBX or GLB animation file and retarget its clips
+ * onto the target rigged Model (with optional custom BoneMap).
+ */
+export async function importMixamoAnimation(
+  raw: ArrayBuffer,
+  filename: string,
+  targetModel: Model,
+  customBoneMap?: Record<string, string>,
+): Promise<{ clips: T.AnimationClip[]; matchedBones: number }> {
+  const { root: sourceRoot, clips: sourceClips } = await loadAnimationSourceFile(raw, filename)
 
   const cleanFile = filename.replace(/\.(fbx|glb|vrm)$/i, '')
   const existingNames = new Set(targetModel.gltf.animations.map((c) => c.name))
@@ -829,6 +861,7 @@ export async function importMixamoAnimation(
 
     const { clip, matchedBones } = retargetClipToModel(sourceRoot, srcClip, targetModel, {
       name: unique,
+      customBoneMap,
     })
     retargeted.push(clip)
     maxMatched = Math.max(maxMatched, matchedBones)

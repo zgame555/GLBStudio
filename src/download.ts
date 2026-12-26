@@ -4,6 +4,8 @@ import { splitSources, type Model, type Part, type Source } from './model'
 import { analyze } from './topology'
 import { exportPart } from './exporter'
 import { EXPORT_PRESETS, type ExportPresetId } from './exportPresets'
+import type { EquipmentAttachment } from './equipment'
+import type { ExportOptimizeOptions } from './optimize'
 
 export interface DownloadOptions {
   keepRig: boolean
@@ -13,6 +15,8 @@ export interface DownloadOptions {
   zip: boolean
   clipNames?: string[]
   preset?: ExportPresetId
+  equipment?: EquipmentAttachment[]
+  optimize?: ExportOptimizeOptions
 }
 
 export function downloadFile(data: Uint8Array, filename: string): void {
@@ -132,6 +136,8 @@ export async function download(
         name: part.name,
         parser: m.gltf.parser,
         preset: opts.preset,
+        equipment: opts.equipment,
+        optimize: opts.optimize,
       })
       if (cancel()) return cancelled
       if (cut) result.warnings.push('พบขอบตัดเปิด / Cut edges are not capped.')
@@ -158,6 +164,10 @@ export async function download(
   }
   if (cancel()) return cancelled
   const presetSpec = EXPORT_PRESETS[opts.preset ?? 'standard']
+  const boneNames: string[] = []
+  m.gltf.scene.traverse((o) => {
+    if ((o as any).isBone && o.name) boneNames.push(o.name)
+  })
   if (records.length && opts.zip) {
     files['manifest.json'] = strToU8(
       JSON.stringify(
@@ -167,8 +177,11 @@ export async function download(
           preset: presetSpec.id,
           engine: {
             target: presetSpec.label,
+            testedVersion: presetSpec.testedVersion,
             coordinateSystem: presetSpec.coordinateSystem,
             scaleUnit: presetSpec.scaleUnit,
+            bones: boneNames,
+            clips: clips.map((c) => c.name),
             notes: presetSpec.notes,
           },
           transformConvention:

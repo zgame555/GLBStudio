@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>GLBStudio — Three.js Character & Animation Preview</title>
+    <style>
+      body { margin: 0; background: #16171e; color: #ebecf4; font-family: system-ui, sans-serif; overflow: hidden; }
+      #hud { position: fixed; top: 14px; left: 14px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; background: #14151be6; border: 1px solid #363844; padding: 10px 12px; border-radius: 10px; }
+      button, input { background: #23242e; color: #ebecf4; border: 1px solid #3d3f4d; border-radius: 7px; padding: 6px 10px; cursor: pointer; }
+      button.active { background: #9979ff; color: #100c20; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <div id="hud">
+      <input id="file" type="file" accept=".glb" />
+      <div id="clips"></div>
+    </div>
+    <script type="module">
+      import * as THREE from 'https://unpkg.com/three@0.180.0/build/three.module.js'
+      import { OrbitControls } from 'https://unpkg.com/three@0.180.0/examples/jsm/controls/OrbitControls.js'
+      import { GLTFLoader } from 'https://unpkg.com/three@0.180.0/examples/jsm/loaders/GLTFLoader.js'
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true })
+      renderer.setSize(innerWidth, innerHeight)
+      renderer.toneMapping = THREE.ACESFilmicToneMapping
+      document.body.appendChild(renderer.domElement)
+
+      const scene = new THREE.Scene()
+      scene.add(new THREE.GridHelper(10, 20, 0x6f7399, 0x3b3e52))
+      const key = new THREE.DirectionalLight(0xfff4df, 2.2)
+      key.position.set(4, 8, 6)
+      scene.add(key, new THREE.HemisphereLight(0xddeaff, 0x454055, 1.1))
+
+      const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 200)
+      camera.position.set(2.5, 2.2, 5.2)
+      const controls = new OrbitControls(camera, renderer.domElement)
+      controls.target.set(0, 1.2, 0)
+      controls.update()
+
+      let mixer, currentAction, root
+      const loader = new GLTFLoader()
+      const clipsEl = document.getElementById('clips')
+
+      document.getElementById('file').addEventListener('change', async (e) => {
+        const f = e.target.files?.[0]
+        if (!f) return
+        const gltf = await loader.parseAsync(await f.arrayBuffer(), '')
+        if (root) scene.remove(root)
+        root = gltf.scene
+        scene.add(root)
+
+        const box = new THREE.Box3().setFromObject(root)
+        const center = box.getCenter(new THREE.Vector3())
+        const size = box.getSize(new THREE.Vector3()).length()
+        controls.target.copy(center)
+        camera.position.copy(center).add(new THREE.Vector3(0.4, 0.25, 1).normalize().multiplyScalar(size * 1.4))
+        controls.update()
+
+        mixer = new THREE.AnimationMixer(root)
+        clipsEl.innerHTML = ''
+        gltf.animations.forEach((clip, i) => {
+          const btn = document.createElement('button')
+          btn.textContent = clip.name || `Clip ${i + 1}`
+          btn.onclick = () => {
+            const next = mixer.clipAction(clip)
+            next.reset().play()
+            if (currentAction && currentAction !== next) currentAction.crossFadeTo(next, 0.2, false)
+            currentAction = next
+            clipsEl.querySelectorAll('button').forEach((b) => b.classList.remove('active'))
+            btn.classList.add('active')
+          }
+          clipsEl.appendChild(btn)
+          if (i === 0) btn.click()
+        })
+      })
+
+      const clock = new THREE.Clock()
+      function loop() {
+        requestAnimationFrame(loop)
+        if (mixer) mixer.update(clock.getDelta())
+        controls.update()
+        renderer.render(scene, camera)
+      }
+      loop()
+      addEventListener('resize', () => {
+        camera.aspect = innerWidth / innerHeight
+        camera.updateProjectionMatrix()
+        renderer.setSize(innerWidth, innerHeight)
+      })
+    </script>
+  </body>
+</html>

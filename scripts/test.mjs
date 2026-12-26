@@ -17,6 +17,8 @@ for (const name of [
   'mixamo-mirror-test',
   'timeline-weight-texture-test',
   'presets-test',
+  'character-anim-test',
+  'roadmap-test',
 ]) {
   execFileSync(process.execPath, ['--import', 'tsx', 'scripts/' + name + '.mjs'], { stdio: 'inherit' })
 }
@@ -34,11 +36,17 @@ for (let i = 0; i < locales.length; i++) {
 
 // Verify every t(th, en) call across TSX files is covered in all 5 JSON locale files
 const usedKeys = new Set()
-for (const file of ['src/main.tsx', 'src/Pose.tsx', 'src/Timeline.tsx', 'src/TextureEditor.tsx']) {
+for (const file of ['src/main.tsx', 'src/Pose.tsx', 'src/Timeline.tsx', 'src/TextureEditor.tsx', 'src/BoneMapper.tsx']) {
   const src = readFileSync(file, 'utf8')
   const re = /\bt\(\s*(["'])((?:\\.|(?!\1)[^\\])*)\1\s*,\s*(["'])((?:\\.|(?!\3)[^\\])*)\3\s*,?\s*\)/g
   let m
   while ((m = re.exec(src))) usedKeys.add(m[4])
+}
+for (const file of ['src/poses.ts', 'src/characterAnims.ts', 'src/equipment.ts']) {
+  const src = readFileSync(file, 'utf8')
+  const re = /labelEn:\s*(["'])((?:\\.|(?!\1)[^\\])*)\1/g
+  let m
+  while ((m = re.exec(src))) usedKeys.add(m[2])
 }
 for (const key of usedKeys) {
   assert.ok(Object.hasOwn(locales[0], key), 'Missing locale key in JSON tables: ' + JSON.stringify(key))

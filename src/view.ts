@@ -12,6 +12,7 @@ import {
   buildWeightHeatmapAttribute,
   type WeightBrushMode,
 } from './weightPaint'
+import { buildAttachedEquipmentNode, type EquipmentAttachment } from './equipmentMount'
 
 export type Tool = 'object' | 'face' | 'brush' | 'box' | 'lasso' | 'island' | 'angle' | 'material' | 'grip'
 export type Prefs = {
@@ -129,6 +130,10 @@ export class View {
   floor?: T.GridHelper
   shadow?: T.Mesh
   skel?: T.SkeletonHelper
+  openEdgeLines?: T.LineSegments
+  restGhostGroup?: T.Group
+  equipGroup = new T.Group()
+  equipMounts: Array<{ node: T.Group; boneName: string; localMatrix: T.Matrix4 }> = []
   resize: ResizeObserver
   jointMode = false
   boneVisible = true
@@ -392,24 +397,41 @@ export class View {
     ))
     sh.rotation.x = -Math.PI / 2
     sh.position.copy(floor.position)
-    this.stage.add(floor, sh)
+    this.stage.add(floor, sh, this.equipGroup)
+    this.clearOpenEdges()
+    this.clearRestGhost()
+    this.setEquipment([])
     this.stage.fog = new T.Fog(0x272934, this.size * 2.65, this.size * 4.4)
     this.fit()
     this.dirty = true
   }
-  clip(i: number, seekTime = 0) {
+  clip(i: number, seekTime = 0, crossfade = 0) {
     if (!this.mixer || !this.model) return
-    this.mixer.stopAllAction()
     const c = this.model.gltf.animations[i]
     if (!c) {
+      this.mixer.stopAllAction()
       this.action = undefined
       this.dirty = true
       return
     }
-    this.mixer.uncacheClip(c)
-    this.action = this.mixer.clipAction(c)
-    this.action.setLoop(this.loop ? T.LoopRepeat : T.LoopOnce, Infinity)
-    this.action.clampWhenFinished = !this.loop
+    const prev = this.action
+    const canCrossfade = crossfade > 0 && this.playing && prev && prev.getClip() !== c
+    if (!canCrossfade) {
+      this.mixer.stopAllAction()
+      this.mixer.uncacheClip(c)
+    }
+    const next = this.mixer.clipAction(c)
+    next.setLoop(this.loop ? T.LoopRepeat : T.LoopOnce, Infinity)
+    next.clampWhenFinished = !this.loop
+    if (canCrossfade && prev) {
+      next.reset()
+      next.play()
+      prev.crossFadeTo(next, crossfade, false)
+      this.action = next
+      this.dirty = true
+      return
+    }
+    this.action = next
     this.action.play()
     this.seek(seekTime)
   }
@@ -493,8 +515,115 @@ export class View {
     }
     this.dirty = true
   }
+  setEquipment(attachments: EquipmentAttachment[]) {
+    while (this.equipGroup.children.length) {
+      this.equipGroup.remove(this.equipGroup.children[0])
+    }
+    this.equipMounts = []
+    for (const eq of attachments) {
+      if (!eq.visible) continue
+      const holder = buildAttachedEquipmentNode(eq)
+      holder.updateMatrix()
+      const localMatrix = holder.matrix.clone()
+      holder.matrixAutoUpdate = false
+      this.equipGroup.add(holder)
+      this.equipMounts.push({ node: holder, boneName: eq.boneName, localMatrix })
+    }
+    this.sync()
+    this.dirty = true
+  }
+  clearOpenEdges() {
+    if (this.openEdgeLines) {
+      this.stage.remove(this.openEdgeLines)
+      this.openEdgeLines.geometry.dispose()
+      ;(this.openEdgeLines.material as T.Material).dispose()
+      this.openEdgeLines = undefined
+      this.dirty = true
+    }
+  }
+  setOpenEdges(positions: Float32Array) {
+    this.clearOpenEdges()
+    if (!positions.length) return
+    const geo = new T.BufferGeometry()
+    geo.setAttribute('position', new T.BufferAttribute(positions, 3))
+    const mat = new T.LineBasicMaterial({ color: 0xff9d47, depthTest: false, transparent: true, opacity: 0.92 })
+    const lines = new T.LineSegments(geo, mat)
+    lines.renderOrder = 20
+    this.openEdgeLines = lines
+    this.stage.add(lines)
+    this.dirty = true
+  }
+  clearRestGhost() {
+    if (this.restGhostGroup) {
+      this.stage.remove(this.restGhostGroup)
+      this.restGhostGroup.traverse((o) => {
+        if (o instanceof T.Mesh) (o.material as T.Material).dispose()
+      })
+      this.restGhostGroup = undefined
+      this.dirty = true
+    }
+  }
+  setRestGhost(active: boolean, restQuats?: T.Quaternion[], restPositions?: T.Vector3[]) {
+    this.clearRestGhost()
+    if (!active || !this.model) return
+    const ghost = new T.Group()
+    const ghostMat = new T.MeshBasicMaterial({
+      color: 0x70b8ff,
+      transparent: true,
+      opacity: 0.2,
+      wireframe: false,
+      depthWrite: false,
+      side: T.DoubleSide,
+    })
+    const restScene = clone(this.model.gltf.scene)
+    let bi = 0
+    restScene.traverse((o) => {
+      if (o instanceof T.Bone) {
+        if (restQuats?.[bi]) o.quaternion.copy(restQuats[bi])
+        if (restPositions?.[bi]) o.position.copy(restPositions[bi])
+        bi++
+      }
+    })
+    restScene.updateMatrixWorld(true)
+    restScene.traverse((o) => {
+      if (o instanceof T.SkinnedMesh) {
+        const baked = o.geometry.clone()
+        const pos = baked.getAttribute('position')
+        const out = new Float32Array(pos.count * 3)
+        const p = new T.Vector3()
+        for (let i = 0; i < pos.count; i++) {
+          o.getVertexPosition(i, p).applyMatrix4(o.matrixWorld)
+          out[i * 3] = p.x
+          out[i * 3 + 1] = p.y
+          out[i * 3 + 2] = p.z
+        }
+        baked.setAttribute('position', new T.BufferAttribute(out, 3))
+        baked.deleteAttribute('skinIndex')
+        baked.deleteAttribute('skinWeight')
+        const m = new T.Mesh(baked, ghostMat.clone())
+        ghost.add(m)
+      } else if (o instanceof T.Mesh) {
+        const m = new T.Mesh(o.geometry, ghostMat.clone())
+        m.matrixAutoUpdate = false
+        m.matrix.copy(o.matrixWorld)
+        m.updateMatrixWorld(true)
+        ghost.add(m)
+      }
+    })
+    ghostMat.dispose()
+    this.restGhostGroup = ghost
+    this.stage.add(ghost)
+    this.dirty = true
+  }
   sync() {
     this.root?.updateMatrixWorld(true)
+    for (const m of this.equipMounts) {
+      const bone = this.joints.find((b) => b.name === m.boneName) ?? this.root
+      if (bone) {
+        m.node.matrix.multiplyMatrices(bone.matrixWorld, m.localMatrix)
+        m.node.updateMatrixWorld(true)
+      }
+    }
     for (const p of this.pieces) {
       p.mesh.matrix.copy(p.ref.matrixWorld)
       const e = p.mesh.matrix.elements,
