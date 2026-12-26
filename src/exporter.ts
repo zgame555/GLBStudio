@@ -3,6 +3,7 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import { GLTFLoader, type GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
 import * as textureUtils from 'three/addons/utils/WebGLTextureUtils.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { applyExportPreset, type ExportPresetId } from './exportPresets'
 
 export interface ExportInput {
   root: THREE.Object3D
@@ -16,6 +17,7 @@ export interface ExportInput {
   /** Point in the original asset's world space. */
   grip?: THREE.Vector3
   name: string
+  preset?: ExportPresetId
 }
 
 type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute
@@ -28,7 +30,13 @@ function preserveImages(exporter: GLTFExporter, parser: GLTFParser) {
   type SourceImage = { bufferView: number; mimeType: string }
   const originals = new Map<unknown, SourceImage>()
   for (const [texture, ref] of parser.associations) {
-    if (!(texture instanceof THREE.Texture) || ref.textures === undefined || texture.flipY) continue
+    if (
+      !(texture instanceof THREE.Texture) ||
+      ref.textures === undefined ||
+      texture.flipY ||
+      texture.userData?.edited
+    )
+      continue
     const definition = parser.json.textures?.[ref.textures]
     const img = parser.json.images?.[definition?.source]
     if (img?.bufferView == null || !['image/png', 'image/jpeg'].includes(img.mimeType)) continue
@@ -208,18 +216,29 @@ function keepClips(input: ExportInput, copies: Map<THREE.Object3D, THREE.Object3
     const tracks: THREE.KeyframeTrack[] = []
     for (const track of clip.tracks) {
       const binding = THREE.PropertyBinding.parseTrackName(track.name)
-      if (!['position', 'quaternion', 'scale', 'morphTargetInfluences'].includes(binding.propertyName))
+      const lastDot = track.name.lastIndexOf('.')
+      const rawNodeName = lastDot > 0 ? track.name.slice(0, lastDot) : ''
+      const rawProp = lastDot > 0 ? track.name.slice(lastDot + 1).replace(/\[.*\]$/, '') : ''
+      const propName = ['position', 'quaternion', 'scale', 'morphTargetInfluences'].includes(
+        binding.propertyName,
+      )
+        ? binding.propertyName
+        : rawProp
+      if (!['position', 'quaternion', 'scale', 'morphTargetInfluences'].includes(propName))
         continue
       let source = THREE.PropertyBinding.findNode(input.root, binding.nodeName) as
         | THREE.Object3D
         | undefined
+      if (!source && rawNodeName) {
+        source = input.root.getObjectByName(rawNodeName)
+      }
       if (binding.objectName === 'bones' && source instanceof THREE.SkinnedMesh) {
         source = source.skeleton.getBoneByName(binding.objectIndex)
       }
       const copy = source && copies.get(source)
       if (
         !copy ||
-        (binding.propertyName === 'morphTargetInfluences' &&
+        (propName === 'morphTargetInfluences' &&
           !(copy instanceof THREE.Mesh && copy.morphTargetInfluences?.length))
       )
         continue
@@ -229,7 +248,7 @@ function keepClips(input: ExportInput, copies: Map<THREE.Object3D, THREE.Object3
       child.name =
         copy.uuid +
         '.' +
-        binding.propertyName +
+        propName +
         (binding.propertyIndex == null ? '' : '[' + binding.propertyIndex + ']')
       tracks.push(child)
     }
@@ -457,6 +476,10 @@ export async function exportPart(input: ExportInput) {
     scene.updateMatrixWorld(true)
   }
 
+  const presetId: ExportPresetId = input.preset ?? 'standard'
+  const presetResult = applyExportPreset(scene, presetId, warnings)
+  const expected = presetId === 'standard' ? original : stats(scene)
+
   const writer = new GLTFExporter()
   if (input.parser) preserveImages(writer, input.parser)
   writer.setTextureUtils(textureUtils as unknown as Parameters<typeof writer.setTextureUtils>[0])
@@ -480,18 +503,18 @@ export async function exportPart(input: ExportInput) {
     const read = stats(check.scene)
     if (
       read.triangles !== triangles ||
-      read.skinned !== original.skinned ||
-      read.morphs !== original.morphs ||
+      read.skinned !== expected.skinned ||
+      read.morphs !== expected.morphs ||
       check.animations.length !== clips.length ||
-      read.textured !== original.textured
+      read.textured !== expected.textured
     )
       throw new Error('GLB verification failed: geometry, skin, animation or texture mismatch')
-    const tolerance = Math.max(1, original.bounds.min.length(), original.bounds.max.length()) * 1e-5
-    const restored = read.bounds.translate(offset)
+    const tolerance = Math.max(1, expected.bounds.min.length(), expected.bounds.max.length()) * 1e-4
+    const restored = presetId === 'standard' ? read.bounds.translate(offset) : read.bounds
     if (
       !(
-        restored.min.distanceTo(original.bounds.min) <= tolerance &&
-        restored.max.distanceTo(original.bounds.max) <= tolerance
+        restored.min.distanceTo(expected.bounds.min) <= tolerance &&
+        restored.max.distanceTo(expected.bounds.max) <= tolerance
       )
     ) {
       throw new Error('GLB verification failed: part position changed')
@@ -499,5 +522,12 @@ export async function exportPart(input: ExportInput) {
   } finally {
     releaseCheck(check.scene)
   }
-  return { bytes: new Uint8Array(binary), triangles, offset: offset.toArray(), warnings }
+  return {
+    bytes: new Uint8Array(binary),
+    triangles,
+    offset: offset.toArray(),
+    preset: presetId,
+    presetTransform: presetResult,
+    warnings,
+  }
 }

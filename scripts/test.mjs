@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
+import { localizeError } from '../src/errors.ts'
+
 for (const name of [
   'topology-test',
   'topology-test-paint',
@@ -11,12 +13,40 @@ for (const name of [
   'limb-test',
   'nudge-test',
   'drag-test',
+  'fbx-vrm-test',
+  'mixamo-mirror-test',
+  'timeline-weight-texture-test',
+  'presets-test',
 ]) {
   execFileSync(process.execPath, ['--import', 'tsx', 'scripts/' + name + '.mjs'], { stdio: 'inherit' })
 }
-const locales = ['ja', 'zh', 'ko'].map((lang) => JSON.parse(readFileSync('src/' + lang + '.json', 'utf8')))
-for (const table of locales) {
-  assert.deepEqual(Object.keys(table).sort(), Object.keys(locales[0]).sort())
-  assert.ok(Object.values(table).every((x) => x.length > 0))
+
+const localeNames = ['ja', 'zh', 'ko', 'es', 'id']
+const locales = localeNames.map((lang) => JSON.parse(readFileSync('src/' + lang + '.json', 'utf8')))
+const baseKeys = Object.keys(locales[0]).sort()
+for (let i = 0; i < locales.length; i++) {
+  assert.deepEqual(Object.keys(locales[i]).sort(), baseKeys, 'Key mismatch in ' + localeNames[i] + '.json')
+  assert.ok(
+    Object.values(locales[i]).every((x) => typeof x === 'string' && x.length > 0),
+    'Empty translation in ' + localeNames[i] + '.json',
+  )
 }
-console.log('Locale key checks passed.')
+
+// Verify every t(th, en) call across TSX files is covered in all 5 JSON locale files
+const usedKeys = new Set()
+for (const file of ['src/main.tsx', 'src/Pose.tsx', 'src/Timeline.tsx', 'src/TextureEditor.tsx']) {
+  const src = readFileSync(file, 'utf8')
+  const re = /\bt\(\s*(["'])((?:\\.|(?!\1)[^\\])*)\1\s*,\s*(["'])((?:\\.|(?!\3)[^\\])*)\3\s*,?\s*\)/g
+  let m
+  while ((m = re.exec(src))) usedKeys.add(m[4])
+}
+for (const key of usedKeys) {
+  assert.ok(Object.hasOwn(locales[0], key), 'Missing locale key in JSON tables: ' + JSON.stringify(key))
+}
+
+// Verify error localization works for all 7 languages including Spanish & Indonesian
+const errSample = 'Invalid GLB 2.0 file'
+const errOutputs = ['th', 'en', 'zh', 'ja', 'ko', 'es', 'id'].map((l) => localizeError(errSample, l))
+assert.equal(new Set(errOutputs).size, 7, 'Each of the 7 languages must have distinct error localization')
+
+console.log(`Locale key checks passed (${localeNames.length} JSON tables × ${baseKeys.length} keys, 7 languages).`)

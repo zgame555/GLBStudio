@@ -260,7 +260,13 @@ export class PoseDrag {
     }
   }
   private enabled() {
-    return this.v.jointMode && this.v.joints.length > 0 && this.v.prefs.tool === 'object' && !this.v.playing
+    return (
+      this.v.jointMode &&
+      !this.v.weightPaintMode &&
+      this.v.joints.length > 0 &&
+      this.v.prefs.tool === 'object' &&
+      !this.v.playing
+    )
   }
   private flush() {
     cancelAnimationFrame(this.pending)

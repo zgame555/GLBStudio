@@ -11,7 +11,7 @@
 [![WebGL 2](https://img.shields.io/badge/WebGL_2-Three.js_0.180-aa91ff?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
 [![React 19](https://img.shields.io/badge/React_19-TypeScript_5.9-61dafb?style=for-the-badge&logo=react&logoColor=14151b)](https://react.dev/)
 [![Offline Single HTML](https://img.shields.io/badge/Offline_Single_HTML-3.3_MB-22c55e?style=for-the-badge)](#-quick-start)
-[![5 Languages](https://img.shields.io/badge/5_Languages-TH_%7C_EN_%7C_%E4%B8%AD%E6%96%87_%7C_%E6%97%A5%E6%9C%AC%E8%AA%9E_%7C_%ED%95%9C%EA%B5%AD%EC%96%B4-f59e0b?style=for-the-badge)](#4--5-languages--100-offline)
+[![7 Languages](https://img.shields.io/badge/7_Languages-TH_%7C_EN_%7C_%E4%B8%AD%E6%96%87_%7C_%E6%97%A5%E6%9C%AC%E8%AA%9E_%7C_%ED%95%9C%EA%B5%AD%EC%96%B4_%7C_ES_%7C_ID-f59e0b?style=for-the-badge)](#4--7-languages--100-offline)
 
 [🌐 Try Live App](https://zgame555.github.io/GLBStudio/) · [🎬 Watch Demo Video](#-demo-video-full-hd) · [✨ Key Features](#-key-features) · [🚀 Quick Start](#-quick-start) · [⌨️ Shortcuts](#%EF%B8%8F-keyboard-shortcuts) · [🛠️ Development](#%EF%B8%8F-development)
 
@@ -79,25 +79,24 @@ A full walkthrough recording is included at [`assets/demo.mp4`](assets/demo.mp4)
 - **7 Auto-Split Modes:** Split by `Object`, `Primitive`, `Material`, `Loose parts (Island)`, `Surface angle`, `Bone influence`, or `Vertex color` — with adjustable angle threshold, seam tolerance, and group-count preview before applying.
 - **Full Outliner Management:** Search parts, assign categories (`Body`, `Armor`, `Weapon`, `Accessory`, `Other`), toggle visibility/lock, `Isolate (I)`, `Merge`, move selected faces to a new part (`N`), and `Undo` / `Redo` (up to 24 steps).
 
-### 2. 🦴 Auto-Rigging & Interactive Posing
-- **1-Click 17-Joint Humanoid Rig:** Estimates joint positions and skin weights automatically from proportions (assumes upright Y-up, `+Z` front).
-- **Custom Skeleton Editor:** For non-humanoid meshes, start from a single `Root` bone, add/remove child bones, choose parent hierarchy, and fine-tune rest-pose coordinates in model space.
-- **100% Rigid Gear Binding:** Select any part (e.g., `Sword` → `Hand_R`, `Shield` → `Hand_L`) and bind it rigidly at 100% weight so weapons never deform during animation, or reset back to automatic weights anytime.
-- **4 Ways to Pose:**
-  1. **Presets:** `Guard`, `T-Pose`, and `Reset`.
-  2. **Direct Drag Rotation:** Hover over a blade or joint and left-drag to rotate smoothly around the wrist/joint, or dial exact `X / Y / Z` degrees in the right panel.
-  3. **2-Bone IK Limb Drag:** Hold `Shift` and drag the blade (or switch to `Move limb` mode) to move the entire arm/leg naturally while bending the elbow/knee and preserving wrist orientation in world space.
-  4. **Precision Arrow-Key Nudging:** Select a joint and press `↑ ↓` (`Y`), `← →` (`X`), or `Alt / Option + ↑ ↓` (`Z`) to nudge by `1/400` of the model bounding-box max extent (`Shift` for ×5, hold to repeat).
-- **Existing Skinned Models:** Preserves imported skeletons for joint posing and built-in animation clip playback.
+### 2. 🦴 Auto-Rigging, Mixamo, Weight Painting & Animation Timeline
+- **Multi-Format Character Import:** Open **GLB 2.0**, **FBX** (binary/ASCII with multi-material splitting & PBR conversion), and **VRM** (`0.x` and `1.0` with humanoid bone mapping, MToon cutout/transparency handling, metadata inspection, and live **VRM Expressions** sliders).
+- **1-Click 17-Joint Humanoid Rig & Mixamo Bone Naming:** Estimates joint positions and skin weights automatically from proportions, with a 1-click **Auto-name for Mixamo** option (`mixamorigHips`, `mixamorigLeftArm`, …) for both custom and imported skeletons.
+- **Mixamo Animation Import & Retargeting:** Import `.fbx` or `.glb` animations (including skeleton-only Mixamo clips) onto any rigged model with cross-skeleton rest-pose delta retargeting and automatic hip-height root-motion scaling.
+- **Interactive Animation Timeline:** Play/pause, loop, playback speed (`0.25×`–`2×`), frame stepping, clip creation/duplication/deletion, live pose-to-keyframe recording, per-bone diamond keyframe lanes, and interactive ruler scrubbing.
+- **Bone Mirroring:** Real-time **Live X-Mirror Pose**, 1-click **L → R**, **R → L**, and **Flip L↔R**, plus rest-pose **Mirror position** and **Mirror bone** creation in the skeleton editor.
+- **3D Weight Painting:** Real-time blue-to-red weight heatmap visualization with **Add**, **Subtract**, **Set**, and **Smooth** brushes, adjustable weight/strength/radius, **Mirror X** painting, strict 4-weight glTF normalization, and stroke undo.
+- **Custom Skeleton Editor & 100% Rigid Gear Binding:** Start from a single `Root` bone, add/remove/mirror child bones, bind weapons rigidly at 100% weight, and pose with presets (`Guard`, `T-Pose`, `Rest`), direct weapon drag, 2-bone IK (`Shift + Drag`), or arrow-key nudging.
 
-### 3. 📦 Validated Export Pipeline
-- **Flexible Export Targets:** Single selected part (`.glb`), merged selection (`.glb`), `Remainder.glb`, multi-part / all-parts `.zip` archive with `manifest.json` (hidden parts are included in Export All), full rigged character (`_Rig.glb`), or frozen static pose (`_Pose.glb`).
-- **Pivot Control:** Keep `Original position` (for exact reassembly), `Center of part`, or click directly on a static weapon to set a custom `Grip point`.
-- **Lossless Texture Preservation & Verification:** Preserves pristine `PNG` and `JPEG` bytes without unnecessary canvas recompression when supported, automatically re-opens and verifies every exported `.glb` before download, and lets you export the original `.glb` or all embedded textures (`Textures.zip`) from Model Details.
+### 3. 🎨 Texture Editing & Validated Engine Export Pipeline
+- **Built-in 2D Texture & PBR Material Editor:** Paint directly on material textures with **Brush**, **Fill**, **Eyedropper**, and optional **UV Wireframe** overlay; adjust **Hue / Saturation / Brightness / Contrast**; tweak live PBR sliders (`Base Color`, `Metalness`, `Roughness`, `Emissive`, `Opacity`); upload replacement images; or download PNGs.
+- **Godot 4 & Unity Export Presets:** Export with **Standard glTF 2.0**, **Godot 4** (`-Z` forward, sanitized `NodePath` names, automatic cm-to-meter scaling), or **Unity** (Unity Humanoid Avatar bone naming, sanitized paths, cm-to-meter scaling) with engine metadata in `manifest.json`.
+- **Flexible Export Targets:** Single selected part (`.glb`), merged selection (`.glb`), `Remainder.glb`, multi-part / all-parts `.zip` archive with `manifest.json`, full rigged + animated character (`_Rig.glb`), or frozen static pose (`_Pose.glb`).
+- **Pivot Control & Lossless Verification:** Keep `Original position`, `Center of part`, or custom `Grip point`; preserves unmodified `PNG`/`JPEG` bytes verbatim, writes freshly edited textures cleanly, and re-opens and verifies every exported `.glb` before download.
 
-### 4. 🌐 5 Languages & 100% Offline
-- Default UI language is **Thai (`TH`)**, instantly switchable from the top-right language menu: **ไทย · English · 简体中文 · 日本語 · 한국어** (persisted in `localStorage`).
-- [`dist/index.html`](dist/index.html) (~3.3 MB) bundles React 19, Three.js, embedded fonts (`Inter` + `IBM Plex Sans Thai`), third-party notices, and the built-in `Aether_Knight.glb` sample model (14 parts · 9,950 tris) into a single offline file.
+### 4. 🌐 7 Languages & 100% Offline
+- Instant live UI switching across **7 languages**: **ไทย · English · 简体中文 · 日本語 · 한국어 · Español · Bahasa Indonesia** (persisted in `localStorage`).
+- [`dist/index.html`](dist/index.html) bundles React 19, Three.js, embedded fonts (`Inter` + `IBM Plex Sans Thai`), third-party notices, and the built-in `Aether_Knight.glb` sample model into a single offline file.
 
 ---
 
@@ -140,7 +139,7 @@ A full walkthrough recording is included at [`assets/demo.mp4`](assets/demo.mp4)
 
 ## 📋 Scope & Limitations
 
-- Supports self-contained **GLB 2.0** files (default scene, triangle meshes, up to **4 bone weights per vertex**). Does not directly import lines, points, or GPU instancing.
+- Supports self-contained **GLB 2.0**, **FBX** (binary/ASCII), and **VRM** (`0.x` / `1.0`) files (triangle meshes, up to **4 bone weights per vertex**). External file paths referenced by FBX textures stay offline and do not perform network fetches.
 - Auto-split relies on mesh topology and file metadata. Cuts follow triangle edges and may leave open boundaries; hidden geometry beneath armor is not synthesized.
 - Brush selection treats transparent surfaces as solid. Verify exported assets in your target engine, especially seams, capes, and layered gear.
 - Creating a new rig, editing joint hierarchy, and custom rigid binding apply to rigs created in the current session. Models that already have a skin keep their original skeleton for joint posing and animation preview (posing uses manual joint rotations).
@@ -156,22 +155,32 @@ GLBStudio/
 ├── assets/                # Full HD demo video (demo.mp4), preview GIF & screenshots
 ├── src/
 │   ├── main.tsx           # React 19 UI, outliner, tools, modals & export flows
-│   ├── view.ts            # WebGL 2 / Three.js viewport, lighting & Exploded View
-│   ├── model.ts           # GLB 2.0 loader, part model & 7 Auto-Split modes
+│   ├── view.ts            # WebGL 2 / Three.js viewport, lighting, weight paint & Exploded View
+│   ├── model.ts           # GLB / FBX / VRM loader, part model & 7 Auto-Split modes
+│   ├── fbx.ts             # Offline FBX parser, PBR material conversion & multi-material split
+│   ├── vrm.ts             # VRM 0.x / 1.0 metadata, humanoid mapping, MToon & expressions
+│   ├── mixamo.ts          # Automatic Mixamo bone naming & cross-skeleton animation retargeting
+│   ├── mirror.ts          # Live X-mirror pose, L↔R flip & rest-pose skeleton mirroring
+│   ├── weightPaint.ts     # 3D skin weight brush (Add/Sub/Set/Smooth/Mirror) & heatmap overlay
+│   ├── animation.ts       # Keyframe clip editor, track compiler & timeline helpers
+│   ├── Timeline.tsx       # Collapsible animation timeline dock & keyframe lane UI
+│   ├── textureEdit.ts     # 2D canvas texture & PBR editing, UV wireframe & HSL adjustments
+│   ├── TextureEditor.tsx  # Interactive 2D texture & material editor modal
+│   ├── exportPresets.ts   # Godot 4 and Unity export presets (facing, meters, Humanoid naming)
 │   ├── topology.ts        # Triangle adjacency graph, Island/Angle/Grow/Shrink
 │   ├── paint.ts           # Brush / Box / Lasso face selection engine
 │   ├── rig.ts             # 17-joint humanoid rig generator & auto skin weighting
-│   ├── Pose.tsx           # Rig & Pose panel, rest-pose editor & pose presets
+│   ├── Pose.tsx           # Rig & Pose panel, weight painting, mirroring, VRM & Mixamo tools
 │   ├── poseDrag.ts        # Viewport weapon/joint swing drag controller
 │   ├── limbDrag.ts        # 2-Bone IK solver for Shift + Drag limb movement
 │   ├── skinPick.ts        # Weighted surface-to-bone picker
 │   ├── jointNudge.ts      # Axis-aligned joint position nudging
 │   ├── boneOverlay.ts     # 2D skeleton lines & joint handle overlay
-│   ├── exporter.ts        # GLB exporter preserving pristine PNG/JPEG image bytes
+│   ├── exporter.ts        # GLB exporter preserving pristine PNG/JPEG bytes & engine presets
 │   ├── download.ts        # ZIP + manifest.json packager & reopen verification
-│   ├── languages.ts       # 5-language system (th, en, zh.json, ja.json, ko.json) + errors.ts
+│   ├── languages.ts       # 7-language system (th, en, zh, ja, ko, es, id) + errors.ts
 │   └── knight.glb         # Built-in Aether_Knight sample model (14 parts · 9,950 tris)
-└── scripts/               # 9 automated test suites, sample generator & notice bundler
+└── scripts/               # 13 automated test suites, sample generator & notice bundler
 ```
 
 ---
@@ -199,7 +208,7 @@ npm run preview
 ### Testing & Utility Scripts
 
 ```bash
-# Run all 9 test suites + locale key parity check + glTF Validator checks
+# Run all 13 test suites + 7-language locale checks + glTF Validator checks
 npm test
 
 # Generate & validate sample exports in examples/ (Knight-Rig, Knight-Guard & 14 Guard-Parts)

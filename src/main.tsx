@@ -1,8 +1,13 @@
 import { Pose } from './Pose'
-import { Lang, initial, languages, translate, phrase } from './languages'
+import { Timeline } from './Timeline'
+import { TextureEditor } from './TextureEditor'
+import { Lang, initial, languages, translate } from './languages'
 import { localizeError } from './errors'
+import { importMixamoAnimation } from './mixamo'
+import type { ExportPresetId } from './exportPresets'
 import { useState, useRef, useEffect, useLayoutEffect, useMemo, ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
+import * as T from 'three'
 import { Vector3 } from 'three'
 import { zipSync } from 'fflate'
 import {
@@ -58,8 +63,6 @@ import {
   LoaderCircle,
   PanelLeft,
   PanelRight,
-  Play,
-  Pause,
   Mouse,
   Move,
   ZoomIn,
@@ -75,6 +78,8 @@ import {
   FileUp,
   RefreshCw,
   SquareDashedMousePointer,
+  Film,
+  Paintbrush,
 } from 'lucide-react'
 import { View, Tool, defaults, Prefs } from './view'
 import {
@@ -297,10 +302,18 @@ function App() {
     [grip, point] = useState<Vector3>(),
     [rig, keep] = useState(true),
     [clips, include] = useState(false),
-    [clipNames, chooseClips] = useState<string[]>([])
+    [clipNames, chooseClips] = useState<string[]>([]),
+    [preset, setPreset] = useState<ExportPresetId>('standard')
   const [playing, play] = useState(false),
     [clip, index] = useState(0),
     [time, timeSet] = useState(0),
+    [speed, setSpeed] = useState(1),
+    [loop, setLoop] = useState(true),
+    [showTimeline, setShowTimeline] = useState(false),
+    [activeBoneName, setActiveBoneName] = useState(''),
+    [selectedBoneName, setSelectedBoneName] = useState(''),
+    [texEditMat, setTexEditMat] = useState<T.Material | null>(null),
+    [texEditorOpen, setTexEditorOpen] = useState(false),
     [ex, how] = useState('all')
   const [editName, edit] = useState('')
   const timer = useRef<number | undefined>(undefined)
@@ -365,8 +378,8 @@ function App() {
     }
   }
   async function load(f?: File) {
-    if (f && !f.name.toLowerCase().endsWith('.glb')) {
-      fail(t('กรุณาเลือกไฟล์ .glb', 'Please select a .glb file'))
+    if (f && !/\.(glb|fbx|vrm)$/i.test(f.name)) {
+      fail(t('กรุณาเลือกไฟล์ .glb, .fbx หรือ .vrm', 'Please select a .glb, .fbx, or .vrm file'))
       return
     }
     work(t('กำลังเปิดโมเดล', 'Opening model'))
@@ -381,27 +394,41 @@ function App() {
       v.selected = empty()
       v.configure(defaults)
       v.setModel(modelData)
+      v.playbackSpeed = 1
+      v.setLoop(true)
       path.current = []
       future.current = []
       model(modelData)
       original(modelData)
       posing(false)
+      setTexEditorOpen(false)
+      setTexEditMat(null)
       reload((n) => n + 1)
       set({ parts: modelData.parts, sel: selection })
       search('')
       expand(true)
       preferences(defaults)
       play(false)
+      setSpeed(1)
+      setLoop(true)
       timeSet(0)
       index(0)
+      setShowTimeline(modelData.gltf.animations.length > 0)
       dest('new')
       open('')
       point(undefined)
       setPivot('original')
       keep(true)
-      include(false)
+      include(modelData.gltf.animations.length > 0)
       chooseClips(modelData.gltf.animations.map((c) => c.name))
-      if (f) flash(t('เปิดโมเดลแล้ว • ', 'Imported • ') + modelData.parts.length + t(' ชิ้นส่วน', ' parts'))
+      if (f) {
+        const tag = modelData.vrm
+          ? `VRM ${modelData.vrm.version} · `
+          : modelData.format === 'fbx'
+            ? 'FBX · '
+            : ''
+        flash(t('เปิดโมเดลแล้ว • ', 'Imported • ') + tag + modelData.parts.length + t(' ชิ้นส่วน', ' parts'))
+      }
       if (modelData.json.scenes?.length > 1)
         fail(t('แสดงและส่งออกเฉพาะ Scene หลักของไฟล์นี้', 'Only the default scene is included.'))
     } catch (e) {
@@ -566,11 +593,63 @@ function App() {
       work('')
     }
   }
+  function updateClips(nextClips: T.AnimationClip[], selectIdx?: number) {
+    if (!m) return
+    m.gltf.animations = nextClips
+    m.stats.animations = nextClips.length
+    const nextIdx =
+      selectIdx !== undefined ? Math.max(0, Math.min(selectIdx, nextClips.length - 1)) : Math.min(clip, Math.max(0, nextClips.length - 1))
+    index(nextIdx)
+    chooseClips(nextClips.map((c) => c.name))
+    if (nextClips.length) include(true)
+    const v = view.current
+    if (v) {
+      if (nextClips.length) {
+        v.clip(nextIdx, Math.min(time, nextClips[nextIdx].duration || 1))
+      } else {
+        v.mixer?.stopAllAction()
+        v.action = undefined
+        v.playing = false
+        play(false)
+      }
+    }
+    model({ ...m })
+  }
+  async function handleImportMixamo(f: File) {
+    if (!m) return
+    if (!m.stats.bones) {
+      fail(t('กรุณาสร้างโครงกระดูกก่อนนำเข้าแอนิเมชัน Mixamo', 'Create or load a skeleton before importing Mixamo animation'))
+      return
+    }
+    work(t('กำลังแปลงแอนิเมชัน Mixamo', 'Retargeting Mixamo animation'))
+    percentage(0)
+    try {
+      const buf = await f.arrayBuffer()
+      const { clips: imported, matchedBones } = await importMixamoAnimation(buf, f.name, m)
+      const nextClips = [...m.gltf.animations, ...imported]
+      const newIdx = m.gltf.animations.length
+      setShowTimeline(true)
+      updateClips(nextClips, newIdx)
+      timeSet(0)
+      view.current?.clip(newIdx, 0)
+      setPlaying(true)
+      flash(
+        t('นำเข้าแอนิเมชัน Mixamo แล้ว • ', 'Imported Mixamo animation • ') +
+          matchedBones +
+          t(' กระดูก', ' bones'),
+      )
+    } catch (e) {
+      fail(formatErr(e))
+    } finally {
+      work('')
+    }
+  }
   async function exportNow(which: string) {
     if (!m) return
     const full = which === 'rig' || which === 'static'
+    const baseStem = m.name.replace(/\.(glb|fbx|vrm)$/i, '')
     const chosen = full
-      ? [makePart(m.name.replace(/\.glb$/i, '') + (which === 'rig' ? '_Rig' : '_Pose'), range(m.count))]
+      ? [makePart(baseStem + (which === 'rig' ? '_Rig' : '_Pose'), range(m.count))]
       : which === 'all'
         ? parts
         : which === 'selected'
@@ -597,9 +676,10 @@ function App() {
           pivot: full ? 'original' : pivot,
           grip,
           keepRig: full ? which === 'rig' : rig,
-          animations: !full && clips,
+          animations: which === 'rig' ? m.gltf.animations.length > 0 : !full && clips,
           clipNames,
           zip: which === 'all' || which === 'selected',
+          preset,
         },
         (i, n, k) => {
           percentage((100 * i) / n)
@@ -670,7 +750,8 @@ function App() {
   ]
   const flip = (s: string) => pop(popup === s ? '' : s)
   const esc = () => {
-    if (dialog) show('')
+    if (texEditorOpen) setTexEditorOpen(false)
+    else if (dialog) show('')
     else if (drawer) open('')
     else if (popup) pop('')
     else if (wide) full(false)
@@ -741,6 +822,25 @@ function App() {
   const triangleLabel = t('สามเหลี่ยม', 'Triangles')
   const exportPrefs = (
     <>
+      <label className="field">
+        {t('พรีเซ็ตการส่งออก', 'Export preset')}
+        <Select
+          value={preset}
+          change={(v) => setPreset(v as ExportPresetId)}
+          list={[
+            ['standard', t('มาตรฐาน glTF 2.0', 'Standard glTF 2.0')],
+            ['godot', 'Godot 4 (.glb)'],
+            ['unity', 'Unity (glTFast / Humanoid)'],
+          ]}
+        />
+      </label>
+      {preset !== 'standard' && (
+        <small>
+          {preset === 'godot'
+            ? t('หันหน้า -Z ปรับชื่อโหนดและสเกลเมตรสำหรับ Godot 4', 'Faces -Z, sanitizes NodePaths & normalizes meters for Godot 4')
+            : t('ตั้งชื่อกระดูก Unity Humanoid และสเกลเมตรสำหรับ Unity', 'Maps Unity Humanoid bones & normalizes meters for Unity')}
+        </small>
+      )}
       <label className="field">
         {t('จุดหมุน', 'Pivot')}
         <Select
@@ -876,16 +976,20 @@ function App() {
             ref={file}
             hidden
             type="file"
-            accept=".glb,model/gltf-binary"
+            accept=".glb,.fbx,.vrm,model/gltf-binary"
             onChange={(e) => {
               chooseFile(e.target.files?.[0])
               e.target.value = ''
             }}
           />
-          <button className="secondary" onClick={() => file.current?.click()}>
+          <button
+            className="secondary"
+            title={t('เปิดไฟล์ GLB, FBX หรือ VRM', 'Open GLB, FBX, or VRM')}
+            onClick={() => file.current?.click()}
+          >
             <FolderOpen />
             {t('เปิดไฟล์', 'Open')}
-            <span className="desktop">GLB</span>
+            <span className="desktop">3D</span>
           </button>
           <button className="primary" disabled={!m} onClick={exportDialog}>
             <Download />
@@ -1075,6 +1179,13 @@ function App() {
               >
                 <Boxes />
               </Btn>
+              <Btn
+                title={t('เส้นเวลาแอนิเมชัน', 'Animation timeline')}
+                act={() => setShowTimeline(!showTimeline)}
+                active={showTimeline}
+              >
+                <Film />
+              </Btn>
               <div className="popwrap">
                 <Btn
                   title={t('การแสดงผล', 'Display settings')}
@@ -1187,32 +1298,41 @@ function App() {
             </div>
           )}
           <div className="bottomControl">
-            {!pose && !!m?.gltf.animations.length && (
-              <div className="timeline floating">
-                <Btn title={t('เล่น / หยุด', 'Play / Pause')} act={() => setPlaying(!playing)}>
-                  {playing ? <Pause /> : <Play />}
-                </Btn>
-                <Select
-                  value={String(clip)}
-                  change={(v) => {
-                    index(+v)
-                    timeSet(0)
-                    view.current?.clip(+v)
-                  }}
-                  list={m.gltf.animations.map((a, i) => [String(i), a.name || 'Clip ' + i])}
-                />
-                <Slider
-                  title={t('เส้นเวลา', 'Timeline')}
-                  max={m.gltf.animations[clip]?.duration || 1}
-                  step={0.01}
-                  v={time}
-                  change={(x) => {
-                    timeSet(x)
-                    view.current?.seek(x)
-                  }}
-                />
-                <small>{time.toFixed(1)}s</small>
-              </div>
+            {(showTimeline || !!m?.gltf.animations.length || (pose && !!m?.stats.bones)) && m && (
+              <Timeline
+                clips={m.gltf.animations}
+                clipIndex={clip}
+                time={time}
+                playing={playing}
+                speed={speed}
+                loop={loop}
+                hasBones={!!m.stats.bones}
+                activeBoneName={activeBoneName}
+                bones={view.current?.joints ?? []}
+                lang={lang}
+                onSelectClip={(i) => {
+                  index(i)
+                  timeSet(0)
+                  view.current?.clip(i, 0)
+                }}
+                onPlayToggle={() => setPlaying(!playing)}
+                onSeek={(x) => {
+                  timeSet(x)
+                  view.current?.seek(x)
+                }}
+                onSpeedChange={(s) => {
+                  setSpeed(s)
+                  if (view.current) view.current.playbackSpeed = s
+                }}
+                onLoopToggle={() => {
+                  const next = !loop
+                  setLoop(next)
+                  view.current?.setLoop(next)
+                }}
+                onUpdateClips={updateClips}
+                onImportMixamo={handleImportMixamo}
+                onSelectBoneName={(bn) => setSelectedBoneName(bn)}
+              />
             )}
             {!pose && (
               <div className="explode floating">
@@ -1261,7 +1381,7 @@ function App() {
               }}
             >
               <Bone />
-              {phrase(lang, 'กระดูกและท่า', 'Rig & Pose', '骨骼与姿势', 'リグとポーズ', '리그 및 포즈')}
+              {t('กระดูกและท่า', 'Rig & Pose')}
             </button>
             <div className="flex" />
             <Btn cls="closeSide" title={t('ปิด', 'Close')} act={() => open('')}>
@@ -1278,6 +1398,11 @@ function App() {
               live={pose}
               view={view.current}
               lang={lang}
+              preset={preset}
+              onPresetChange={setPreset}
+              onImportMixamo={handleImportMixamo}
+              onActiveBoneChange={setActiveBoneName}
+              externalBoneName={selectedBoneName}
               flash={flash}
               fail={fail}
               save={(keepRig) => exportNow(keepRig ? 'rig' : 'static')}
@@ -1359,14 +1484,28 @@ function App() {
               <h3>{t('วัสดุ', 'Materials')}</h3>
               <div className="flex" />
               <small>{materials.length}</small>
+              <Btn
+                title={t('แก้ไขพื้นผิวและวัสดุ', 'Edit textures')}
+                disable={!m}
+                act={() => {
+                  setTexEditMat(materials[0] ?? null)
+                  setTexEditorOpen(true)
+                }}
+              >
+                <Paintbrush />
+              </Btn>
             </div>
             <div className="swatches">
               {materials.slice(0, 14).map((a: any) => (
                 <button
                   className="ball"
                   key={a.uuid}
-                  title={a.name || 'Material'}
+                  title={(a.name || 'Material') + ' · ' + t('ดับเบิลคลิกเพื่อแก้ไขพื้นผิว', 'Double-click to edit texture')}
                   style={{ backgroundColor: '#' + (a.color?.getHexString() || 'aaaaaa') }}
+                  onDoubleClick={() => {
+                    setTexEditMat(a)
+                    setTexEditorOpen(true)
+                  }}
                   onClick={() =>
                     m &&
                     setSelection(
@@ -1382,6 +1521,18 @@ function App() {
               {materials.length > 14 && <small>+{materials.length - 14}</small>}
               {!materials.length && <small>—</small>}
             </div>
+            <button
+              className="secondary block"
+              style={{ marginTop: 10 }}
+              disabled={!m}
+              onClick={() => {
+                setTexEditMat(materials[0] ?? null)
+                setTexEditorOpen(true)
+              }}
+            >
+              <Paintbrush />
+              {t('แก้ไขพื้นผิวและวัสดุ', 'Edit textures')}
+            </button>
             <div className="sectionLabel">
               <Settings2 />
               <h3>{t('ตั้งค่าการส่งออก', 'Export settings')}</h3>
@@ -1415,25 +1566,11 @@ function App() {
         <div className="hints">
           <Mouse />
           {pose && m?.stats.bones
-            ? phrase(
-                lang,
-                'ลากอาวุธหรือข้อต่อ',
-                'Drag gear or joints',
-                '拖动装备或关节',
-                '装備や関節をドラッグ',
-                '장비 또는 관절 드래그',
-              )
+            ? t('ลากอาวุธหรือข้อต่อ', 'Drag gear or joints')
             : t('ลากเพื่อหมุน', 'Drag to orbit')}
           <Move />
           {pose && m?.stats.bones
-            ? phrase(
-                lang,
-                '↑ ↓ เลื่อนข้อต่อ',
-                '↑ ↓ Move joint',
-                '↑ ↓ 移动关节',
-                '↑ ↓ 関節を移動',
-                '↑ ↓ 관절 이동',
-              )
+            ? t('↑ ↓ เลื่อนข้อต่อ', '↑ ↓ Move joint')
             : t('คลิกขวาลากเพื่อเลื่อน', 'Right drag to pan')}
           <ZoomIn />
           {t('เลื่อนเพื่อซูม', 'Scroll to zoom')}
@@ -1463,8 +1600,8 @@ function App() {
               <>
                 <p>
                   {t(
-                    'ลากไฟล์ GLB มาวางบนเว็บ หรือกด “เปิดไฟล์ GLB” เมื่อพร้อมเปลี่ยนโมเดล งานเดิมที่ยังไม่ส่งออกจะถูกแทนที่',
-                    'Drop a GLB here or click Open GLB. Opening another model replaces unsaved changes.',
+                    'ลากไฟล์ GLB, FBX หรือ VRM มาวางบนเว็บ หรือกด “เปิดไฟล์” เมื่อพร้อมเปลี่ยนโมเดล งานเดิมที่ยังไม่ส่งออกจะถูกแทนที่',
+                    'Drop a GLB, FBX, or VRM here or click Open. Opening another model replaces unsaved changes.',
                   )}
                 </p>
                 <p>
@@ -1492,13 +1629,9 @@ function App() {
                   )}
                 </p>
                 <p>
-                  {phrase(
-                    lang,
+                  {t(
                     'สร้างโครงมนุษย์ในแท็บกระดูกและท่า ลากใบดาบเพื่อหมุนรอบมือ กด Shift แล้วลากดาบเพื่อขยับแขน หรือคลิกข้อต่อและกดลูกศรเพื่อปรับตำแหน่ง ลากพื้นที่ว่างเพื่อหมุนกล้อง',
                     'In Rig & Pose, create a humanoid rig. Drag the blade to rotate the wrist, Shift-drag to move the arm, or click a joint and nudge it with arrow keys. Drag empty space to orbit.',
-                    '生成人形骨架，拖动剑身旋转手腕，按住 Shift 拖动可移动手臂。点击关节后用方向键微调位置。拖动空白处旋转视角。',
-                    '人型リグを作成し、剣をドラッグして手首を回します。Shift を押しながらドラッグすると腕が動きます。関節を選んで矢印キーで微調整できます。',
-                    '리그를 만들고 검을 드래그해 손목을 돌리세요. Shift와 함께 드래그하면 팔이 움직입니다. 관절을 클릭하고 방향키로 이동하세요.',
                   )}
                 </p>
                 <button className="secondary block" onClick={() => load()}>
@@ -1511,7 +1644,21 @@ function App() {
               <>
                 <p>
                   {m.name} · {size(m.size)}
+                  {m.format ? ` · ${m.format.toUpperCase()}` : ''}
                 </p>
+                {m.vrm && (
+                  <div className="vrmCard">
+                    <b>
+                      VRM {m.vrm.version} {m.vrm.title ? '· ' + m.vrm.title : ''}
+                    </b>
+                    {m.vrm.author && <small>{t('ผู้สร้าง', 'Author')}: {m.vrm.author}</small>}
+                    {m.vrm.license && <small>{t('สัญญาอนุญาต', 'License')}: {m.vrm.license}</small>}
+                    <small>
+                      {t('กระดูกมนุษย์', 'Humanoid bones')}: {Object.keys(m.vrm.humanoidBones).length} ·{' '}
+                      {t('สีหน้า', 'Expressions')}: {m.vrm.expressions.length}
+                    </small>
+                  </div>
+                )}
                 <div className="stats">
                   {Object.entries(m.stats).map(([k, v]) => (
                     <div key={k}>
@@ -1765,10 +1912,20 @@ function App() {
           </section>
         </div>
       )}
+      {texEditorOpen && m && view.current && (
+        <TextureEditor
+          model={m}
+          view={view.current}
+          lang={lang}
+          initialMaterial={texEditMat ?? undefined}
+          onClose={() => setTexEditorOpen(false)}
+          onApplied={() => model({ ...m })}
+        />
+      )}
       {drag && (
         <div className="drop" onDragLeave={() => dragging(false)}>
           <FileUp />
-          {t('วางไฟล์ GLB ที่นี่', 'Drop GLB here')}
+          {t('วางไฟล์ GLB / FBX / VRM ที่นี่', 'Drop GLB / FBX / VRM here')}
         </div>
       )}
       {busy && (

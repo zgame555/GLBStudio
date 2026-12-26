@@ -7,6 +7,11 @@ import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import { paint } from './paint'
 import { Model, Part, Source, splitSources, toGlobal, mask, empty } from './model'
 import { analyze } from './topology'
+import {
+  applyWeightBrush,
+  buildWeightHeatmapAttribute,
+  type WeightBrushMode,
+} from './weightPaint'
 
 export type Tool = 'object' | 'face' | 'brush' | 'box' | 'lasso' | 'island' | 'angle' | 'material' | 'grip'
 export type Prefs = {
@@ -49,6 +54,8 @@ type Piece = {
   part: Part
   delta: T.Vector3
   sel?: T.Mesh
+  origMat?: T.Material
+  heatGeo?: T.BufferGeometry
 }
 const v = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z)
 function geometry(g: T.BufferGeometry, faces: Uint32Array) {
@@ -114,6 +121,8 @@ export class View {
   mixer?: T.AnimationMixer
   action?: T.AnimationAction
   playing = false
+  playbackSpeed = 1
+  loop = true
   timer = 0
   last = 0
   dirty = true
@@ -126,6 +135,19 @@ export class View {
   activeBone = 0
   joints: T.Bone[] = []
   moveLimb = false
+  weightPaintMode = false
+  weightBrush: { mode: WeightBrushMode; value: number; strength: number; radiusPct: number; mirrorX: boolean } = {
+    mode: 'add',
+    value: 1,
+    strength: 0.45,
+    radiusPct: 8,
+    mirrorX: false,
+  }
+  weightMirrorBoneIndex = -1
+  weightMirrorBoneName = ''
+  heatmapMat = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })
+  onWeightPaintStart: () => void = () => {}
+  onWeightPaintEnd: () => void = () => {}
   dragController: PoseDrag
   selectJoint: (i: number) => void = () => {}
   poseChanges: (changes: Map<T.Bone, T.Quaternion>, first: boolean) => void = () => {}
@@ -273,16 +295,15 @@ export class View {
       this.project()
       this.controls.update()
     }
-    this.controls.mouseButtons.LEFT = ['brush', 'lasso', 'box'].includes(p.tool) ? null : T.MOUSE.ROTATE
-    this.controls.mouseButtons.RIGHT = ['brush', 'lasso', 'box'].includes(p.tool)
-      ? T.MOUSE.ROTATE
-      : T.MOUSE.PAN
-    this.controls.touches.ONE = ['brush', 'lasso', 'box'].includes(p.tool) ? null : T.TOUCH.ROTATE
+    const paintControls = ['brush', 'lasso', 'box'].includes(p.tool) || this.weightPaintMode
+    this.controls.mouseButtons.LEFT = paintControls ? null : T.MOUSE.ROTATE
+    this.controls.mouseButtons.RIGHT = paintControls ? T.MOUSE.ROTATE : T.MOUSE.PAN
+    this.controls.touches.ONE = paintControls ? null : T.TOUCH.ROTATE
     this.renderer.toneMappingExposure = p.light * 1.04
     if (this.floor) this.floor.visible = p.grid
     if (this.skel) this.skel.visible = p.bones && !this.jointMode
     this.pieces.forEach((x) => {
-      const mat = x.mesh.material as T.MeshStandardMaterial
+      const mat = (x.origMat ?? x.mesh.material) as T.MeshStandardMaterial
       mat.wireframe = p.wire
       mat.transparent = p.ghost || x.src.material.transparent
       mat.opacity = p.ghost ? 0.3 : x.src.material.opacity
@@ -376,20 +397,101 @@ export class View {
     this.fit()
     this.dirty = true
   }
-  clip(i: number) {
-    this.mixer!.stopAllAction()
-    this.action = this.mixer!.clipAction(this.model!.gltf.animations[i])
+  clip(i: number, seekTime = 0) {
+    if (!this.mixer || !this.model) return
+    this.mixer.stopAllAction()
+    const c = this.model.gltf.animations[i]
+    if (!c) {
+      this.action = undefined
+      this.dirty = true
+      return
+    }
+    this.mixer.uncacheClip(c)
+    this.action = this.mixer.clipAction(c)
+    this.action.setLoop(this.loop ? T.LoopRepeat : T.LoopOnce, Infinity)
+    this.action.clampWhenFinished = !this.loop
     this.action.play()
-    this.seek(0)
+    this.seek(seekTime)
+  }
+  setLoop(loop: boolean) {
+    this.loop = loop
+    if (this.action) {
+      this.action.setLoop(loop ? T.LoopRepeat : T.LoopOnce, Infinity)
+      this.action.clampWhenFinished = !loop
+    }
   }
   seek(n: number) {
-    if (this.action) {
+    if (this.action && this.mixer) {
       this.action.play()
-      this.action.time = n
-      this.mixer!.update(0)
+      const dur = this.action.getClip().duration || 1
+      this.action.time = Math.max(0, Math.min(dur, n))
+      this.mixer.update(0)
       this.sync()
+      this.syncBonesToSource()
       this.dirty = true
     }
+  }
+  syncBonesToSource() {
+    if (!this.model || !this.joints.length) return
+    const srcBones: T.Bone[] = []
+    this.model.gltf.scene.traverse((o) => {
+      if (o instanceof T.Bone) srcBones.push(o)
+    })
+    const n = Math.min(srcBones.length, this.joints.length)
+    for (let i = 0; i < n; i++) {
+      srcBones[i].position.copy(this.joints[i].position)
+      srcBones[i].quaternion.copy(this.joints[i].quaternion)
+      srcBones[i].updateMatrix()
+    }
+    this.model.gltf.scene.updateMatrixWorld(true)
+  }
+  setWeightPaintMode(active: boolean) {
+    if (this.weightPaintMode === active) return
+    this.weightPaintMode = active
+    if (active) {
+      this.dragController.reset()
+      this.refreshWeightHeatmap()
+    } else {
+      for (const p of this.pieces) {
+        if (p.origMat) {
+          p.mesh.material = p.origMat
+          delete p.origMat
+        }
+        if (p.heatGeo) {
+          p.mesh.geometry = p.base
+          p.heatGeo.dispose()
+          delete p.heatGeo
+        }
+      }
+    }
+    this.configure(this.prefs)
+    this.dirty = true
+  }
+  refreshWeightHeatmap() {
+    if (!this.weightPaintMode || !this.model) return
+    const boneName = this.joints[this.activeBone]?.name || ''
+    const attrCache = new Map<T.Mesh, T.BufferAttribute>()
+    for (const p of this.pieces) {
+      if (!p.origMat) p.origMat = p.mesh.material as T.Material
+      let colorAttr = attrCache.get(p.src.mesh)
+      if (!colorAttr) {
+        colorAttr = buildWeightHeatmapAttribute(p.src.mesh, boneName, this.activeBone)
+        attrCache.set(p.src.mesh, colorAttr)
+      }
+      if (!p.heatGeo) {
+        const g = new T.BufferGeometry()
+        g.attributes = { ...p.base.attributes, color: colorAttr }
+        g.morphAttributes = { ...p.base.morphAttributes }
+        g.morphTargetsRelative = p.base.morphTargetsRelative
+        g.setIndex(p.base.getIndex())
+        p.heatGeo = g
+      } else {
+        p.heatGeo.attributes = { ...p.base.attributes, color: colorAttr }
+      }
+      p.mesh.geometry = p.heatGeo
+      p.mesh.material = this.heatmapMat
+    }
+    this.dirty = true
   }
   sync() {
     this.root?.updateMatrixWorld(true)
@@ -416,7 +518,8 @@ export class View {
     for (const p of this.pieces) {
       this.stage.remove(p.mesh)
       p.base.dispose()
-      ;(p.mesh.material as T.Material).dispose()
+      if (p.heatGeo) p.heatGeo.dispose()
+      ;((p.origMat ?? p.mesh.material) as T.Material).dispose()
       if (p.sel) {
         this.highlight.remove(p.sel)
         p.sel.geometry.dispose()
@@ -553,10 +656,14 @@ export class View {
     this.timer = requestAnimationFrame(this.tick)
     if (!this.dragController.active) this.controls.update()
     if (this.playing && this.mixer) {
-      this.mixer.update(Math.min(0.07, (t - this.last) / 1000))
+      this.mixer.update(Math.min(0.07, (t - this.last) / 1000) * this.playbackSpeed)
       this.sync()
+      this.syncBonesToSource()
       this.dirty = true
-      if (this.action) this.onTick(this.action.time)
+      if (this.action) {
+        const dur = this.action.getClip().duration || 1
+        this.onTick(this.loop ? this.action.time % dur : Math.min(dur, this.action.time))
+      }
     }
     this.last = t
     if (!this.dirty || !this.model) return
@@ -593,15 +700,63 @@ export class View {
     let start: [number, number] | null = null,
       points: [number, number][] = [],
       moved = false,
-      painting = false
+      painting = false,
+      weightPainting = false
     const clear = () => ct.clearRect(0, 0, this.width, this.height)
     const xy = (e: PointerEvent): [number, number] => {
       const b = c.getBoundingClientRect()
       return [e.clientX - b.left, e.clientY - b.top]
     }
+    const paintWeightAt = (px: number, py: number) => {
+      if (!this.model || !this.weightPaintMode || !this.joints.length) return false
+      const list = this.pieces.filter((p) => p.mesh.visible)
+      const ray = new T.Raycaster()
+      ray.setFromCamera(new T.Vector2((2 * px) / this.width - 1, 1 - (2 * py) / this.height), this.camera)
+      const hit = ray.intersectObjects(
+        list.map((p) => p.mesh),
+        false,
+      )[0]
+      if (!hit) return false
+      const activeJoint = this.joints[this.activeBone]
+      const worldRadius = Math.max(0.005, (this.weightBrush.radiusPct / 100) * this.size)
+      const centerX = this.joints[0]
+        ? new T.Vector3().setFromMatrixPosition(this.joints[0].matrixWorld).x
+        : this.center.x
+      const touched = applyWeightBrush(
+        this.model,
+        this.refs,
+        hit.point,
+        activeJoint?.name || '',
+        this.activeBone,
+        {
+          mode: this.weightBrush.mode,
+          value: this.weightBrush.value,
+          strength: this.weightBrush.strength,
+          radius: worldRadius,
+          mirrorX: this.weightBrush.mirrorX,
+          mirrorBoneIndex: this.weightMirrorBoneIndex,
+          centerX,
+        },
+        this.weightMirrorBoneName,
+      )
+      if (touched > 0) {
+        this.refreshWeightHeatmap()
+        this.sync()
+        this.dirty = true
+      }
+      return true
+    }
     c.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return
-      start = xy(e)
+      const pt = xy(e)
+      if (this.weightPaintMode && this.model) {
+        this.onWeightPaintStart()
+        weightPainting = true
+        c.setPointerCapture(e.pointerId)
+        paintWeightAt(pt[0], pt[1])
+        return
+      }
+      start = pt
       points = [start]
       moved = false
       painting = ['box', 'brush', 'lasso'].includes(this.prefs.tool)
@@ -611,6 +766,16 @@ export class View {
       const [x, y] = xy(e),
         p = this.prefs
       clear()
+      if (this.weightPaintMode) {
+        const pxRadius = Math.max(10, Math.min(96, this.weightBrush.radiusPct * 3.4))
+        ct.strokeStyle = this.weightBrush.mode === 'sub' ? '#ff93a4' : '#7dffda'
+        ct.lineWidth = 1.6
+        ct.beginPath()
+        ct.arc(x, y, pxRadius, 0, 7)
+        ct.stroke()
+        if (weightPainting) paintWeightAt(x, y)
+        return
+      }
       if (p.tool === 'brush') {
         ct.strokeStyle = '#ded4ff'
         ct.lineWidth = 1.4
@@ -641,12 +806,21 @@ export class View {
     })
     c.addEventListener('pointercancel', () => {
       start = null
+      if (weightPainting) {
+        weightPainting = false
+        this.onWeightPaintEnd()
+      }
       clear()
     })
     c.addEventListener('pointerleave', () => {
-      if (!painting) clear()
+      if (!painting && !weightPainting) clear()
     })
     c.addEventListener('pointerup', async (e) => {
+      if (weightPainting && e.button === 0) {
+        weightPainting = false
+        this.onWeightPaintEnd()
+        return
+      }
       if (e.button !== 0 || !start || !this.model) return
       start = null
       clear()

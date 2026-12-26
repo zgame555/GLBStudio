@@ -9,7 +9,10 @@ import kw from 'three/examples/jsm/libs/basis/basis_transcoder.js?url'
 import kb from 'three/examples/jsm/libs/basis/basis_transcoder.wasm?url'
 import knight from './knight.glb?url'
 import { analyze, groupsByAttribute } from './topology'
+import { extractVrmInfo, isVrmJson, VRM_EXTENSIONS, type VrmInfo } from './vrm'
+import { isFbxBuffer, parseFbxScene } from './fbx'
 export const demo = () => fetch(knight).then((r) => r.arrayBuffer())
+export type ModelFormat = 'glb' | 'fbx' | 'vrm'
 export type Part = {
   id: number
   name: string
@@ -23,6 +26,8 @@ export type Model = {
   gltf: GLTF
   name: string
   size: number
+  format?: ModelFormat
+  vrm?: VrmInfo
   parts: Part[]
   sources: Source[]
   count: number
@@ -105,9 +110,26 @@ export function asFaces(m: Model, ids: Uint32Array) {
 }
 export const toGlobal = (s: Source, local: Uint32Array) => local.map((n) => s.start + n)
 export function textureFiles(m: Model) {
+  const out: Record<string, Uint8Array> = {}
+  const seen = new Set<unknown>()
+  let count = 0
+  // First include any user-edited canvas textures directly from materials
+  for (const s of m.sources) {
+    for (const val of Object.values(s.material)) {
+      if (!(val instanceof T.Texture) || !val.image || seen.has(val.image)) continue
+      if (val.userData?.edited || m.format === 'fbx') {
+        seen.add(val.image)
+        const bytes = imageToPngBytes(val.image)
+        if (bytes) {
+          count++
+          out['texture_' + String(count).padStart(2, '0') + '.png'] = bytes
+        }
+      }
+    }
+  }
+  if (m.format === 'fbx' || !m.json?.images?.length) return out
   const u = new DataView(m.raw),
     start = u.getUint32(12, true) + 28
-  const out: Record<string, Uint8Array> = {}
   for (const [i, img] of (m.json.images ?? []).entries()) {
     const v = m.json.bufferViews?.[img.bufferView],
       mime = img.mimeType || img.uri?.split(';')[0].slice(5)
@@ -122,17 +144,109 @@ export function textureFiles(m: Model) {
         } as Record<string, string>
       )[mime] || 'bin'
     const key = 'texture_' + String(i + 1).padStart(2, '0') + '.' + ext
+    if (out[key]) continue
     if (v) out[key] = new Uint8Array(m.raw, start + (v.byteOffset || 0), v.byteLength)
     else if (img.uri?.startsWith('data:'))
       out[key] = Uint8Array.from(atob(img.uri.split(',')[1]), (c) => c.charCodeAt(0))
   }
   return out
 }
+function imageToPngBytes(img: any): Uint8Array | null {
+  try {
+    if (typeof document === 'undefined') return null
+    let canvas: HTMLCanvasElement
+    if (img instanceof HTMLCanvasElement) {
+      canvas = img
+    } else {
+      const w = img.width || img.naturalWidth || 0
+      const h = img.height || img.naturalHeight || 0
+      if (!w || !h) return null
+      canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return null
+      ctx.drawImage(img, 0, 0, w, h)
+    }
+    const url = canvas.toDataURL('image/png')
+    const bin = atob(url.split(',')[1])
+    const out = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+    return out
+  } catch {
+    return null
+  }
+}
 export async function readModel(
   raw: ArrayBuffer,
   name: string,
   renderer?: T.WebGLRenderer,
 ): Promise<Model> {
+  if (/\.fbx$/i.test(name) || isFbxBuffer(raw)) {
+    const parsed = parseFbxScene(raw)
+    const gltf = {
+      scene: parsed.scene,
+      scenes: [parsed.scene],
+      animations: parsed.animations,
+      cameras: [],
+      asset: { version: '2.0', generator: 'FBXLoader' },
+      parser: undefined as any,
+      userData: {},
+    } as GLTF
+    const sources: Source[] = [],
+      nodes = new Map<T.Object3D, Uint32Array[]>()
+    const vertexSets = new Set<T.BufferAttribute | T.InterleavedBufferAttribute>()
+    const skins = new Set<T.Skeleton>()
+    let count = 0,
+      verts = 0,
+      bones = 0
+    parsed.scene.traverse((x) => {
+      if (x instanceof T.Bone) bones++
+      if (!(x instanceof T.Mesh)) return
+      const g = x.geometry,
+        n = (g.index?.count ?? g.attributes.position.count) / 3
+      if (!Number.isInteger(n) || n <= 0) return
+      if (x instanceof T.SkinnedMesh && x.skeleton) skins.add(x.skeleton)
+      const node =
+        x.parent && x.parent !== parsed.scene && x.parent.userData?.fbxMultiMaterial ? x.parent : x
+      if (!nodes.has(node)) nodes.set(node, [])
+      nodes.get(node)!.push(range(n, count))
+      sources.push({ mesh: x, node, material: x.material as T.Material, start: count, n })
+      count += n
+      if (!vertexSets.has(g.attributes.position)) {
+        vertexSets.add(g.attributes.position)
+        verts += g.attributes.position.count
+      }
+    })
+    if (count === 0) throw Error('ไม่มี Mesh ในฉากหลัก / No mesh in the default scene')
+    const parts = Array.from(nodes, ([node, ids]) =>
+      makePart(node.name || 'Part_' + (serial + 1), concat(ids)),
+    )
+    const stats = {
+      triangles: count,
+      vertices: verts,
+      objects: parts.length,
+      primitives: sources.length,
+      materials: parsed.materials.length,
+      textures: parsed.textures.length,
+      bones,
+      skins: skins.size,
+      animations: parsed.animations.length,
+      morphs: sources.reduce((s, a) => s + (a.mesh.morphTargetInfluences?.length || 0), 0),
+    }
+    return {
+      gltf,
+      name,
+      raw,
+      format: 'fbx',
+      json: { scenes: [{}], materials: parsed.materials, images: parsed.textures },
+      count,
+      sources,
+      parts,
+      stats,
+      size: raw.byteLength,
+    }
+  }
   const d = new DataView(raw)
   if (
     raw.byteLength < 24 ||
@@ -167,6 +281,7 @@ export async function readModel(
           'KHR_materials_anisotropy',
           'KHR_lights_punctual',
           'KHR_materials_dispersion',
+          ...VRM_EXTENSIONS,
         ].includes(k),
     )
   )
@@ -188,6 +303,7 @@ export async function readModel(
   const draco = new DRACOLoader(manager),
     ktx = renderer ? new KTX2Loader(manager).detectSupport(renderer) : null
   const loader = new GLTFLoader(manager).setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder)
+  for (const ext of VRM_EXTENSIONS) loader.register(() => ({ name: ext }))
   if (ktx) loader.setKTX2Loader(ktx)
   let gltf: GLTF
   try {
@@ -244,7 +360,9 @@ export async function readModel(
     animations: gltf.animations.length,
     morphs: sources.reduce((s, a) => s + (a.mesh.morphTargetInfluences?.length || 0), 0),
   }
-  return { gltf, name, raw, json, count, sources, parts, stats, size: raw.byteLength }
+  const vrm = extractVrmInfo(gltf, json)
+  const format: ModelFormat = vrm || /\.vrm$/i.test(name) || isVrmJson(json) ? 'vrm' : 'glb'
+  return { gltf, name, raw, format, vrm, json, count, sources, parts, stats, size: raw.byteLength }
 }
 export const splitModes = ['object', 'primitive', 'material', 'island', 'angle', 'bone', 'color'] as const
 export type Mode = (typeof splitModes)[number]

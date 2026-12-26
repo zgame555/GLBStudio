@@ -3,6 +3,7 @@ import { strToU8, zipSync } from 'fflate'
 import { splitSources, type Model, type Part, type Source } from './model'
 import { analyze } from './topology'
 import { exportPart } from './exporter'
+import { EXPORT_PRESETS, type ExportPresetId } from './exportPresets'
 
 export interface DownloadOptions {
   keepRig: boolean
@@ -11,6 +12,7 @@ export interface DownloadOptions {
   grip?: Vector3
   zip: boolean
   clipNames?: string[]
+  preset?: ExportPresetId
 }
 
 export function downloadFile(data: Uint8Array, filename: string): void {
@@ -37,7 +39,7 @@ function filenameBase(input: string) {
   const safe = input
     .normalize('NFC')
     .trim()
-    .replace(/\.glb$/i, '')
+    .replace(/\.(glb|fbx|vrm)$/i, '')
     .replace(/[\x00-\x1f\x7f<>:"/\\|?*\u202a-\u202e\u2066-\u2069]/g, '_')
     .replace(/^[. ]+|[. ]+$/g, '')
   let base =
@@ -129,6 +131,7 @@ export async function download(
         clips,
         name: part.name,
         parser: m.gltf.parser,
+        preset: opts.preset,
       })
       if (cancel()) return cancelled
       if (cut) result.warnings.push('พบขอบตัดเปิด / Cut edges are not capped.')
@@ -154,12 +157,20 @@ export async function download(
     }
   }
   if (cancel()) return cancelled
+  const presetSpec = EXPORT_PRESETS[opts.preset ?? 'standard']
   if (records.length && opts.zip) {
     files['manifest.json'] = strToU8(
       JSON.stringify(
         {
           version: 1,
           source: m.name,
+          preset: presetSpec.id,
+          engine: {
+            target: presetSpec.label,
+            coordinateSystem: presetSpec.coordinateSystem,
+            scaleUnit: presetSpec.scaleUnit,
+            notes: presetSpec.notes,
+          },
           transformConvention:
             'Column-major 4x4. Multiply each exported scene by toOriginal to restore its source placement.',
           parts: records,
@@ -171,9 +182,16 @@ export async function download(
     )
     // Each GLB is already a binary container. Store without an extra deflate pass
     // so large embedded textures do not stall the browser during packaging.
-    downloadFile(zipSync(files, { level: 0 }), filenameBase(m.name) + '_parts.zip')
+    downloadFile(
+      zipSync(files, { level: 0 }),
+      filenameBase(m.name) + presetSpec.fileSuffix + '_parts.zip',
+    )
   } else if (records.length) {
-    downloadFile(files[records[0].file], records[0].file)
+    const outName =
+      presetSpec.fileSuffix && !records[0].file.toLowerCase().includes(presetSpec.fileSuffix.toLowerCase())
+        ? records[0].file.replace(/\.glb$/i, presetSpec.fileSuffix + '.glb')
+        : records[0].file
+    downloadFile(files[records[0].file], outName)
   }
   return { count: records.length, warnings, errors }
 }

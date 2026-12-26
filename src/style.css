@@ -1702,3 +1702,385 @@ html[lang='ja'] .rightHead .tab {
 canvas.view:focus {
   outline: none;
 }
+
+
+/* --- 3-column pose tools, weight painting, VRM info --- */
+.posetools.three {
+  grid-template-columns: repeat(3, 1fr);
+}
+.posetools.three button {
+  font-size: 12px;
+  gap: 4px;
+  padding: 0 4px;
+}
+.weightPanel {
+  margin-top: 8px;
+}
+.weightLegend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 10px;
+  font-size: 11px;
+  color: var(--fg2);
+  font-variant-numeric: tabular-nums;
+}
+.weightBar {
+  flex: 1;
+  height: 10px;
+  border-radius: 5px;
+  border: 1px solid #ffffff20;
+  background: linear-gradient(90deg, #1c296b 0%, #1ec2e6 25%, #30db63 50%, #f7dc33 75%, #ff3333 100%);
+}
+.vrmCard {
+  display: grid;
+  gap: 4px;
+  padding: 11px 13px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: #232035;
+  border: 1px solid #483b72;
+}
+.vrmCard b {
+  color: #cab9ff;
+  font-size: 13.5px;
+}
+.vrmExprList {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+/* --- Animation Timeline Dock --- */
+.timelineDock {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  border-radius: 11px;
+  max-width: min(820px, 92vw);
+  width: max-content;
+}
+.timelineDock.expanded {
+  width: min(760px, 90vw);
+}
+.tlBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  min-height: 42px;
+  flex-wrap: wrap;
+}
+.tlBar input[type='range'] {
+  width: clamp(80px, 12vw, 190px);
+  flex: 1;
+}
+.tlClipSel select {
+  height: 30px;
+  max-width: 150px;
+  font-size: 12.5px;
+  padding: 0 26px 0 9px;
+}
+.tlSpeed select {
+  height: 30px;
+  width: 64px;
+  font-size: 12px;
+  padding: 0 22px 0 8px;
+}
+.tlTime {
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  min-width: 78px;
+  text-align: center;
+}
+.tlAction {
+  height: 30px;
+  padding: 0 9px;
+  gap: 5px;
+  font-size: 12px;
+  border-radius: 7px;
+  border: 1px solid #463a68;
+  background: #262138;
+  color: #c8b8ff;
+}
+.tlAction svg {
+  width: 14px;
+  height: 14px;
+}
+.tlAction:hover:not(:disabled) {
+  background: #382e55;
+  color: #fff;
+}
+.tlBody {
+  border-top: 1px solid var(--line);
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tlTools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tlTools .secondary {
+  height: 29px;
+  padding: 0 9px;
+  font-size: 12px;
+  gap: 5px;
+}
+.tlTools .secondary svg {
+  width: 14px;
+  height: 14px;
+}
+.tlMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--fg2);
+}
+.tlMeta input,
+.tlMeta select {
+  width: 62px;
+  height: 28px;
+  font-size: 12px;
+  padding: 0 6px;
+}
+.tlTracksWrap {
+  background: #13141c;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.tlRulerRow,
+.tlLane {
+  display: grid;
+  grid-template-columns: 132px 1fr;
+  align-items: center;
+}
+.tlRulerRow {
+  height: 26px;
+  border-bottom: 1px solid var(--line);
+  background: #181a24;
+  font-size: 11px;
+  color: var(--muted);
+}
+.tlLaneLabel {
+  padding: 0 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  text-align: left;
+  justify-content: flex-start;
+  height: 24px;
+  border-radius: 0;
+  color: var(--fg2);
+  border-right: 1px solid var(--line);
+}
+.tlRuler {
+  position: relative;
+  height: 100%;
+  cursor: ew-resize;
+}
+.tlTick {
+  position: absolute;
+  top: 5px;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.tlTick:first-child {
+  transform: translateX(4px);
+}
+.tlTick:last-of-type {
+  transform: translateX(-100%);
+}
+.tlPlayhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #ae99ff;
+  pointer-events: none;
+}
+.tlLanes {
+  max-height: 138px;
+  overflow-y: auto;
+}
+.tlLane {
+  height: 25px;
+  border-bottom: 1px solid #222430;
+}
+.tlLane.active {
+  background: #27223a;
+}
+.tlLane.active .tlLaneLabel {
+  color: #c7b6ff;
+}
+.tlLaneTrack {
+  position: relative;
+  height: 100%;
+  cursor: pointer;
+}
+.tlPlayheadLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #ae99ff70;
+  pointer-events: none;
+}
+.tlDiamond {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  padding: 0;
+  min-width: 0;
+  border-radius: 2px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: #9f86ff;
+  border: 1px solid #16171e;
+}
+.tlDiamond.cur {
+  background: #5ef2d6;
+  transform: translate(-50%, -50%) rotate(45deg) scale(1.22);
+}
+.tlEmpty {
+  padding: 14px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* --- Texture & Material Editor Modal --- */
+.modal > section.texModal {
+  width: min(920px, 95vw);
+  max-height: 92dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.texToolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  background: #13141c;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.texMatSel select {
+  height: 32px;
+  max-width: 185px;
+  font-size: 13px;
+}
+.texColor {
+  width: 32px !important;
+  height: 32px !important;
+  padding: 2px !important;
+  border-radius: 6px;
+  cursor: pointer;
+  background: #181a23;
+  border: 1px solid var(--line2);
+}
+.texInline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg2);
+  margin: 0 4px;
+}
+.texInline input[type='range'] {
+  width: 68px;
+}
+.texWorkspace {
+  display: grid;
+  grid-template-columns: 1fr 250px;
+  gap: 14px;
+  min-height: 0;
+  flex: 1;
+}
+.texStage {
+  background:
+    repeating-conic-gradient(#262834 0% 25%, #1d1f29 0% 50%) 50% / 20px 20px;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  min-height: 320px;
+  max-height: 62vh;
+  overflow: hidden;
+}
+.texCanvasWrap {
+  position: relative;
+  width: min(100%, 480px);
+  aspect-ratio: 1 / 1;
+  box-shadow: 0 8px 28px #0006;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.texCanvas,
+.texUvOverlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.texCanvas {
+  cursor: crosshair;
+  touch-action: none;
+}
+.texUvOverlay {
+  pointer-events: none;
+}
+.texSidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 62vh;
+  padding-right: 4px;
+}
+.texSlider {
+  display: grid;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--fg2);
+  margin-top: 4px;
+}
+.texSlider > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.texPbrRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--fg2);
+  margin-top: 4px;
+}
+@media (max-width: 760px) {
+  .texWorkspace {
+    grid-template-columns: 1fr;
+  }
+  .tlRulerRow,
+  .tlLane {
+    grid-template-columns: 92px 1fr;
+  }
+}
