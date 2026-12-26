@@ -2585,6 +2585,24 @@ canvas.view:focus {
   display: grid;
   gap: 8px;
 }
+.wardrobeGender {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 7px;
+  background: #101117;
+}
+.wardrobeGender button {
+  height: 26px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--fg2);
+}
+.wardrobeGender button.active {
+  background: #393055;
+  color: #cab9ff;
+}
 .wardrobePresets {
   display: grid;
   grid-template-columns: repeat(2, 1fr);

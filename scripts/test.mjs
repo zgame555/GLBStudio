@@ -44,7 +44,7 @@ for (const file of ['src/main.tsx', 'src/Pose.tsx', 'src/Timeline.tsx', 'src/Tex
 }
 for (const file of ['src/poses.ts', 'src/characterAnims.ts', 'src/equipment.ts', 'src/wardrobe.ts']) {
   const src = readFileSync(file, 'utf8')
-  const re = /labelEn:\s*(["'])((?:\\.|(?!\1)[^\\])*)\1/g
+  const re = /(?:femaleLabelEn|labelEn):\s*(["'])((?:\\.|(?!\1)[^\\])*)\1/g
   let m
   while ((m = re.exec(src))) usedKeys.add(m[2])
 }

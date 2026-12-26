@@ -1,0 +1,2051 @@
+// AAA-quality Anime Fantasy Male & Female Base + Modular Dress-Up Character Generator
+// Generates src/anime-male.glb and src/anime-female.glb with:
+// - Verified outward-facing smooth geometry & seamless shoulder/wrist/ankle/hip joints
+// - Frontal-projected 512x512 painted anime face/eyes (exact alignment, zero stretching)
+// - Rich anime hair sheets + layered locks parting cleanly above the eyes
+// - 10 baked procedural PBR PNG textures per character (skin, face, hair, fabric, leather, armor, blade)
+// - 17 modular parts: smooth neutral mannequin body + starter underwear + clothes + armor + weapons
+// Run with: node scripts/anime-aaa.mjs
+import fs from 'node:fs'
+import zlib from 'node:zlib'
+import { Matrix4, Euler, Vector3, Vector2, ShapeUtils, Color, IcosahedronGeometry } from 'three'
+
+const tau = Math.PI * 2
+const v = (p) => new Vector3(...p)
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x))
+const lerp = (a, b, t) => a + (b - a) * t
+const smooth = (a, b, x) => {
+  const t = clamp((x - a) / Math.max(1e-6, b - a), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
+// =========================================================================
+// 1. PURE-NODE PNG ENCODER
+// =========================================================================
+const CRC_TABLE = new Uint32Array(256)
+for (let n = 0; n < 256; n++) {
+  let c = n
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+  CRC_TABLE[n] = c >>> 0
+}
+function crc32(buf) {
+  let c = 0xffffffff
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4)
+  len.writeUInt32BE(data.length, 0)
+  const tag = Buffer.from(type, 'ascii')
+  const crc = Buffer.alloc(4)
+  crc.writeUInt32BE(crc32(Buffer.concat([tag, data])), 0)
+  return Buffer.concat([len, tag, data, crc])
+}
+function encodePng(width, height, rgba) {
+  const stride = width * 4
+  const raw = Buffer.alloc((stride + 1) * height)
+  for (let y = 0; y < height; y++) {
+    raw[y * (stride + 1)] = 0
+    rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride)
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = 6
+  const idat = zlib.deflateSync(raw, { level: 7 })
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', idat),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+function makeCanvas(w, h, r, g, b) {
+  const buf = Buffer.alloc(w * h * 4)
+  for (let i = 0; i < w * h; i++) {
+    buf[i * 4] = r
+    buf[i * 4 + 1] = g
+    buf[i * 4 + 2] = b
+    buf[i * 4 + 3] = 255
+  }
+  const blend = (x, y, cr, cg, cb, a) => {
+    if (x < 0 || y < 0 || x >= w || y >= h || a <= 0) return
+    const aa = clamp(a, 0, 1)
+    const idx = (y * w + x) * 4
+    buf[idx] = Math.round(lerp(buf[idx], cr, aa))
+    buf[idx + 1] = Math.round(lerp(buf[idx + 1], cg, aa))
+    buf[idx + 2] = Math.round(lerp(buf[idx + 2], cb, aa))
+  }
+  const fillEllipse = (cx, cy, rx, ry, cr, cg, cb, alpha = 1, feather = 0.12) => {
+    const x0 = Math.max(0, Math.floor(cx - rx - 2))
+    const x1 = Math.min(w - 1, Math.ceil(cx + rx + 2))
+    const y0 = Math.max(0, Math.floor(cy - ry - 2))
+    const y1 = Math.min(h - 1, Math.ceil(cy + ry + 2))
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const dx = (x - cx) / Math.max(1e-4, rx)
+        const dy = (y - cy) / Math.max(1e-4, ry)
+        const d = Math.hypot(dx, dy)
+        if (d > 1) continue
+        const edge = 1 - smooth(1 - feather, 1, d)
+        blend(x, y, cr, cg, cb, alpha * edge)
+      }
+    }
+  }
+  const strokeQuadBezier = (p0, p1, p2, widthPx, cr, cg, cb, alpha = 1) => {
+    const steps = 64
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps
+      const it = 1 - t
+      const x = it * it * p0[0] + 2 * it * t * p1[0] + t * t * p2[0]
+      const y = it * it * p0[1] + 2 * it * t * p1[1] + t * t * p2[1]
+      const taper = 0.45 + 0.55 * Math.sin(t * Math.PI)
+      fillEllipse(x, y, widthPx * taper, widthPx * taper, cr, cg, cb, alpha, 0.35)
+    }
+  }
+  return { buf, w, h, blend, fillEllipse, strokeQuadBezier }
+}
+
+const hexRgb = (hex) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255]
+const hash2 = (x, y) => {
+  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123
+  return n - Math.floor(n)
+}
+
+// =========================================================================
+// 2. PROCEDURAL AAA ANIME TEXTURES (Warm, rich PBR contrast — never washed out!)
+// =========================================================================
+function buildFaceTexture(female) {
+  const W = 512
+  const H = 512
+  // Warm sculpted anime skin tone calibrated for Three.js ACESFilmic lighting
+  const baseSkin = female ? [246, 206, 186] : [235, 190, 165]
+  const c = makeCanvas(W, H, baseSkin[0], baseSkin[1], baseSkin[2])
+
+  for (let y = 0; y < H; y++) {
+    const vn = y / H
+    for (let x = 0; x < W; x++) {
+      const un = (x / W - 0.5) * 2
+      const sideShade = smooth(0.32, 0.92, Math.abs(un)) * 0.16
+      const chinShade = smooth(0.75, 0.98, vn) * 0.13
+      const browGlow = (1 - smooth(0.0, 0.34, Math.hypot(un * 1.1, (vn - 0.34) * 1.6))) * 0.06
+      if (sideShade + chinShade > 0.001) c.blend(x, y, 194, 134, 118, sideShade + chinShade)
+      if (browGlow > 0.001) c.blend(x, y, 255, 236, 224, browGlow)
+    }
+  }
+
+  // Soft anime cheek blush
+  const blushAlpha = female ? 0.36 : 0.15
+  for (const side of [-1, 1]) {
+    const bx = W * (0.5 + side * (female ? 0.165 : 0.165))
+    const by = H * (female ? 0.662 : 0.655)
+    c.fillEllipse(bx, by, W * 0.072, H * 0.036, 236, 118, 128, blushAlpha, 0.88)
+    if (female) {
+      for (let d = -1; d <= 1; d++) {
+        const dx = bx + d * 10
+        c.strokeQuadBezier([dx - 3.5, by + 4.5], [dx, by], [dx + 3.5, by - 4.5], 1.5, 232, 102, 118, 0.34)
+      }
+    }
+  }
+
+  // Delicate nose highlight + drop shadow
+  c.fillEllipse(W * 0.5, H * 0.612, 4.5, 14, 255, 236, 224, 0.32, 0.85)
+  c.fillEllipse(W * 0.506, H * 0.658, 5.5, 3.8, 188, 122, 108, 0.44, 0.72)
+
+  // Anime mouth & soft tinted lips
+  const my = H * (female ? 0.755 : 0.75)
+  const mw = W * (female ? 0.046 : 0.054)
+  if (female) {
+    c.fillEllipse(W * 0.5, my + 4.5, mw * 0.74, 6.5, 232, 126, 136, 0.58, 0.72)
+    c.fillEllipse(W * 0.5, my + 7, mw * 0.36, 2.4, 255, 220, 224, 0.58, 0.6)
+    c.strokeQuadBezier([W * 0.5 - mw, my - 1], [W * 0.5, my + 5], [W * 0.5 + mw, my - 1], 2.0, 142, 64, 70, 0.85)
+  } else {
+    c.fillEllipse(W * 0.5, my + 5, mw * 0.62, 4.5, 198, 128, 114, 0.36, 0.75)
+    c.strokeQuadBezier([W * 0.5 - mw, my + 1], [W * 0.5, my + 4], [W * 0.5 + mw, my], 2.1, 126, 70, 62, 0.85)
+  }
+
+  // HIGH-CRAFT MULTI-TONE ANIME EYES (aligned exactly to frontal UV projection!)
+  const eyeY = H * (female ? 0.555 : 0.545)
+  const eyeOffsetX = W * (female ? 0.125 : 0.124)
+  const eyeRx = W * (female ? 0.068 : 0.062)
+  const eyeRy = H * (female ? 0.066 : 0.048)
+
+  const irisTop = female ? [68, 42, 144] : [18, 52, 136]
+  const irisMid = female ? [142, 92, 228] : [38, 132, 236]
+  const irisBot = female ? [246, 182, 242] : [116, 230, 255]
+  const browColor = female ? [96, 74, 152] : [34, 46, 94]
+  const lashColor = female ? [30, 20, 54] : [20, 24, 48]
+
+  for (const side of [-1, 1]) {
+    const ex = W * 0.5 + side * eyeOffsetX
+    c.fillEllipse(ex, eyeY - eyeRy * 0.78, eyeRx * 1.05, eyeRy * 0.38, 194, 142, 138, 0.36, 0.8)
+    c.fillEllipse(ex, eyeY, eyeRx, eyeRy, 252, 252, 255, 1, 0.16)
+    c.fillEllipse(ex, eyeY - eyeRy * 0.36, eyeRx * 0.96, eyeRy * 0.45, 202, 208, 232, 0.55, 0.7)
+
+    const irx = eyeRx * (female ? 0.66 : 0.62)
+    const iry = eyeRy * (female ? 0.85 : 0.86)
+    for (let y = Math.floor(eyeY - iry - 2); y <= Math.ceil(eyeY + iry + 2); y++) {
+      for (let x = Math.floor(ex - irx - 2); x <= Math.ceil(ex + irx + 2); x++) {
+        const dx = (x - ex) / irx
+        const dy = (y - eyeY) / iry
+        const r = Math.hypot(dx, dy)
+        if (r > 1) continue
+        if (Math.hypot((x - ex) / eyeRx, (y - eyeY) / eyeRy) > 0.98) continue
+        const edge = 1 - smooth(0.86, 1.0, r)
+        const vNorm = clamp(dy * 0.5 + 0.5, 0, 1)
+        const angle = Math.atan2(dy, dx)
+        const ray = 0.5 + 0.5 * Math.sin(angle * 18 + side)
+        let cr, cg, cb
+        if (vNorm < 0.52) {
+          const t = vNorm / 0.52
+          cr = lerp(irisTop[0], irisMid[0], t)
+          cg = lerp(irisTop[1], irisMid[1], t)
+          cb = lerp(irisTop[2], irisMid[2], t)
+        } else {
+          const t = (vNorm - 0.52) / 0.48
+          cr = lerp(irisMid[0], irisBot[0], t * t)
+          cg = lerp(irisMid[1], irisBot[1], t * t)
+          cb = lerp(irisMid[2], irisBot[2], t * t)
+        }
+        const sheen = smooth(0.32, 0.78, vNorm) * ray * 0.24
+        cr = clamp(cr + sheen * 85, 0, 255)
+        cg = clamp(cg + sheen * 85, 0, 255)
+        cb = clamp(cb + sheen * 95, 0, 255)
+        const limbal = smooth(0.76, 0.96, r) * 0.65
+        cr = lerp(cr, lashColor[0], limbal)
+        cg = lerp(cg, lashColor[1], limbal)
+        cb = lerp(cb, lashColor[2], limbal)
+        c.blend(x, y, cr, cg, cb, edge)
+      }
+    }
+
+    c.fillEllipse(ex, eyeY + eyeRy * 0.04, irx * 0.44, iry * 0.46, lashColor[0], lashColor[1], lashColor[2], 0.96, 0.22)
+    c.fillEllipse(ex, eyeY + iry * 0.44, irx * 0.52, iry * 0.22, irisBot[0], irisBot[1], irisBot[2], 0.74, 0.75)
+
+    // Unified directional catchlights
+    c.fillEllipse(ex - irx * 0.34, eyeY - iry * 0.34, irx * 0.27, iry * 0.23, 255, 255, 255, 0.98, 0.25)
+    c.fillEllipse(ex + irx * 0.35, eyeY + iry * 0.28, irx * 0.14, iry * 0.13, 255, 255, 255, 0.92, 0.25)
+    c.fillEllipse(ex + irx * 0.14, eyeY - iry * 0.5, irx * 0.1, iry * 0.08, 255, 255, 255, 0.78, 0.3)
+
+    // Upper eyelash arch + outer sweep
+    c.strokeQuadBezier(
+      [ex - side * eyeRx * 1.0, eyeY + eyeRy * 0.1],
+      [ex + side * eyeRx * 0.04, eyeY - eyeRy * 1.22],
+      [ex + side * eyeRx * 1.12, eyeY - eyeRy * (female ? 0.1 : 0.02)],
+      female ? 5.8 : 4.8,
+      lashColor[0],
+      lashColor[1],
+      lashColor[2],
+      1,
+    )
+    if (female) {
+      c.strokeQuadBezier(
+        [ex + side * eyeRx * 0.88, eyeY - eyeRy * 0.34],
+        [ex + side * eyeRx * 1.14, eyeY - eyeRy * 0.16],
+        [ex + side * eyeRx * 1.28, eyeY - eyeRy * 0.34],
+        2.8,
+        lashColor[0],
+        lashColor[1],
+        lashColor[2],
+        0.95,
+      )
+      c.strokeQuadBezier(
+        [ex - side * eyeRx * 0.45, eyeY + eyeRy * 0.96],
+        [ex + side * eyeRx * 0.08, eyeY + eyeRy * 1.04],
+        [ex + side * eyeRx * 0.72, eyeY + eyeRy * 0.86],
+        1.7,
+        lashColor[0],
+        lashColor[1],
+        lashColor[2],
+        0.58,
+      )
+    }
+
+    // Eyelid crease
+    c.strokeQuadBezier(
+      [ex - side * eyeRx * 0.72, eyeY - eyeRy * 1.05],
+      [ex, eyeY - eyeRy * 1.46],
+      [ex + side * eyeRx * 0.82, eyeY - eyeRy * 1.05],
+      1.4,
+      152,
+      104,
+      98,
+      0.58,
+    )
+
+    // Eyebrows
+    const browY = eyeY - eyeRy * (female ? 1.62 : 1.7)
+    c.strokeQuadBezier(
+      [ex - side * eyeRx * 0.92, browY + (female ? 4 : 6)],
+      [ex, browY - (female ? 6 : 3)],
+      [ex + side * eyeRx * 1.02, browY + (female ? 2 : -2)],
+      female ? 3.2 : 4.6,
+      browColor[0],
+      browColor[1],
+      browColor[2],
+      0.92,
+    )
+  }
+
+  return encodePng(W, H, c.buf)
+}
+
+function buildSkinTexture(female) {
+  const W = 256
+  const H = 256
+  const base = female ? [246, 206, 186] : [235, 190, 165]
+  const warm = female ? [226, 168, 152] : [206, 148, 126]
+  const c = makeCanvas(W, H, base[0], base[1], base[2])
+  for (let y = 0; y < H; y++) {
+    const vn = y / H
+    const ao = Math.sin(vn * Math.PI * 3) * 0.045 + smooth(0.84, 1, vn) * 0.08
+    for (let x = 0; x < W; x++) {
+      const n = (hash2(x * 0.25, y * 0.25) - 0.5) * 0.018
+      c.blend(x, y, warm[0], warm[1], warm[2], clamp(0.14 + ao + n, 0, 0.36))
+    }
+  }
+  return encodePng(W, H, c.buf)
+}
+
+function buildHairTexture(female) {
+  const W = 256
+  const H = 256
+  const rootCol = female ? [90, 72, 150] : [24, 34, 80]
+  const midCol = female ? [168, 138, 228] : [50, 78, 164]
+  const tipCol = female ? [238, 204, 248] : [108, 158, 246]
+  const haloCol = female ? [255, 244, 255] : [188, 220, 255]
+  const c = makeCanvas(W, H, midCol[0], midCol[1], midCol[2])
+  for (let y = 0; y < H; y++) {
+    const vn = y / H
+    for (let x = 0; x < W; x++) {
+      const un = x / W
+      const strand =
+        Math.sin(un * tau * 12 + Math.sin(vn * 4) * 0.4) * 0.35 +
+        Math.sin(un * tau * 31 + Math.cos(vn * 5) * 0.3) * 0.25 +
+        (hash2(Math.floor(x / 2), 0) - 0.5) * 0.2 +
+        0.5
+      let cr, cg, cb
+      if (vn < 0.5) {
+        const t = vn / 0.5
+        cr = lerp(rootCol[0], midCol[0], t)
+        cg = lerp(rootCol[1], midCol[1], t)
+        cb = lerp(rootCol[2], midCol[2], t)
+      } else {
+        const t = (vn - 0.5) / 0.5
+        cr = lerp(midCol[0], tipCol[0], t)
+        cg = lerp(midCol[1], tipCol[1], t)
+        cb = lerp(midCol[2], tipCol[2], t)
+      }
+      const strandMod = (strand - 0.5) * 24
+      const idx = (y * W + x) * 4
+      c.buf[idx] = Math.round(clamp(cr + strandMod, 0, 255))
+      c.buf[idx + 1] = Math.round(clamp(cg + strandMod, 0, 255))
+      c.buf[idx + 2] = Math.round(clamp(cb + strandMod, 0, 255))
+      const zig = Math.sin(un * tau * 7) * 0.02 + Math.cos(un * tau * 15) * 0.01
+      const halo = 1 - smooth(0.015, 0.085, Math.abs(vn - (0.34 + zig)))
+      if (halo > 0.01) c.blend(x, y, haloCol[0], haloCol[1], haloCol[2], halo * (0.34 + 0.3 * strand))
+    }
+  }
+  return encodePng(W, H, c.buf)
+}
+
+function buildFabricTexture(hexBase, hexShade, hexTrim, withHemTrim = true) {
+  const W = 256
+  const H = 256
+  const base = hexRgb(hexBase)
+  const shade = hexRgb(hexShade)
+  const trim = hexRgb(hexTrim)
+  const c = makeCanvas(W, H, base[0], base[1], base[2])
+  for (let y = 0; y < H; y++) {
+    const vn = y / H
+    for (let x = 0; x < W; x++) {
+      const weave = ((x & 3) === 0 || (y & 3) === 0 ? 0.06 : 0) + (hash2(x, y) - 0.5) * 0.04
+      const pleat = Math.sin((x / W) * tau * 12) * 0.05 + smooth(0.65, 1, vn) * 0.14
+      c.blend(x, y, shade[0], shade[1], shade[2], clamp(weave + pleat, 0, 0.42))
+      if (withHemTrim && vn > 0.84 && vn < 0.94) {
+        const border = vn < 0.86 || vn > 0.92
+        const motif = Math.abs(Math.sin((x / W) * tau * 16)) > 0.68 && vn > 0.87 && vn < 0.91
+        if (border || motif) c.blend(x, y, trim[0], trim[1], trim[2], 0.9)
+      }
+    }
+  }
+  return encodePng(W, H, c.buf)
+}
+
+function buildLeatherTexture(hexBase, hexDark, hexStitch = 0xd9b06c) {
+  const W = 256
+  const H = 256
+  const base = hexRgb(hexBase)
+  const dark = hexRgb(hexDark)
+  const stitch = hexRgb(hexStitch)
+  const c = makeCanvas(W, H, base[0], base[1], base[2])
+  for (let y = 0; y < H; y++) {
+    const vn = y / H
+    for (let x = 0; x < W; x++) {
+      const grain = hash2(Math.floor(x / 2), Math.floor(y / 2)) * 0.18
+      const bandShade = smooth(0.75, 1, vn) * 0.22
+      c.blend(x, y, dark[0], dark[1], dark[2], clamp(grain + bandShade, 0, 0.5))
+      if ((y === 14 || y === H - 15) && x % 8 < 4) c.blend(x, y, stitch[0], stitch[1], stitch[2], 0.85)
+    }
+  }
+  return encodePng(W, H, c.buf)
+}
+
+function buildArmorTexture(hexBase, hexTrim, hexRune) {
+  const W = 256
+  const H = 256
+  const base = hexRgb(hexBase)
+  const trim = hexRgb(hexTrim)
+  const rune = hexRgb(hexRune)
+  const c = makeCanvas(W, H, base[0], base[1], base[2])
+  for (let y = 0; y < H; y++) {
+    const vn = y / H
+    for (let x = 0; x < W; x++) {
+      const brush = (hash2(x * 0.08, y * 1.4) - 0.5) * 0.1
+      const sheen = Math.pow(0.5 + 0.5 * Math.sin((x / W) * tau * 2), 3) * 0.16
+      if (brush > 0) c.blend(x, y, 255, 255, 255, brush)
+      else c.blend(x, y, 60, 72, 102, -brush)
+      c.blend(x, y, 255, 255, 255, sheen)
+      if (vn < 0.09 || vn > 0.91) c.blend(x, y, trim[0], trim[1], trim[2], 0.88)
+      const dx = (((x / W) * 12) % 1) - 0.5
+      const dy = (vn - 0.5) * 8
+      if (Math.abs(Math.abs(dx) + Math.abs(dy) - 0.36) < 0.045) c.blend(x, y, rune[0], rune[1], rune[2], 0.72)
+    }
+  }
+  return encodePng(W, H, c.buf)
+}
+
+// =========================================================================
+// 3. CHARACTER BUILDER
+// =========================================================================
+function generateCharacter(gender) {
+  const female = gender === 'female'
+  const geom = new Map()
+  const mats = []
+  const images = []
+  const textures = []
+
+  function addTexture(pngBytes, name) {
+    const imgIdx = images.push({ name, bytes: pngBytes }) - 1
+    return textures.push({ source: imgIdx, sampler: 0 }) - 1
+  }
+
+  function material(name, hex, metallicFactor = 0.04, roughnessFactor = 0.65, opts = {}) {
+    const pbrMetallicRoughness = {
+      baseColorFactor: opts.tex !== undefined ? [1, 1, 1, 1] : [...new Color(hex).toArray(), 1],
+      metallicFactor,
+      roughnessFactor,
+    }
+    if (opts.tex !== undefined) pbrMetallicRoughness.baseColorTexture = { index: opts.tex }
+    const m = { name, pbrMetallicRoughness }
+    if (opts.emissive) m.emissiveFactor = opts.emissive
+    if (opts.doubleSided) m.doubleSided = true
+    return mats.push(m) - 1
+  }
+
+  const texFace = addTexture(buildFaceTexture(female), female ? 'face_female.png' : 'face_male.png')
+  const texSkin = addTexture(buildSkinTexture(female), female ? 'skin_female.png' : 'skin_male.png')
+  const texHair = addTexture(buildHairTexture(female), female ? 'hair_female.png' : 'hair_male.png')
+  const texUndie = addTexture(
+    buildFabricTexture(
+      female ? 0xf5effc : 0xeef3fb,
+      female ? 0xd2bfe8 : 0xc3d0e6,
+      female ? 0x8e6cd8 : 0x2d4888,
+      true,
+    ),
+    'underwear.png',
+  )
+  const texTunic = addTexture(
+    buildFabricTexture(
+      female ? 0xf8f2fe : 0xe9eef8,
+      female ? 0xd4c0e8 : 0xc1cee4,
+      female ? 0xe8b86b : 0xdcb056,
+      true,
+    ),
+    'tunic.png',
+  )
+  const texLower = addTexture(
+    buildFabricTexture(
+      female ? 0x3b2d5e : 0x2a3248,
+      female ? 0x22193c : 0x1b2030,
+      female ? 0xf2c678 : 0x8ea7cc,
+      female,
+    ),
+    'lower_cloth.png',
+  )
+  const texCape = addTexture(
+    buildFabricTexture(
+      female ? 0x6b275c : 0x8e2038,
+      female ? 0x42153a : 0x5c1122,
+      0xf5c869,
+      true,
+    ),
+    'cloak.png',
+  )
+  const texLeather = addTexture(
+    buildLeatherTexture(female ? 0x5c3743 : 0x6d452a, female ? 0x361e26 : 0x3d2415),
+    'leather.png',
+  )
+  const texArmor = addTexture(
+    buildArmorTexture(
+      female ? 0xeef1fa : 0xdce7f6,
+      female ? 0xf2b591 : 0xf4c052,
+      female ? 0x9e78ff : 0x48dcff,
+    ),
+    'armor_plate.png',
+  )
+  const texBlade = addTexture(
+    buildArmorTexture(0xeaf2fc, 0xf6c45a, female ? 0xd48cff : 0x4ef2ff),
+    'blade.png',
+  )
+
+  const faceMat = material('Anime Face', 0xffffff, 0.02, 0.66, { tex: texFace })
+  const skinMat = material('Anime Skin', 0xffffff, 0.02, 0.68, { tex: texSkin })
+  const hairMat = material('Anime Hair', 0xffffff, 0.08, 0.44, { tex: texHair, doubleSided: true })
+  const hairRibbon = female ? material('Hair Ribbon', 0xd86aa8, 0.08, 0.55) : -1
+  const undieMat = material('Starter Innerwear', 0xffffff, 0.03, 0.78, { tex: texUndie, doubleSided: true })
+  const undieTrim = material('Innerwear Trim', female ? 0x8f6cd8 : 0x2e4578, 0.06, 0.65)
+  const tunicMat = material('Fantasy Tunic', 0xffffff, 0.04, 0.74, { tex: texTunic, doubleSided: true })
+  const tunicAccent = material('Tunic Accent', female ? 0x6f4ea8 : 0x254988, 0.08, 0.64, { doubleSided: true })
+  const lowerMat = material(female ? 'Pleated Skirt' : 'Adventurer Trousers', 0xffffff, 0.05, 0.76, {
+    tex: texLower,
+    doubleSided: true,
+  })
+  const leatherMat = material('Adventurer Leather', 0xffffff, 0.1, 0.64, { tex: texLeather })
+  const leatherDark = material('Dark Leather', female ? 0x2e1a24 : 0x2f1e15, 0.1, 0.68)
+  const capeMat = material('Royal Cloak', 0xffffff, 0.05, 0.72, { tex: texCape, doubleSided: true })
+  const armorMat = material('Mithril Armor', 0xffffff, 0.68, 0.28, { tex: texArmor })
+  const goldMat = material(female ? 'Rose Gold' : 'Fantasy Gold', female ? 0xf2b591 : 0xf5be4f, 0.72, 0.28)
+  const bronzeMat = material('Trim Bronze', female ? 0xb8745e : 0xb57224, 0.62, 0.36)
+  const bladeMat = material('Runeblade Steel', 0xffffff, 0.76, 0.22, { tex: texBlade })
+  const manaGem = material('Mana Crystal', female ? 0xd28cff : 0x4ef2ff, 0.14, 0.18, {
+    emissive: female ? [0.48, 0.24, 0.96] : [0.12, 0.8, 1.0],
+  })
+  const arcaneOrb = material('Arcane Orb', female ? 0x70f0ff : 0xb072ff, 0.1, 0.16, {
+    emissive: female ? [0.18, 0.76, 0.98] : [0.46, 0.2, 0.96],
+  })
+  const staffWood = material('Elder Wood', female ? 0xebd7ea : 0x5d3b22, female ? 0.35 : 0.06, female ? 0.38 : 0.68)
+
+  let active
+  let frame = new Matrix4()
+
+  function part(name) {
+    if (!geom.has(name)) geom.set(name, new Map())
+    active = geom.get(name)
+  }
+  function place(t, r, fn, scale = [1, 1, 1]) {
+    const old = frame
+    frame = old.clone().multiply(
+      new Matrix4()
+        .makeRotationFromEuler(new Euler(...r))
+        .scale(v(scale))
+        .setPosition(v(t)),
+    )
+    fn()
+    frame = old
+  }
+  function sides(fn) {
+    for (const s of [1, -1]) {
+      place([0, 0, 0], [0, 0, 0], () => fn(s < 0 ? 'R' : 'L', s), [s, 1, 1])
+    }
+  }
+  function bucket(m) {
+    if (!active.has(m)) active.set(m, { p: [], n: [], uv: [] })
+    return active.get(m)
+  }
+  const autoUv = (pt) => [Math.atan2(pt.x, pt.z) / tau + 0.5, clamp(1 - pt.y / (female ? 1.66 : 1.8), 0, 1)]
+
+  function tri(m, ...points) {
+    const [a, b, c] = points.map((p) => v(p).applyMatrix4(frame))
+    const n = b.clone().sub(a).cross(c.clone().sub(a))
+    if (n.lengthSq() < 1e-18) return
+    const flipped = frame.determinant() < 0
+    if (flipped) n.negate()
+    n.normalize()
+    const bkt = bucket(m)
+    const ord = flipped ? [a, c, b] : [a, b, c]
+    for (const pt of ord) {
+      bkt.p.push(pt.x, pt.y, pt.z)
+      bkt.n.push(n.x, n.y, n.z)
+      bkt.uv.push(...autoUv(pt))
+    }
+  }
+  function quad(m, a, b, c, d) {
+    tri(m, a, b, c)
+    tri(m, c, d, a)
+  }
+  function smoothTri(m, pts, norms, uvs) {
+    const flipped = frame.determinant() < 0
+    const worldPts = pts.map((p) => v(p).applyMatrix4(frame))
+    const e1 = worldPts[1].clone().sub(worldPts[0])
+    const e2 = worldPts[2].clone().sub(worldPts[0])
+    if (e1.cross(e2).lengthSq() < 1e-18) return
+    const origin = v([0, 0, 0]).applyMatrix4(frame)
+    const worldNorms = norms.map((n) => v(n).applyMatrix4(frame).sub(origin).normalize())
+    const bkt = bucket(m)
+    const idx = flipped ? [0, 2, 1] : [0, 1, 2]
+    for (const k of idx) {
+      const pt = worldPts[k]
+      const nn = worldNorms[k]
+      bkt.p.push(pt.x, pt.y, pt.z)
+      bkt.n.push(nn.x, nn.y, nn.z)
+      bkt.uv.push(uvs[k][0], uvs[k][1])
+    }
+  }
+
+  // Helper: emit a smooth quad guaranteed to face outward away from `outRef`!
+  function outwardQuad(m, p00, p10, p11, p01, n00, n10, n11, n01, uv00, uv10, uv11, uv01, outDir) {
+    const fn = v(p10).sub(v(p00)).cross(v(p11).sub(v(p00)))
+    if (fn.dot(outDir) >= 0) {
+      smoothTri(m, [p00, p10, p11], [n00, n10, n11], [uv00, uv10, uv11])
+      smoothTri(m, [p00, p11, p01], [n00, n11, n01], [uv00, uv11, uv01])
+    } else {
+      smoothTri(m, [p00, p11, p10], [n00, n11, n10], [uv00, uv11, uv10])
+      smoothTri(m, [p00, p01, p11], [n00, n01, n11], [uv00, uv01, uv11])
+    }
+  }
+
+  function sculptLathe(m, sections, segs = 28, opts = {}) {
+    const { capBottom = true, capTop = true, uvFn = null } = opts
+    const rings = sections.map((sec) => {
+      const {
+        y,
+        rx,
+        rz = rx,
+        cx = 0,
+        cz = 0,
+        pinchFront = 0,
+        pinchBack = 0,
+        bust = 0,
+        pec = 0,
+        spineDip = 0,
+        pleatAmp = 0,
+        pleatFreq = 16,
+      } = sec
+      return Array.from({ length: segs }, (_, i) => {
+        const a = (i / segs) * tau
+        const sa = Math.sin(a)
+        const ca = Math.cos(a)
+        let x = cx + sa * rx
+        let z = cz + ca * rz
+        if (ca > 0 && pinchFront) x *= 1 - pinchFront * ca * ca
+        if (ca < 0 && pinchBack) x *= 1 - pinchBack * ca * ca
+        if (bust && ca > 0.15) {
+          const lobe = Math.exp(-Math.pow((Math.abs(sa) - 0.44) / 0.34, 2))
+          const front = Math.pow(ca, 1.35)
+          z += bust * lobe * front
+          const valley = Math.exp(-Math.pow(sa / 0.14, 2)) * front
+          z -= bust * 0.24 * valley
+        }
+        if (pec && ca > 0.2) {
+          const slab = Math.exp(-Math.pow((Math.abs(sa) - 0.5) / 0.36, 2))
+          const front = Math.pow(ca, 1.2)
+          z += pec * slab * front
+          const stern = Math.exp(-Math.pow(sa / 0.11, 2)) * front
+          z -= pec * 0.3 * stern
+        }
+        if (spineDip && ca < -0.5) {
+          const backCenter = Math.exp(-Math.pow(sa / 0.2, 2)) * Math.pow(-ca, 1.5)
+          z += spineDip * backCenter
+        }
+        if (pleatAmp) {
+          const rMod = 1 + pleatAmp * Math.sin(a * pleatFreq)
+          x = cx + (x - cx) * rMod
+          z = cz + (z - cz) * rMod
+        }
+        return [x, y, z]
+      })
+    })
+
+    const rows = rings.length
+    const centers = sections.map((sec) => new Vector3(sec.cx ?? 0, sec.y, sec.cz ?? 0))
+    const normals = Array.from({ length: rows }, () =>
+      Array.from({ length: segs }, () => new Vector3()),
+    )
+    for (let r = 0; r < rows - 1; r++) {
+      for (let i = 0; i < segs; i++) {
+        const j = (i + 1) % segs
+        const p00 = v(rings[r][i])
+        const p10 = v(rings[r][j])
+        const p11 = v(rings[r + 1][j])
+        const p01 = v(rings[r + 1][i])
+        const out = p00.clone().add(p10).add(p11).add(p01).multiplyScalar(0.25).sub(centers[r].clone().lerp(centers[r + 1], 0.5))
+        const n1 = p10.clone().sub(p00).cross(p11.clone().sub(p00))
+        if (n1.dot(out) < 0) n1.negate()
+        const n2 = p11.clone().sub(p00).cross(p01.clone().sub(p00))
+        if (n2.dot(out) < 0) n2.negate()
+        if (n1.lengthSq() > 1e-18) {
+          n1.normalize()
+          normals[r][i].add(n1)
+          normals[r][j].add(n1)
+          normals[r + 1][j].add(n1)
+        }
+        if (n2.lengthSq() > 1e-18) {
+          n2.normalize()
+          normals[r][i].add(n2)
+          normals[r + 1][j].add(n2)
+          normals[r + 1][i].add(n2)
+        }
+      }
+    }
+    for (let r = 0; r < rows; r++) {
+      for (let i = 0; i < segs; i++) {
+        if (normals[r][i].lengthSq() < 1e-12) normals[r][i].copy(v(rings[r][i]).sub(centers[r])).normalize()
+        else normals[r][i].normalize()
+      }
+    }
+
+    const getUv = (pt, i, r) => (uvFn ? uvFn(pt, i, r, segs, rows) : [i / segs, 1 - r / Math.max(1, rows - 1)])
+
+    for (let r = 0; r < rows - 1; r++) {
+      const mat = Array.isArray(m) ? m[Math.min(r, m.length - 1)] : m
+      const midC = centers[r].clone().lerp(centers[r + 1], 0.5)
+      for (let i = 0; i < segs; i++) {
+        const j = (i + 1) % segs
+        const p00 = rings[r][i]
+        const p10 = rings[r][j]
+        const p11 = rings[r + 1][j]
+        const p01 = rings[r + 1][i]
+        const out = v(p00).add(v(p10)).add(v(p11)).add(v(p01)).multiplyScalar(0.25).sub(midC)
+        outwardQuad(
+          mat,
+          p00,
+          p10,
+          p11,
+          p01,
+          normals[r][i].toArray(),
+          normals[r][j].toArray(),
+          normals[r + 1][j].toArray(),
+          normals[r + 1][i].toArray(),
+          getUv(p00, i, r),
+          getUv(p10, i + 1, r),
+          getUv(p11, i + 1, r + 1),
+          getUv(p01, i, r + 1),
+          out,
+        )
+      }
+    }
+
+    const cap = (ring, mat, outNorm, rIdx) => {
+      const c = ring.reduce((acc, pt) => acc.add(v(pt)), new Vector3()).divideScalar(ring.length)
+      const uvC = getUv(c.toArray(), 0, rIdx)
+      const cn = outNorm.toArray()
+      for (let i = 0; i < segs; i++) {
+        const j = (i + 1) % segs
+        const a = v(ring[i])
+        const b = v(ring[j])
+        const triN = b.clone().sub(a).cross(c.clone().sub(a))
+        const pts = triN.dot(outNorm) >= 0 ? [ring[i], ring[j], c.toArray()] : [ring[j], ring[i], c.toArray()]
+        smoothTri(mat, pts, [cn, cn, cn], [uvC, uvC, uvC])
+      }
+    }
+    if (capBottom && rings.length) cap(rings[0], Array.isArray(m) ? m[0] : m, new Vector3(0, -1, 0), 0)
+    if (capTop && rings.length) cap(rings.at(-1), Array.isArray(m) ? m.at(-1) : m, new Vector3(0, 1, 0), rows - 1)
+  }
+
+  /**
+   * GUARANTEED OUTWARD-FACING smooth tube along any 3D curve!
+   * Verifies face winding & vertex normals against radial outward direction on every quad & cap.
+   */
+  function smoothTube(m, nodes, segs = 18, capStart = true, capEnd = true) {
+    const rings = []
+    let prevSide = new Vector3(1, 0, 0)
+    for (let k = 0; k < nodes.length; k++) {
+      const cur = v(nodes[k].p)
+      const tan =
+        k === 0
+          ? v(nodes[1].p).sub(cur).normalize()
+          : k === nodes.length - 1
+            ? cur.clone().sub(v(nodes[k - 1].p)).normalize()
+            : v(nodes[k + 1].p).sub(v(nodes[k - 1].p)).normalize()
+      let side = prevSide.clone().addScaledVector(tan, -prevSide.dot(tan))
+      if (side.lengthSq() < 1e-6) {
+        const fb = Math.abs(tan.x) < 0.8 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1)
+        side = fb.clone().cross(tan)
+      }
+      side.normalize()
+      prevSide = side
+      const fwd = tan.clone().cross(side).normalize()
+      const rx = nodes[k].rx
+      const rz = nodes[k].rz ?? rx
+      const ring = Array.from({ length: segs }, (_, i) => {
+        const a = (i / segs) * tau
+        return cur
+          .clone()
+          .addScaledVector(side, Math.cos(a) * rx)
+          .addScaledVector(fwd, Math.sin(a) * rz)
+          .toArray()
+      })
+      rings.push({ ring, center: cur, tan })
+    }
+
+    const rows = rings.length
+    const normals = Array.from({ length: rows }, () =>
+      Array.from({ length: segs }, () => new Vector3()),
+    )
+    for (let r = 0; r < rows - 1; r++) {
+      const midC = rings[r].center.clone().lerp(rings[r + 1].center, 0.5)
+      for (let i = 0; i < segs; i++) {
+        const j = (i + 1) % segs
+        const p00 = v(rings[r].ring[i])
+        const p10 = v(rings[r].ring[j])
+        const p11 = v(rings[r + 1].ring[j])
+        const p01 = v(rings[r + 1].ring[i])
+        const out = p00.clone().add(p10).add(p11).add(p01).multiplyScalar(0.25).sub(midC)
+        const n1 = p10.clone().sub(p00).cross(p11.clone().sub(p00))
+        if (n1.dot(out) < 0) n1.negate()
+        const n2 = p11.clone().sub(p00).cross(p01.clone().sub(p00))
+        if (n2.dot(out) < 0) n2.negate()
+        if (n1.lengthSq() > 1e-18) {
+          n1.normalize()
+          normals[r][i].add(n1)
+          normals[r][j].add(n1)
+          normals[r + 1][j].add(n1)
+        }
+        if (n2.lengthSq() > 1e-18) {
+          n2.normalize()
+          normals[r][i].add(n2)
+          normals[r + 1][j].add(n2)
+          normals[r + 1][i].add(n2)
+        }
+      }
+    }
+    for (let r = 0; r < rows; r++) {
+      for (let i = 0; i < segs; i++) {
+        const radial = v(rings[r].ring[i]).sub(rings[r].center)
+        if (normals[r][i].lengthSq() < 1e-12) normals[r][i].copy(radial).normalize()
+        else {
+          if (normals[r][i].dot(radial) < 0) normals[r][i].negate()
+          normals[r][i].normalize()
+        }
+      }
+    }
+
+    for (let r = 0; r < rows - 1; r++) {
+      const mat = Array.isArray(m) ? m[Math.min(r, m.length - 1)] : m
+      const v0 = r / Math.max(1, rows - 1)
+      const v1 = (r + 1) / Math.max(1, rows - 1)
+      const midC = rings[r].center.clone().lerp(rings[r + 1].center, 0.5)
+      for (let i = 0; i < segs; i++) {
+        const j = (i + 1) % segs
+        const u0 = i / segs
+        const u1 = (i + 1) / segs
+        const p00 = rings[r].ring[i]
+        const p10 = rings[r].ring[j]
+        const p11 = rings[r + 1].ring[j]
+        const p01 = rings[r + 1].ring[i]
+        const out = v(p00).add(v(p10)).add(v(p11)).add(v(p01)).multiplyScalar(0.25).sub(midC)
+        outwardQuad(
+          mat,
+          p00,
+          p10,
+          p11,
+          p01,
+          normals[r][i].toArray(),
+          normals[r][j].toArray(),
+          normals[r + 1][j].toArray(),
+          normals[r + 1][i].toArray(),
+          [u0, v0],
+          [u1, v0],
+          [u1, v1],
+          [u0, v1],
+          out,
+        )
+      }
+    }
+
+    const capTube = (ringObj, mat, outNorm, vv) => {
+      const c = ringObj.center
+      const cn = outNorm.toArray()
+      for (let i = 0; i < segs; i++) {
+        const j = (i + 1) % segs
+        const a = v(ringObj.ring[i])
+        const b = v(ringObj.ring[j])
+        const triN = b.clone().sub(a).cross(c.clone().sub(a))
+        const pts = triN.dot(outNorm) >= 0 ? [ringObj.ring[i], ringObj.ring[j], c.toArray()] : [ringObj.ring[j], ringObj.ring[i], c.toArray()]
+        smoothTri(mat, pts, [cn, cn, cn], [[0.5, vv], [0.5, vv], [0.5, vv]])
+      }
+    }
+    if (capStart) capTube(rings[0], Array.isArray(m) ? m[0] : m, rings[0].tan.clone().negate(), 0)
+    if (capEnd) capTube(rings.at(-1), Array.isArray(m) ? m.at(-1) : m, rings.at(-1).tan.clone(), 1)
+  }
+
+  function smoothOrb(m, x, y, z, rx, ry = rx, rz = rx, detail = 2) {
+    const geo = new IcosahedronGeometry(1, detail)
+    const p = geo.attributes.position.array
+    for (let i = 0; i < p.length; i += 9) {
+      const pts = []
+      const norms = []
+      const uvs = []
+      for (const k of [0, 3, 6]) {
+        const nx = p[i + k]
+        const ny = p[i + k + 1]
+        const nz = p[i + k + 2]
+        pts.push([x + nx * rx, y + ny * ry, z + nz * rz])
+        norms.push(new Vector3(nx / Math.max(1e-4, rx), ny / Math.max(1e-4, ry), nz / Math.max(1e-4, rz)).normalize().toArray())
+        uvs.push([Math.atan2(nx, nz) / tau + 0.5, 0.5 - ny * 0.5])
+      }
+      smoothTri(m, pts, norms, uvs)
+    }
+    geo.dispose()
+  }
+
+  function panel(m, xy, z, depth = 0.014, edge = m, peak = null) {
+    const poly = xy.map(([x, y]) => new Vector2(x, y))
+    if (ShapeUtils.isClockWise(poly)) poly.reverse()
+    const front = poly.map(({ x, y }) => [x, y, typeof z === 'function' ? z(x, y) : z])
+    const back = front.map(([x, y, q]) => [x, y, q - depth])
+    const faces = ShapeUtils.triangulateShape(poly, [])
+    for (const [i, j, k] of faces) {
+      if (!peak) tri(m, front[i], front[j], front[k])
+      if (depth) tri(edge, back[k], back[j], back[i])
+    }
+    front.forEach((p, i) => {
+      const j = (i + 1) % front.length
+      if (depth) quad(edge, p, back[i], back[j], front[j])
+      if (peak) tri(Array.isArray(m) ? m[i % m.length] : m, p, front[j], peak)
+    })
+  }
+
+  function diamond(m, x, y, z, w, h, d, e = m) {
+    panel(m, [[x, y + h], [x - w, y], [x, y - h], [x + w, y]], z, 0.008, e, [x, y, z + d])
+  }
+
+  function hairLock(m, pts, w0, t0) {
+    const nodes = pts.map((p, idx) => {
+      const u = idx / Math.max(1, pts.length - 1)
+      const taper = Math.pow(1 - u, 0.65)
+      return { p, rx: Math.max(0.0024, w0 * taper), rz: Math.max(0.002, t0 * taper) }
+    })
+    smoothTube(m, nodes, 10, true, true)
+  }
+
+  /**
+   * Smooth broad curved anime hair sheet (back/side curtain with scalloped lower tips,
+   * double-sided with vertical hair UV flow so angel-ring halo gleams seamlessly!).
+   */
+  function hairCurtain(m, rows, cols = 22) {
+    const grid = rows.map((row) =>
+      Array.from({ length: cols }, (_, i) => {
+        const u = i / (cols - 1) // 0..1 across arc
+        const a = lerp(row.a0, row.a1, u)
+        const wave = row.wave ? row.wave * Math.sin(u * Math.PI * (row.freq ?? 6)) : 0
+        const scallop = row.scallop ? row.scallop * Math.abs(Math.sin(u * Math.PI * (row.freq ?? 5))) : 0
+        const r = row.r + wave
+        return [Math.sin(a) * r, row.y - scallop, row.cz + Math.cos(a) * r * (row.zScale ?? 1)]
+      }),
+    )
+    const R = grid.length
+    const norms = Array.from({ length: R }, () => Array.from({ length: cols }, () => new Vector3()))
+    for (let r = 0; r < R - 1; r++) {
+      for (let i = 0; i < cols - 1; i++) {
+        const p00 = v(grid[r][i])
+        const p10 = v(grid[r][i + 1])
+        const p11 = v(grid[r + 1][i + 1])
+        const p01 = v(grid[r + 1][i])
+        const out = p00.clone().setY(0)
+        const n = p10.clone().sub(p00).cross(p11.clone().sub(p00))
+        if (n.dot(out) < 0) n.negate()
+        if (n.lengthSq() > 1e-18) {
+          n.normalize()
+          norms[r][i].add(n)
+          norms[r][i + 1].add(n)
+          norms[r + 1][i + 1].add(n)
+          norms[r + 1][i].add(n)
+        }
+      }
+    }
+    for (let r = 0; r < R; r++) {
+      for (let i = 0; i < cols; i++) {
+        if (norms[r][i].lengthSq() < 1e-12) norms[r][i].set(0, 0, -1)
+        else norms[r][i].normalize()
+      }
+    }
+    for (let r = 0; r < R - 1; r++) {
+      const v0 = r / Math.max(1, R - 1)
+      const v1 = (r + 1) / Math.max(1, R - 1)
+      for (let i = 0; i < cols - 1; i++) {
+        const u0 = i / (cols - 1)
+        const u1 = (i + 1) / (cols - 1)
+        const p00 = grid[r][i]
+        const p10 = grid[r][i + 1]
+        const p11 = grid[r + 1][i + 1]
+        const p01 = grid[r + 1][i]
+        outwardQuad(
+          m,
+          p00,
+          p10,
+          p11,
+          p01,
+          norms[r][i].toArray(),
+          norms[r][i + 1].toArray(),
+          norms[r + 1][i + 1].toArray(),
+          norms[r + 1][i].toArray(),
+          [u0, v0],
+          [u1, v0],
+          [u1, v1],
+          [u0, v1],
+          norms[r][i],
+        )
+      }
+    }
+  }
+
+  // =========================================================================
+  // ANATOMICAL DIMENSIONS (Distinct AAA Male vs Female Proportions)
+  // =========================================================================
+  const D = female
+    ? {
+        hipsY: 0.87,
+        waistY: 1.02,
+        chestY: 1.18,
+        neckY: 1.345,
+        headMinY: 1.378,
+        headMaxY: 1.635,
+        shX: 0.148,
+        shY: 1.298,
+        elbX: 0.222,
+        elbY: 1.072,
+        handX: 0.288,
+        handY: 0.858,
+        legX: 0.084,
+        kneeX: 0.088,
+        kneeY: 0.46,
+        footX: 0.09,
+        footY: 0.072,
+      }
+    : {
+        hipsY: 0.94,
+        waistY: 1.09,
+        chestY: 1.28,
+        neckY: 1.455,
+        headMinY: 1.488,
+        headMaxY: 1.765,
+        shX: 0.19,
+        shY: 1.4,
+        elbX: 0.275,
+        elbY: 1.145,
+        handX: 0.348,
+        handY: 0.905,
+        legX: 0.092,
+        kneeX: 0.1,
+        kneeY: 0.495,
+        footX: 0.105,
+        footY: 0.078,
+      }
+
+  const torsoSections = (pad = 0) =>
+    female
+      ? [
+          { y: 0.785, rx: 0.09 + pad, rz: 0.072 + pad, cz: -0.004 },
+          { y: 0.835, rx: 0.125 + pad, rz: 0.09 + pad, cz: -0.006, spineDip: 0.006 },
+          { y: 0.885, rx: 0.13 + pad, rz: 0.092 + pad, cz: -0.006, spineDip: 0.009 },
+          { y: 0.945, rx: 0.104 + pad, rz: 0.076 + pad, cz: -0.002, spineDip: 0.01 },
+          { y: 1.015, rx: 0.083 + pad, rz: 0.064 + pad, cz: 0.002, spineDip: 0.011 },
+          { y: 1.09, rx: 0.098 + pad, rz: 0.076 + pad, cz: 0.005, bust: 0.014, spineDip: 0.008 },
+          { y: 1.158, rx: 0.114 + pad, rz: 0.084 + pad, cz: 0.007, bust: 0.044, spineDip: 0.005 },
+          { y: 1.215, rx: 0.118 + pad, rz: 0.082 + pad, cz: 0.004, bust: 0.03 },
+          // Broad smooth clavicle shoulder transition so arms merge seamlessly (NO ball joints!)
+          { y: 1.275, rx: 0.144 + pad, rz: 0.072 + pad, cz: -0.004 },
+          { y: 1.312, rx: 0.128 + pad * 0.8, rz: 0.062 + pad * 0.8, cz: -0.006 },
+          { y: 1.34, rx: 0.076 + pad * 0.5, rz: 0.05 + pad * 0.5, cz: -0.005 },
+          { y: 1.36, rx: 0.042 + pad * 0.3, rz: 0.041 + pad * 0.3, cz: -0.004 },
+        ]
+      : [
+          { y: 0.845, rx: 0.094 + pad, rz: 0.074 + pad, cz: -0.002 },
+          { y: 0.9, rx: 0.124 + pad, rz: 0.088 + pad, cz: -0.003, spineDip: 0.007 },
+          { y: 0.955, rx: 0.128 + pad, rz: 0.09 + pad, cz: -0.003, spineDip: 0.009 },
+          { y: 1.025, rx: 0.114 + pad, rz: 0.082 + pad, cz: 0.001, spineDip: 0.01 },
+          { y: 1.095, rx: 0.108 + pad, rz: 0.08 + pad, cz: 0.004, spineDip: 0.01 },
+          { y: 1.18, rx: 0.128 + pad, rz: 0.092 + pad, cz: 0.008, pec: 0.015, spineDip: 0.008 },
+          { y: 1.275, rx: 0.156 + pad, rz: 0.104 + pad, cz: 0.01, pec: 0.03, spineDip: 0.006 },
+          { y: 1.365, rx: 0.186 + pad, rz: 0.094 + pad, cz: -0.002, pec: 0.016 },
+          { y: 1.41, rx: 0.158 + pad * 0.8, rz: 0.078 + pad * 0.8, cz: -0.005 },
+          { y: 1.445, rx: 0.088 + pad * 0.5, rz: 0.062 + pad * 0.5, cz: -0.005 },
+          { y: 1.468, rx: 0.052 + pad * 0.3, rz: 0.05 + pad * 0.3, cz: -0.004 },
+        ]
+
+  // Arm tubes curve organically DOWN out of the trapezius/deltoid slope (zero boxy shoulder step!)
+  const armNodes = (pad = 0) =>
+    female
+      ? [
+          { p: [0.102, 1.268, -0.006], rx: 0.041 + pad, rz: 0.04 + pad },
+          { p: [0.136, 1.285, -0.008], rx: 0.039 + pad, rz: 0.039 + pad },
+          { p: [0.16, 1.262, -0.009], rx: 0.036 + pad, rz: 0.036 + pad },
+          { p: [0.184, 1.198, -0.011], rx: 0.033 + pad, rz: 0.033 + pad },
+          { p: [0.222, 1.072, -0.012], rx: 0.029 + pad, rz: 0.029 + pad },
+          { p: [0.255, 0.968, 0.0], rx: 0.028 + pad, rz: 0.027 + pad },
+          { p: [0.286, 0.865, 0.013], rx: 0.021 + pad, rz: 0.019 + pad },
+          { p: [0.294, 0.84, 0.017], rx: 0.02 + pad, rz: 0.015 + pad },
+        ]
+      : [
+          { p: [0.125, 1.355, -0.006], rx: 0.052 + pad, rz: 0.051 + pad },
+          { p: [0.168, 1.376, -0.008], rx: 0.051 + pad, rz: 0.05 + pad },
+          { p: [0.198, 1.352, -0.009], rx: 0.048 + pad, rz: 0.048 + pad },
+          { p: [0.224, 1.288, -0.012], rx: 0.045 + pad, rz: 0.045 + pad },
+          { p: [0.252, 1.21, -0.014], rx: 0.042 + pad, rz: 0.042 + pad },
+          { p: [0.275, 1.145, -0.014], rx: 0.039 + pad, rz: 0.039 + pad },
+          { p: [0.312, 1.028, 0.0], rx: 0.039 + pad, rz: 0.038 + pad },
+          { p: [0.346, 0.912, 0.015], rx: 0.028 + pad, rz: 0.026 + pad },
+          { p: [0.354, 0.884, 0.019], rx: 0.026 + pad, rz: 0.019 + pad },
+        ]
+
+  // Leg tubes nestle cleanly inside pelvis (zero side hip poke-through!) and connect down into ankle/heel
+  const legNodes = (pad = 0) =>
+    female
+      ? [
+          { p: [0.06, 0.865, -0.005], rx: 0.061 + pad, rz: 0.064 + pad },
+          { p: [0.074, 0.805, -0.004], rx: 0.061 + pad, rz: 0.064 + pad },
+          { p: [0.082, 0.675, 0.001], rx: 0.056 + pad, rz: 0.058 + pad },
+          { p: [0.086, 0.545, 0.008], rx: 0.046 + pad, rz: 0.047 + pad },
+          { p: [0.088, 0.46, 0.014], rx: 0.041 + pad, rz: 0.043 + pad },
+          { p: [0.089, 0.335, -0.003], rx: 0.044 + pad, rz: 0.048 + pad },
+          { p: [0.09, 0.195, -0.004], rx: 0.032 + pad, rz: 0.034 + pad },
+          { p: [0.09, 0.082, 0.0], rx: 0.025 + pad, rz: 0.027 + pad },
+          { p: [0.09, 0.032, 0.002], rx: 0.027 + pad, rz: 0.029 + pad },
+        ]
+      : [
+          { p: [0.064, 0.925, -0.003], rx: 0.064 + pad, rz: 0.066 + pad },
+          { p: [0.08, 0.858, -0.002], rx: 0.065 + pad, rz: 0.068 + pad },
+          { p: [0.092, 0.72, 0.002], rx: 0.062 + pad, rz: 0.064 + pad },
+          { p: [0.098, 0.585, 0.009], rx: 0.053 + pad, rz: 0.055 + pad },
+          { p: [0.1, 0.495, 0.015], rx: 0.048 + pad, rz: 0.05 + pad },
+          { p: [0.102, 0.36, -0.002], rx: 0.052 + pad, rz: 0.056 + pad },
+          { p: [0.104, 0.215, -0.003], rx: 0.04 + pad, rz: 0.042 + pad },
+          { p: [0.105, 0.088, 0.0], rx: 0.032 + pad, rz: 0.034 + pad },
+          { p: [0.105, 0.034, 0.003], rx: 0.033 + pad, rz: 0.035 + pad },
+        ]
+
+  // =========================================================================
+  // PART 1: SCULPTED SEAMLESS ANIME BODY (Mannequin Base)
+  // =========================================================================
+  part('Body')
+  sculptLathe(
+    skinMat,
+    [
+      ...torsoSections(0),
+      { y: D.neckY + 0.048, rx: female ? 0.036 : 0.046, rz: female ? 0.037 : 0.047, cz: -0.003 },
+      { y: D.neckY + 0.095, rx: female ? 0.035 : 0.044, rz: female ? 0.036 : 0.045, cz: -0.002 },
+    ],
+    32,
+  )
+  sides(() => {
+    // Seamless Arm (starts inside torso shoulder, terminates inside palm!)
+    smoothTube(skinMat, armNodes(0), 18, true, true)
+    // Seamless Sculpted Hand overlapping wrist cleanly
+    const hs = female ? 0.92 : 1.08
+    place([D.handX, D.handY, 0.014], [0.1, 0, -0.24], () => {
+      // Wrist-to-palm bridge
+      smoothOrb(skinMat, 0.002, -0.022 * hs, 0.004, 0.024 * hs, 0.038 * hs, 0.015 * hs, 2)
+      // Sculpted finger pad
+      smoothTube(
+        skinMat,
+        [
+          { p: [0.003, -0.042 * hs, 0.005], rx: 0.022 * hs, rz: 0.012 * hs },
+          { p: [0.002, -0.08 * hs, 0.012], rx: 0.02 * hs, rz: 0.01 * hs },
+          { p: [0.0, -0.108 * hs, 0.02], rx: 0.015 * hs, rz: 0.0075 * hs },
+        ],
+        12,
+        true,
+        true,
+      )
+      // Natural thumb starting directly inside palm base
+      smoothTube(
+        skinMat,
+        [
+          { p: [-0.01 * hs, -0.015 * hs, 0.01], rx: 0.012 * hs, rz: 0.011 * hs },
+          { p: [-0.02 * hs, -0.044 * hs, 0.026], rx: 0.0095 * hs, rz: 0.0085 * hs },
+          { p: [-0.017 * hs, -0.064 * hs, 0.036], rx: 0.0072 * hs, rz: 0.0068 * hs },
+        ],
+        10,
+        true,
+        true,
+      )
+    })
+    // Seamless Leg (starts inside pelvis, goes right down into ankle & heel!)
+    smoothTube(skinMat, legNodes(0), 20, true, true)
+    // Seamless Anime Foot connected solidly to lower ankle (flat sole at y=0)
+    const fx = D.footX
+    const fs = female ? 0.92 : 1.08
+    smoothTube(
+      skinMat,
+      [
+        { p: [fx, 0.03 * fs, -0.038 * fs], rx: 0.029 * fs, rz: 0.028 * fs },
+        { p: [fx, 0.034 * fs, 0.014 * fs], rx: 0.034 * fs, rz: 0.031 * fs },
+        { p: [fx + 0.002, 0.025 * fs, 0.076 * fs], rx: 0.035 * fs, rz: 0.023 * fs },
+        { p: [fx + 0.002, 0.016 * fs, 0.126 * fs], rx: 0.03 * fs, rz: 0.014 * fs },
+      ],
+      16,
+      true,
+      true,
+    )
+  })
+
+  // =========================================================================
+  // PART 2: AAA SCULPTED ANIME HEAD WITH EXACT FRONTAL UV PROJECTION
+  // =========================================================================
+  part('Face_Head')
+  const h0 = D.headMinY
+  const hH = D.headMaxY - D.headMinY
+  const headWidth = female ? 0.095 : 0.099
+  const headDepth = female ? 0.101 : 0.106
+  // Exact frontal orthographic UV projection for front of face (z > 0), clean skin edge on back!
+  const faceUv = (pt) => {
+    const vv = clamp(0.92 - ((pt[1] - h0) / hH) * 0.84, 0.02, 0.98)
+    if (pt[2] < 0) return [0.04, vv]
+    const u = clamp(0.5 + (pt[0] / (headWidth * 1.1)) * 0.34, 0.04, 0.96)
+    return [u, vv]
+  }
+  sculptLathe(
+    faceMat,
+    [
+      { y: h0, rx: 0.016, rz: 0.018, cz: 0.042 },
+      { y: h0 + hH * 0.07, rx: headWidth * 0.45, rz: headDepth * 0.55, cz: 0.028, pinchFront: female ? 0.18 : 0.14 },
+      { y: h0 + hH * 0.19, rx: headWidth * 0.75, rz: headDepth * 0.8, cz: 0.013, pinchFront: female ? 0.12 : 0.09 },
+      { y: h0 + hH * 0.35, rx: headWidth * 0.93, rz: headDepth * 0.94, cz: 0.006, pinchFront: 0.04 },
+      { y: h0 + hH * 0.54, rx: headWidth * 1.0, rz: headDepth * 1.0, cz: 0.002 },
+      { y: h0 + hH * 0.72, rx: headWidth * 0.98, rz: headDepth * 1.0, cz: -0.003 },
+      { y: h0 + hH * 0.88, rx: headWidth * 0.82, rz: headDepth * 0.86, cz: -0.006 },
+      { y: D.headMaxY, rx: headWidth * 0.46, rz: headDepth * 0.49, cz: -0.006 },
+    ],
+    36,
+    { uvFn: faceUv },
+  )
+  // Cute sculpted 3D anime nose
+  smoothOrb(skinMat, 0, h0 + hH * 0.36, headDepth * 0.94, 0.0055, 0.0095, 0.0095, 1)
+  // Anime ears
+  sides(() => {
+    place([headWidth * 0.97, h0 + hH * 0.45, -0.005], [0, -0.25, -0.2], () => {
+      smoothOrb(skinMat, 0.005, 0, 0, 0.01, 0.022, 0.013, 2)
+    })
+  })
+
+  // =========================================================================
+  // PART 3: AAA ANIME HAIR (Full silky hair sheets + parted bangs ABOVE eyes!)
+  // =========================================================================
+  part('Hair')
+  const hy = h0 + hH * 0.54
+  const eyeTopY = h0 + hH * 0.54 // keep bangs cleanly above or parted around eyes!
+  // Smooth hair dome cap hugging upper/back skull
+  sculptLathe(
+    hairMat,
+    [
+      { y: hy - 0.005, rx: headWidth * 1.06, rz: headDepth * 1.08, cz: -0.016 },
+      { y: hy + 0.036, rx: headWidth * 1.13, rz: headDepth * 1.15, cz: -0.01 },
+      { y: hy + 0.084, rx: headWidth * 1.06, rz: headDepth * 1.07, cz: -0.006 },
+      { y: D.headMaxY + 0.014, rx: headWidth * 0.74, rz: headDepth * 0.76, cz: -0.005 },
+      { y: D.headMaxY + 0.03, rx: headWidth * 0.28, rz: headDepth * 0.3, cz: -0.005 },
+    ],
+    28,
+  )
+  // Cute anime ahoge crown tuft
+  hairLock(
+    hairMat,
+    [
+      [0.006, D.headMaxY + 0.024, 0.004],
+      [0.018, D.headMaxY + 0.062, 0.02],
+      [0.044, D.headMaxY + 0.068, 0.034],
+    ],
+    0.011,
+    0.008,
+  )
+  // Delicate short wispy center forehead strand (ends ABOVE eyebrows so eyes shine clearly!)
+  hairLock(
+    hairMat,
+    [
+      [0.0, D.headMaxY + 0.018, 0.032],
+      [0.003, hy + 0.072, headDepth * 1.05],
+      [0.0, eyeTopY + 0.014, headDepth * 1.09],
+    ],
+    0.016,
+    0.009,
+  )
+
+  if (female) {
+    // Broad silky cascading back hair curtain (NO separated spaghetti gaps!)
+    hairCurtain(
+      hairMat,
+      [
+        { y: hy + 0.065, r: headWidth * 1.12, cz: -0.012, a0: Math.PI * 0.56, a1: Math.PI * 1.44, zScale: 1.08 },
+        { y: hy - 0.03, r: headWidth * 1.24, cz: -0.022, a0: Math.PI * 0.58, a1: Math.PI * 1.42, zScale: 1.12, wave: 0.006, freq: 8 },
+        { y: hy - 0.16, r: headWidth * 1.38, cz: -0.034, a0: Math.PI * 0.62, a1: Math.PI * 1.38, zScale: 1.16, wave: 0.009, freq: 8 },
+        { y: hy - 0.32, r: headWidth * 1.52, cz: -0.044, a0: Math.PI * 0.65, a1: Math.PI * 1.35, zScale: 1.14, wave: 0.012, freq: 8 },
+        { y: hy - 0.45, r: headWidth * 1.46, cz: -0.048, a0: Math.PI * 0.68, a1: Math.PI * 1.32, zScale: 1.08, wave: 0.014, freq: 8, scallop: 0.038 },
+      ],
+      26,
+    )
+    sides(() => {
+      // Swept side-parted forehead bangs curving gracefully AWAY from eyes
+      hairLock(
+        hairMat,
+        [
+          [0.018, D.headMaxY + 0.012, 0.038],
+          [0.044, hy + 0.066, headDepth * 1.02],
+          [0.062, eyeTopY + 0.02, headDepth * 1.0],
+          [0.072, eyeTopY - 0.012, headDepth * 0.88],
+        ],
+        0.02,
+        0.01,
+      )
+      // Framing cheek sidelocks cleanly outside the eyes
+      hairLock(
+        hairMat,
+        [
+          [0.068, hy + 0.065, 0.025],
+          [0.102, hy + 0.01, 0.06],
+          [0.106, hy - 0.095, 0.068],
+          [0.094, hy - 0.21, 0.072],
+          [0.082, hy - 0.29, 0.064],
+        ],
+        0.022,
+        0.012,
+      )
+      // Twin sculpted hair ribbons + soft flowing half-twintails swept cleanly BEHIND pauldrons
+      smoothOrb(hairRibbon, 0.112, hy + 0.042, -0.058, 0.018, 0.016, 0.014, 1)
+      panel(
+        hairRibbon,
+        [
+          [0.112, hy + 0.042],
+          [0.156, hy + 0.072],
+          [0.162, hy + 0.024],
+          [0.118, hy + 0.028],
+        ],
+        -0.062,
+        0.009,
+        hairRibbon,
+      )
+      hairLock(
+        hairMat,
+        [
+          [0.11, hy + 0.036, -0.062],
+          [0.15, hy - 0.05, -0.115],
+          [0.172, hy - 0.195, -0.145],
+          [0.156, hy - 0.34, -0.152],
+          [0.12, hy - 0.44, -0.142],
+        ],
+        0.033,
+        0.02,
+      )
+    })
+  } else {
+    // Full layered back hair sheet for Male hero
+    hairCurtain(
+      hairMat,
+      [
+        { y: hy + 0.07, r: headWidth * 1.12, cz: -0.012, a0: Math.PI * 0.56, a1: Math.PI * 1.44, zScale: 1.08 },
+        { y: hy - 0.01, r: headWidth * 1.22, cz: -0.018, a0: Math.PI * 0.6, a1: Math.PI * 1.4, zScale: 1.12, wave: 0.008, freq: 7 },
+        { y: hy - 0.12, r: headWidth * 1.16, cz: -0.024, a0: Math.PI * 0.68, a1: Math.PI * 1.32, zScale: 1.1, wave: 0.01, freq: 7, scallop: 0.028 },
+      ],
+      22,
+    )
+    sides(() => {
+      // Swept heroic side bangs staying cleanly above eyes
+      hairLock(
+        hairMat,
+        [
+          [0.022, D.headMaxY + 0.014, 0.04],
+          [0.052, hy + 0.07, headDepth * 1.01],
+          [0.074, eyeTopY + 0.022, headDepth * 0.94],
+          [0.084, eyeTopY - 0.01, headDepth * 0.78],
+        ],
+        0.022,
+        0.012,
+      )
+      // Crisp anime sideburn
+      hairLock(
+        hairMat,
+        [
+          [0.088, hy + 0.055, 0.014],
+          [0.11, hy - 0.008, 0.045],
+          [0.104, hy - 0.082, 0.044],
+          [0.088, hy - 0.125, 0.034],
+        ],
+        0.02,
+        0.011,
+      )
+      // Stylish downward-swept side hair locks (natural JRPG hero silhouette, no protruding antennae!)
+      hairLock(
+        hairMat,
+        [
+          [0.068, D.headMaxY - 0.008, -0.016],
+          [0.112, hy + 0.055, -0.038],
+          [0.126, hy - 0.025, -0.064],
+          [0.108, hy - 0.092, -0.074],
+        ],
+        0.024,
+        0.014,
+      )
+      hairLock(
+        hairMat,
+        [
+          [0.084, hy + 0.048, -0.048],
+          [0.122, hy - 0.022, -0.082],
+          [0.118, hy - 0.11, -0.095],
+        ],
+        0.025,
+        0.015,
+      )
+    })
+  }
+
+  // =========================================================================
+  // PART 4: STARTER BASE UNDERWEAR / INNERWEAR (Full hip coverage, zero skin poke!)
+  // =========================================================================
+  part('Underwear')
+  if (female) {
+    sculptLathe(
+      [undieTrim, undieMat, undieMat, undieTrim],
+      [
+        { y: 1.092, rx: 0.106, rz: 0.084, cz: 0.005, bust: 0.018 },
+        { y: 1.124, rx: 0.114, rz: 0.089, cz: 0.006, bust: 0.036 },
+        { y: 1.16, rx: 0.121, rz: 0.091, cz: 0.007, bust: 0.048 },
+        { y: 1.2, rx: 0.122, rz: 0.089, cz: 0.005, bust: 0.036 },
+        { y: 1.224, rx: 0.121, rz: 0.087, cz: 0.003, bust: 0.026 },
+      ],
+      28,
+      { capBottom: false, capTop: false },
+    )
+    smoothOrb(undieTrim, 0, 1.162, 0.122, 0.009, 0.007, 0.007, 1)
+    // Snug clean briefs completely enclosing upper hips & leg-junction (rx >= 0.144 > thigh max 0.135)
+    sculptLathe(
+      [undieTrim, undieMat, undieMat, undieMat, undieTrim],
+      [
+        { y: 0.775, rx: 0.136, rz: 0.088, cz: -0.004 },
+        { y: 0.808, rx: 0.144, rz: 0.098, cz: -0.005 },
+        { y: 0.845, rx: 0.144, rz: 0.102, cz: -0.006 },
+        { y: 0.888, rx: 0.141, rz: 0.101, cz: -0.006 },
+        { y: 0.918, rx: 0.129, rz: 0.093, cz: -0.004 },
+        { y: 0.94, rx: 0.118, rz: 0.086, cz: -0.002 },
+      ],
+      28,
+    )
+    sides(() => {
+      smoothTube(
+        [undieTrim, undieMat],
+        [
+          { p: [0.075, 0.768, -0.004], rx: 0.067, rz: 0.07 },
+          { p: [0.07, 0.822, -0.005], rx: 0.069, rz: 0.072 },
+        ],
+        18,
+        true,
+        true,
+      )
+    })
+  } else {
+    // Crisp athletic boxer-briefs completely enclosing Male hips (rx >= 0.152 > thigh max 0.145)
+    sculptLathe(
+      [undieTrim, undieMat, undieMat, undieMat, undieTrim],
+      [
+        { y: 0.825, rx: 0.148, rz: 0.092, cz: -0.002 },
+        { y: 0.862, rx: 0.154, rz: 0.098, cz: -0.003 },
+        { y: 0.902, rx: 0.152, rz: 0.1, cz: -0.003 },
+        { y: 0.955, rx: 0.14, rz: 0.099, cz: -0.003 },
+        { y: 0.988, rx: 0.13, rz: 0.094, cz: -0.001 },
+        { y: 1.012, rx: 0.124, rz: 0.09, cz: 0.0 },
+      ],
+      28,
+    )
+    sides(() => {
+      smoothTube(
+        [undieTrim, undieMat, undieMat],
+        [
+          { p: [0.083, 0.798, -0.001], rx: 0.072, rz: 0.074 },
+          { p: [0.08, 0.835, -0.002], rx: 0.073, rz: 0.075 },
+          { p: [0.074, 0.892, -0.002], rx: 0.074, rz: 0.076 },
+        ],
+        18,
+        true,
+        true,
+      )
+    })
+  }
+
+  // =========================================================================
+  // PART 5: MODULAR CLOTHES (Tunic / Corset Blouse, Skirt / Trousers, Boots, Gloves, Belt, Cloak)
+  // =========================================================================
+  part('Tunic_Shirt')
+  if (female) {
+    sculptLathe(
+      [tunicAccent, tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicAccent],
+      [
+        { y: 0.84, rx: 0.15, rz: 0.114, cz: -0.005 },
+        { y: 0.91, rx: 0.134, rz: 0.102, cz: -0.004 },
+        { y: 1.015, rx: 0.096, rz: 0.077, cz: 0.002 },
+        { y: 1.09, rx: 0.112, rz: 0.089, cz: 0.005, bust: 0.018 },
+        { y: 1.158, rx: 0.128, rz: 0.097, cz: 0.007, bust: 0.048 },
+        { y: 1.22, rx: 0.132, rz: 0.094, cz: 0.004, bust: 0.034 },
+        { y: 1.278, rx: 0.154, rz: 0.084, cz: -0.004 },
+        { y: 1.326, rx: 0.106, rz: 0.068, cz: -0.004 },
+        { y: 1.352, rx: 0.062, rz: 0.056, cz: -0.003 },
+      ],
+      28,
+      { capBottom: false, capTop: false },
+    )
+    diamond(hairRibbon, 0, 1.258, 0.098, 0.022, 0.018, 0.012)
+    sides(() => {
+      smoothTube(
+        [tunicMat, tunicMat, tunicAccent],
+        [
+          { p: [0.122, 1.298, -0.008], rx: 0.055, rz: 0.053 },
+          { p: [0.16, 1.272, -0.009], rx: 0.062, rz: 0.06 },
+          { p: [0.195, 1.168, -0.012], rx: 0.048, rz: 0.048 },
+          { p: [0.214, 1.105, -0.012], rx: 0.04, rz: 0.04 },
+        ],
+        18,
+        true,
+        true,
+      )
+    })
+  } else {
+    sculptLathe(
+      [tunicAccent, tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicAccent],
+      [
+        { y: 0.92, rx: 0.138, rz: 0.102, cz: -0.003 },
+        { y: 0.96, rx: 0.14, rz: 0.104, cz: -0.003 },
+        { y: 1.025, rx: 0.128, rz: 0.096, cz: 0.001 },
+        { y: 1.1, rx: 0.122, rz: 0.094, cz: 0.004 },
+        { y: 1.185, rx: 0.142, rz: 0.106, cz: 0.008, pec: 0.016 },
+        { y: 1.28, rx: 0.17, rz: 0.118, cz: 0.01, pec: 0.03 },
+        { y: 1.365, rx: 0.196, rz: 0.108, cz: -0.002 },
+        { y: 1.425, rx: 0.145, rz: 0.084, cz: -0.004 },
+        { y: 1.468, rx: 0.074, rz: 0.068, cz: -0.004 },
+      ],
+      28,
+      { capBottom: false, capTop: false },
+    )
+    sides(() => {
+      smoothTube(
+        [tunicMat, tunicMat, tunicAccent],
+        [
+          { p: [0.155, 1.4, -0.008], rx: 0.068, rz: 0.066 },
+          { p: [0.204, 1.372, -0.01], rx: 0.064, rz: 0.062 },
+          { p: [0.246, 1.235, -0.014], rx: 0.056, rz: 0.056 },
+          { p: [0.27, 1.16, -0.014], rx: 0.052, rz: 0.052 },
+        ],
+        18,
+        true,
+        true,
+      )
+    })
+  }
+
+  part('Trousers')
+  if (female) {
+    // Generous clearance outside Underwear (rx >= 0.158, rz >= 0.124 at hips) -> zero Z-fighting!
+    sculptLathe(
+      [lowerMat, lowerMat, lowerMat, lowerMat, goldMat],
+      [
+        { y: 0.565, rx: 0.242, rz: 0.222, cz: -0.005, pleatAmp: 0.065, pleatFreq: 18 },
+        { y: 0.65, rx: 0.214, rz: 0.194, cz: -0.005, pleatAmp: 0.055, pleatFreq: 18 },
+        { y: 0.74, rx: 0.186, rz: 0.162, cz: -0.005, pleatAmp: 0.04, pleatFreq: 18 },
+        { y: 0.84, rx: 0.164, rz: 0.128, cz: -0.005, pleatAmp: 0.02, pleatFreq: 18 },
+        { y: 0.925, rx: 0.148, rz: 0.112, cz: -0.004 },
+        { y: 0.96, rx: 0.126, rz: 0.096, cz: -0.002 },
+      ],
+      36,
+      { capBottom: false, capTop: false },
+    )
+    sides(() => {
+      smoothTube(
+        leatherDark,
+        [
+          { p: [0.078, 0.745, -0.003], rx: 0.074, rz: 0.078 },
+          { p: [0.074, 0.835, -0.005], rx: 0.077, rz: 0.08 },
+        ],
+        16,
+        true,
+        true,
+      )
+    })
+  } else {
+    // Generous outer clearance over Underwear (+1.4cm) -> zero Z-fighting even when both worn!
+    sculptLathe(
+      lowerMat,
+      [
+        { y: 0.822, rx: 0.162, rz: 0.106, cz: -0.002 },
+        { y: 0.895, rx: 0.168, rz: 0.114, cz: -0.003 },
+        { y: 0.96, rx: 0.156, rz: 0.113, cz: -0.003 },
+        { y: 1.03, rx: 0.135, rz: 0.102, cz: 0.001 },
+      ],
+      28,
+    )
+    sides(() => {
+      smoothTube(lowerMat, legNodes(0.015).slice(0, -1), 18, true, true)
+    })
+  }
+
+  part('Boots')
+  sides(() => {
+    const bx = D.footX
+    const bh = female ? 0.37 : 0.38
+    const bs = female ? 0.92 : 1.08
+    smoothTube(
+      [goldMat, leatherMat, leatherMat, leatherDark],
+      [
+        { p: [bx - 0.001, bh, -0.003], rx: 0.056 * bs, rz: 0.06 * bs },
+        { p: [bx - 0.001, bh - 0.04, -0.003], rx: 0.054 * bs, rz: 0.058 * bs },
+        { p: [bx, 0.2, -0.003], rx: 0.045 * bs, rz: 0.047 * bs },
+        { p: [bx, 0.085, 0.0], rx: 0.04 * bs, rz: 0.042 * bs },
+        { p: [bx, 0.036, 0.004], rx: 0.04 * bs, rz: 0.044 * bs },
+      ],
+      18,
+      true,
+      true,
+    )
+    smoothTube(
+      leatherMat,
+      [
+        { p: [bx, 0.036 * bs, -0.044 * bs], rx: 0.038 * bs, rz: 0.032 * bs },
+        { p: [bx, 0.04 * bs, 0.018 * bs], rx: 0.042 * bs, rz: 0.035 * bs },
+        { p: [bx + 0.002, 0.031 * bs, 0.084 * bs], rx: 0.042 * bs, rz: 0.028 * bs },
+        { p: [bx + 0.002, 0.022 * bs, 0.136 * bs], rx: 0.035 * bs, rz: 0.02 * bs },
+      ],
+      16,
+      true,
+      true,
+    )
+    smoothTube(
+      leatherDark,
+      [
+        { p: [bx, 0.011, -0.044 * bs], rx: 0.039 * bs, rz: 0.011 },
+        { p: [bx, 0.011, 0.038 * bs], rx: 0.043 * bs, rz: 0.011 },
+        { p: [bx + 0.002, 0.011, 0.136 * bs], rx: 0.036 * bs, rz: 0.01 },
+      ],
+      14,
+      true,
+      true,
+    )
+  })
+
+  part('Gloves')
+  sides(() => {
+    const gs = female ? 0.9 : 1.08
+    const wristStart = female ? [0.254, 0.972, 0.0] : [0.31, 1.032, 0.0]
+    const wristMid = female ? [0.27, 0.92, 0.007] : [0.328, 0.972, 0.008]
+    const wristEnd = female ? [0.292, 0.848, 0.016] : [0.352, 0.892, 0.018]
+    smoothTube(
+      [goldMat, leatherMat, leatherMat],
+      [
+        { p: wristStart, rx: 0.037 * gs, rz: 0.036 * gs },
+        { p: wristMid, rx: 0.034 * gs, rz: 0.033 * gs },
+        { p: wristEnd, rx: 0.028 * gs, rz: 0.026 * gs },
+      ],
+      16,
+      true,
+      true,
+    )
+    place([D.handX, D.handY, 0.014], [0.1, 0, -0.24], () => {
+      smoothOrb(leatherMat, 0.002, -0.025 * gs, 0.004, 0.028 * gs, 0.042 * gs, 0.019 * gs, 2)
+      smoothTube(
+        leatherDark,
+        [
+          { p: [0.003, -0.044 * gs, 0.005], rx: 0.025 * gs, rz: 0.014 * gs },
+          { p: [0.002, -0.092 * gs, 0.016], rx: 0.021 * gs, rz: 0.012 * gs },
+        ],
+        10,
+        true,
+        true,
+      )
+    })
+  })
+
+  part('Belt_Sash')
+  {
+    const by = female ? 0.945 : 1.01
+    const brx = female ? 0.138 : 0.15
+    const brz = female ? 0.108 : 0.114
+    sculptLathe(
+      [leatherDark, leatherMat, leatherDark],
+      [
+        { y: by - 0.032, rx: brx + 0.006, rz: brz + 0.005, cz: -0.002 },
+        { y: by - 0.01, rx: brx + 0.008, rz: brz + 0.007, cz: -0.002 },
+        { y: by + 0.02, rx: brx + 0.002, rz: brz + 0.003, cz: 0.0 },
+        { y: by + 0.038, rx: brx - 0.004, rz: brz - 0.002, cz: 0.001 },
+      ],
+      28,
+    )
+    panel(goldMat, [[-0.034, by + 0.03], [0.034, by + 0.03], [0.034, by - 0.03], [-0.034, by - 0.03]], brz + 0.018, 0.016, bronzeMat)
+    diamond(manaGem, 0, by, brz + 0.026, 0.015, 0.017, 0.011)
+    smoothOrb(leatherMat, brx + 0.004, by - 0.052, 0.022, 0.028, 0.042, 0.034, 2)
+    smoothOrb(goldMat, brx + 0.026, by - 0.042, 0.032, 0.009, 0.009, 0.007, 1)
+  }
+
+  part('Cape_Cloak')
+  {
+    const topY = female ? 1.318 : 1.422
+    const botY = female ? 0.36 : 0.34
+    const rows = [
+      { y: topY, w: female ? 0.155 : 0.195, z: -0.086, wave: 0.008 },
+      { y: lerp(topY, botY, 0.14), w: female ? 0.21 : 0.25, z: -0.148, wave: 0.016 },
+      { y: lerp(topY, botY, 0.38), w: female ? 0.265 : 0.305, z: female ? -0.215 : -0.192, wave: 0.025 },
+      { y: lerp(topY, botY, 0.68), w: female ? 0.335 : 0.375, z: female ? -0.268 : -0.24, wave: 0.036 },
+      { y: lerp(topY, botY, 0.94), w: female ? 0.405 : 0.445, z: female ? -0.312 : -0.285, wave: 0.044 },
+      { y: botY, w: female ? 0.42 : 0.46, z: female ? -0.322 : -0.295, wave: 0.046 },
+    ]
+    const cols = 17
+    let prev = null
+    for (let r = 0; r < rows.length; r++) {
+      const { y, w, z, wave } = rows[r]
+      const ring = Array.from({ length: cols }, (_, i) => {
+        const u = (i / (cols - 1)) * 2 - 1
+        const curveZ = z + 0.065 * u * u + wave * Math.cos(u * Math.PI * 2.5)
+        const tailMod = r === rows.length - 1 ? (female ? 0.065 * (1 - Math.abs(u)) : 0.026 * Math.abs(u)) : 0
+        return [w * u, y + tailMod, curveZ]
+      })
+      if (prev) {
+        const mat = r === rows.length - 1 ? goldMat : capeMat
+        for (let i = 0; i < cols - 1; i++) quad(mat, prev[i], prev[i + 1], ring[i + 1], ring[i])
+      }
+      prev = ring
+    }
+    sides(() => {
+      smoothOrb(goldMat, female ? 0.09 : 0.115, topY - 0.005, 0.058, 0.02, 0.018, 0.014, 1)
+      diamond(manaGem, female ? 0.09 : 0.115, topY - 0.005, 0.072, 0.01, 0.012, 0.008)
+    })
+  }
+
+  // =========================================================================
+  // PART 6: MODULAR FANTASY ARMOR
+  // =========================================================================
+  part('Chest_Armor')
+  if (female) {
+    sculptLathe(
+      [goldMat, armorMat, armorMat, armorMat, armorMat, goldMat],
+      [
+        { y: 1.005, rx: 0.108, rz: 0.088, cz: 0.003 },
+        { y: 1.055, rx: 0.116, rz: 0.094, cz: 0.005, bust: 0.016 },
+        { y: 1.158, rx: 0.142, rz: 0.112, cz: 0.011, bust: 0.052 },
+        { y: 1.225, rx: 0.144, rz: 0.108, cz: 0.008, bust: 0.036 },
+        { y: 1.285, rx: 0.158, rz: 0.096, cz: -0.002 },
+        { y: 1.324, rx: 0.116, rz: 0.078, cz: -0.004 },
+      ],
+      28,
+    )
+    panel(goldMat, [[0, 1.28], [-0.072, 1.225], [-0.044, 1.095], [0, 1.04], [0.044, 1.095], [0.072, 1.225]], 0.156, 0.02, bronzeMat, [0, 1.175, 0.174])
+    diamond(manaGem, 0, 1.18, 0.173, 0.024, 0.034, 0.016)
+  } else {
+    sculptLathe(
+      [goldMat, armorMat, armorMat, armorMat, armorMat, goldMat],
+      [
+        { y: 1.085, rx: 0.134, rz: 0.106, cz: 0.004 },
+        { y: 1.135, rx: 0.144, rz: 0.114, cz: 0.007 },
+        { y: 1.21, rx: 0.164, rz: 0.126, cz: 0.012, pec: 0.022 },
+        { y: 1.295, rx: 0.184, rz: 0.136, cz: 0.014, pec: 0.032 },
+        { y: 1.375, rx: 0.204, rz: 0.124, cz: -0.001 },
+        { y: 1.425, rx: 0.156, rz: 0.098, cz: -0.004 },
+        { y: 1.448, rx: 0.112, rz: 0.084, cz: -0.004 },
+      ],
+      28,
+    )
+    panel(goldMat, [[0, 1.385], [-0.095, 1.32], [-0.06, 1.17], [0, 1.12], [0.06, 1.17], [0.095, 1.32]], 0.156, 0.024, bronzeMat, [0, 1.275, 0.178])
+    diamond(manaGem, 0, 1.28, 0.176, 0.028, 0.038, 0.018)
+  }
+
+  part('Pauldrons')
+  sides(() => {
+    const ps = female ? 0.86 : 1.12
+    place([D.shX + 0.01, D.shY + 0.008, -0.006], [0, 0, -0.32], () => {
+      smoothOrb(armorMat, 0.02 * ps, 0.01 * ps, 0, 0.074 * ps, 0.052 * ps, 0.072 * ps, 2)
+      smoothOrb(goldMat, 0.044 * ps, -0.012 * ps, 0, 0.054 * ps, 0.032 * ps, 0.066 * ps, 1)
+      panel(goldMat, [[-0.02 * ps, 0.054 * ps], [0.088 * ps, 0.074 * ps], [0.108 * ps, 0.018 * ps], [0.028 * ps, 0.004 * ps]], 0.032 * ps, 0.064 * ps, bronzeMat)
+    })
+  })
+
+  part('Gauntlets')
+  sides(() => {
+    const gs = female ? 0.86 : 1.08
+    const pts = female
+      ? [[0.222, 1.072, -0.012], [0.238, 1.022, -0.006], [0.26, 0.946, 0.004], [0.278, 0.892, 0.01], [0.285, 0.872, 0.013]]
+      : [[0.275, 1.145, -0.014], [0.292, 1.09, -0.008], [0.318, 1.0, 0.004], [0.338, 0.94, 0.011], [0.345, 0.92, 0.015]]
+    smoothTube(
+      [goldMat, armorMat, armorMat, goldMat],
+      pts.map((p, idx) => ({ p, rx: (0.048 - idx * 0.0022) * gs, rz: (0.048 - idx * 0.0022) * gs })),
+      16,
+      true,
+      true,
+    )
+  })
+
+  part('Greaves')
+  sides(() => {
+    const kx = D.kneeX
+    const ky = D.kneeY
+    const gs = female ? 0.9 : 1.14
+    smoothTube(
+      [goldMat, armorMat, armorMat, goldMat],
+      [
+        { p: [kx, ky + 0.01, 0.016], rx: 0.062 * gs, rz: 0.066 * gs },
+        { p: [kx + 0.001, ky - 0.045, 0.01], rx: 0.063 * gs, rz: 0.068 * gs },
+        { p: [kx + 0.002, ky - 0.16, -0.002], rx: 0.065 * gs, rz: 0.072 * gs },
+        { p: [kx + 0.003, 0.165, -0.002], rx: 0.055 * gs, rz: 0.058 * gs },
+        { p: [kx + 0.004, 0.105, 0.002], rx: 0.05 * gs, rz: 0.054 * gs },
+      ],
+      18,
+      true,
+      true,
+    )
+    diamond(goldMat, kx, ky, 0.078 * gs, 0.034 * gs, 0.044 * gs, 0.02 * gs, bronzeMat)
+    diamond(manaGem, kx, ky, 0.096 * gs, 0.013 * gs, 0.018 * gs, 0.008 * gs)
+  })
+
+  // =========================================================================
+  // PART 7: MODULAR AAA WEAPONS
+  // =========================================================================
+  part('Fantasy_Sword')
+  place([-D.handX - 0.012, D.handY - 0.022, 0.056], [1.18, -0.16, 0.28], () => {
+    const bw = female ? 0.036 : 0.056
+    const bl = female ? 0.9 : 1.0
+    sculptLathe(
+      [goldMat, leatherDark, leatherMat, leatherDark, goldMat],
+      [
+        { y: -0.18, rx: 0.024 },
+        { y: -0.135, rx: 0.016 },
+        { y: -0.02, rx: 0.015 },
+        { y: 0.075, rx: 0.017 },
+        { y: 0.105, rx: 0.024 },
+        { y: 0.125, rx: 0.027 },
+      ],
+      14,
+    )
+    smoothOrb(goldMat, 0, -0.195, 0, 0.027, 0.025, 0.027, 1)
+    panel(goldMat, [[0, 0.15], [-0.14, 0.185], [-0.105, 0.112], [0, 0.092], [0.105, 0.112], [0.14, 0.185]], 0.022, 0.044, bronzeMat)
+    diamond(manaGem, 0, 0.13, 0.026, 0.024, 0.026, 0.014)
+    diamond(manaGem, 0, 0.13, -0.026, 0.024, 0.026, -0.014)
+    for (const dir of [1, -1]) {
+      place([0, 0, 0], [0, dir < 0 ? Math.PI : 0, 0], () => {
+        panel(bladeMat, [[0, 0.145], [bw, 0.175], [bw * 0.86, bl * 0.82], [0, bl], [-bw * 0.86, bl * 0.82], [-bw, 0.175]], 0.004, 0.004, armorMat, [0, bl * 0.56, 0.024])
+        panel(manaGem, [[0, 0.2], [bw * 0.28, 0.23], [bw * 0.2, bl * 0.72], [0, bl * 0.8], [-bw * 0.2, bl * 0.72], [-bw * 0.28, 0.23]], 0.022, 0.004, manaGem)
+      })
+    }
+  })
+
+  part('Magic_Staff')
+  place([-D.handX - 0.01, D.handY - 0.015, 0.04], [0.18, 0, 0.08], () => {
+    sculptLathe(
+      [goldMat, staffWood, staffWood, goldMat, staffWood, goldMat],
+      [
+        { y: -0.78, rx: 0.013 },
+        { y: -0.72, rx: 0.02 },
+        { y: -0.1, rx: 0.018 },
+        { y: 0.08, rx: 0.021 },
+        { y: 0.64, rx: 0.021 },
+        { y: 0.72, rx: 0.034 },
+        { y: 0.77, rx: 0.027 },
+      ],
+      16,
+    )
+    for (const s of [1, -1]) {
+      smoothTube(
+        goldMat,
+        [
+          { p: [0, 0.75, 0], rx: 0.024, rz: 0.02 },
+          { p: [s * 0.072, 0.815, 0], rx: 0.02, rz: 0.016 },
+          { p: [s * 0.095, 0.905, 0], rx: 0.016, rz: 0.014 },
+          { p: [s * (female ? 0.038 : 0.056), 0.995, 0], rx: 0.011, rz: 0.01 },
+        ],
+        12,
+        true,
+        true,
+      )
+    }
+    smoothOrb(arcaneOrb, 0, 0.895, 0, 0.055, 0.055, 0.055, 2)
+    diamond(manaGem, 0, 0.895, 0.054, 0.019, 0.023, 0.011)
+  })
+
+  part('Shield_Emblem')
+  place([D.handX + 0.05, D.handY + 0.03, 0.055], [-0.08, 0.78, -0.14], () => {
+    const ss = female ? 0.84 : 1.05
+    const kite = [
+      [0, 0.27 * ss],
+      [-0.12 * ss, 0.22 * ss],
+      [-0.19 * ss, 0.18 * ss],
+      [-0.17 * ss, -0.02 * ss],
+      [-0.11 * ss, -0.18 * ss],
+      [0, -0.29 * ss],
+      [0.11 * ss, -0.18 * ss],
+      [0.17 * ss, -0.02 * ss],
+      [0.19 * ss, 0.18 * ss],
+      [0.12 * ss, 0.22 * ss],
+    ]
+    const dome = (x, y) => 0.048 - 0.55 * x * x - 0.22 * y * y
+    panel(goldMat, kite, dome, 0.024, bronzeMat)
+    panel(armorMat, kite.map(([x, y]) => [x * 0.84, y * 0.84]), (x, y) => dome(x, y) + 0.008, 0.014, bronzeMat)
+    diamond(goldMat, 0, 0.02, 0.064, 0.052 * ss, 0.072 * ss, 0.02, bronzeMat)
+    diamond(manaGem, 0, 0.02, 0.084, 0.026 * ss, 0.04 * ss, 0.014)
+  })
+
+  // =========================================================================
+  // 4. PACK COMPACT INDEXED GLB 2.0 WITH EMBEDDED PNG TEXTURES
+  // =========================================================================
+  const PART_ORDER = [
+    'Body',
+    'Face_Head',
+    'Hair',
+    'Underwear',
+    'Tunic_Shirt',
+    'Trousers',
+    'Boots',
+    'Gloves',
+    'Belt_Sash',
+    'Cape_Cloak',
+    'Chest_Armor',
+    'Pauldrons',
+    'Gauntlets',
+    'Greaves',
+    'Fantasy_Sword',
+    'Magic_Staff',
+    'Shield_Emblem',
+  ]
+
+  const root = {
+    asset: {
+      version: '2.0',
+      generator: female
+        ? 'GLB Parts Studio Anime Fantasy Female AAA'
+        : 'GLB Parts Studio Anime Fantasy Male AAA',
+    },
+    scene: 0,
+    scenes: [{ name: female ? 'Anime Fantasy Female' : 'Anime Fantasy Male', nodes: [] }],
+    nodes: [],
+    meshes: [],
+    materials: mats,
+    samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }],
+    textures,
+    images: [],
+    buffers: [],
+    bufferViews: [],
+    accessors: [],
+  }
+
+  const chunks = []
+  let offset = 0
+
+  function appendBuffer(buf, target) {
+    const pad = (4 - (buf.length % 4)) % 4
+    chunks.push(pad ? Buffer.concat([buf, Buffer.alloc(pad)]) : buf)
+    const view = { buffer: 0, byteLength: buf.length, byteOffset: offset }
+    if (target) view.target = target
+    offset += buf.length + pad
+    return root.bufferViews.push(view) - 1
+  }
+
+  for (const img of images) {
+    const bufferView = appendBuffer(img.bytes, undefined)
+    root.images.push({ name: img.name, mimeType: 'image/png', bufferView })
+  }
+
+  function attrib(values, comps, withBounds = false) {
+    const raw = Buffer.from(new Float32Array(values).buffer)
+    const bufferView = appendBuffer(raw, 34962)
+    const item = {
+      bufferView,
+      componentType: 5126,
+      type: comps === 2 ? 'VEC2' : 'VEC3',
+      count: values.length / comps,
+    }
+    if (withBounds) {
+      const min = Array(comps).fill(Infinity)
+      const max = Array(comps).fill(-Infinity)
+      for (let i = 0; i < values.length; i++) {
+        const c = i % comps
+        if (values[i] < min[c]) min[c] = values[i]
+        if (values[i] > max[c]) max[c] = values[i]
+      }
+      item.min = min
+      item.max = max
+    }
+    return root.accessors.push(item) - 1
+  }
+
+  function indexAttrib(indices) {
+    const use32 = indices.some((idx) => idx > 65535)
+    const raw = Buffer.from((use32 ? new Uint32Array(indices) : new Uint16Array(indices)).buffer)
+    const bufferView = appendBuffer(raw, 34963)
+    return (
+      root.accessors.push({
+        bufferView,
+        componentType: use32 ? 5125 : 5123,
+        type: 'SCALAR',
+        count: indices.length,
+      }) - 1
+    )
+  }
+
+  let totalTriangles = 0
+  for (const name of PART_ORDER) {
+    const primitives = []
+    for (const [materialIndex, { p, n, uv }] of geom.get(name)) {
+      totalTriangles += p.length / 9
+      const hasTex = Boolean(mats[materialIndex].pbrMetallicRoughness?.baseColorTexture)
+      const vMap = new Map()
+      const ip = []
+      const inorm = []
+      const iuv = []
+      const indices = []
+      const vertCount = p.length / 3
+      for (let k = 0; k < vertCount; k++) {
+        const px = p[k * 3]
+        const py = p[k * 3 + 1]
+        const pz = p[k * 3 + 2]
+        const nx = n[k * 3]
+        const ny = n[k * 3 + 1]
+        const nz = n[k * 3 + 2]
+        const u = uv[k * 2]
+        const vv = uv[k * 2 + 1]
+        const key = `${Math.round(px * 1e4)},${Math.round(py * 1e4)},${Math.round(pz * 1e4)},${Math.round(nx * 1e3)},${Math.round(ny * 1e3)},${Math.round(nz * 1e3)},${Math.round(u * 1e3)},${Math.round(vv * 1e3)}`
+        let idx = vMap.get(key)
+        if (idx === undefined) {
+          idx = ip.length / 3
+          vMap.set(key, idx)
+          ip.push(px, py, pz)
+          inorm.push(nx, ny, nz)
+          if (hasTex) iuv.push(u, vv)
+        }
+        indices.push(idx)
+      }
+      const attributes = {
+        POSITION: attrib(ip, 3, true),
+        NORMAL: attrib(inorm, 3, false),
+      }
+      if (hasTex) attributes.TEXCOORD_0 = attrib(iuv, 2, false)
+      primitives.push({
+        attributes,
+        indices: indexAttrib(indices),
+        material: materialIndex,
+      })
+    }
+    root.scenes[0].nodes.push(root.nodes.length)
+    root.nodes.push({ name, mesh: root.meshes.length })
+    root.meshes.push({ name, primitives })
+  }
+
+  root.buffers.push({ byteLength: offset })
+  const rawJson = JSON.stringify(root)
+  const jsonBuf = Buffer.from(rawJson.padEnd(Math.ceil(rawJson.length / 4) * 4, ' '))
+  const words = (...nums) => Buffer.from(new Uint32Array(nums).buffer)
+  const glbBytes = Buffer.concat([
+    words(0x46546c67, 2, 28 + offset + jsonBuf.length, jsonBuf.length, 0x4e4f534a),
+    jsonBuf,
+    words(offset, 0x004e4942),
+    ...chunks,
+  ])
+
+  const outPath = female ? 'src/anime-female.glb' : 'src/anime-male.glb'
+  fs.writeFileSync(outPath, glbBytes)
+  console.log(
+    `${outPath}:`,
+    glbBytes.length,
+    'bytes,',
+    totalTriangles,
+    'triangles,',
+    images.length,
+    'embedded PNG textures,',
+    root.nodes.length,
+    'parts',
+  )
+}
+
+generateCharacter('male')
+generateCharacter('female')

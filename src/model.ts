@@ -8,12 +8,15 @@ import db from 'three/examples/jsm/libs/draco/gltf/draco_decoder.wasm?url'
 import kw from 'three/examples/jsm/libs/basis/basis_transcoder.js?url'
 import kb from 'three/examples/jsm/libs/basis/basis_transcoder.wasm?url'
 import knight from './knight.glb?url'
-import animeFantasy from './anime-fantasy.glb?url'
+import animeMale from './anime-male.glb?url'
+import animeFemale from './anime-female.glb?url'
 import { analyze, groupsByAttribute } from './topology'
 import { extractVrmInfo, isVrmJson, VRM_EXTENSIONS, type VrmInfo } from './vrm'
 import { isFbxBuffer, parseFbxScene } from './fbx'
 export const demo = () => fetch(knight).then((r) => r.arrayBuffer())
-export const demoAnimeFantasy = () => fetch(animeFantasy).then((r) => r.arrayBuffer())
+export const demoAnimeMale = () => fetch(animeMale).then((r) => r.arrayBuffer())
+export const demoAnimeFemale = () => fetch(animeFemale).then((r) => r.arrayBuffer())
+export const demoAnimeFantasy = demoAnimeMale
 export type ModelFormat = 'glb' | 'fbx' | 'vrm'
 export type Part = {
   id: number

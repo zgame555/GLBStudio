@@ -13,6 +13,8 @@ registerHooks({
     return next(specifier, context)
   },
 })
+globalThis.self = globalThis
+globalThis.createImageBitmap = async () => ({ width: 4, height: 4, close() {} })
 globalThis.FileReader = class {
   async readAsArrayBuffer(blob) {
     this.result = await blob.arrayBuffer()
@@ -27,6 +29,7 @@ const { exportPart } = await import('../src/exporter.ts')
 const {
   ANIME_OUTFIT_PRESETS,
   applyAnimeOutfit,
+  detectAnimeGender,
   initialAnimeFantasyParts,
   isAnimeFantasyParts,
 } = await import('../src/wardrobe.ts')
@@ -311,99 +314,203 @@ for (const preset of ['standard', 'godot', 'unity']) {
 
 console.log('Procedural character animations (41 presets incl. Emotion, React & Lie, MMO, Martial Arts & Fitness), clip tools, and GLB exports passed')
 
-// --- 5. Anime Fantasy Base Character (Underwear Starter + Modular Dress-Up + Rig + Natural Motion) ---
-const animeBuf = readFileSync(new URL('../src/anime-fantasy.glb', import.meta.url))
-const animeBase = await readModel(
-  animeBuf.buffer.slice(animeBuf.byteOffset, animeBuf.byteOffset + animeBuf.length),
-  'Anime_Fantasy.glb',
-)
-assert.equal(animeBase.parts.length, 17)
-assert.equal(isAnimeFantasyParts(animeBase.parts), true)
-
-// Starter state wears ONLY base body + underwear (4 visible, 13 outfit/armor/weapon parts hidden)
-const starterParts = initialAnimeFantasyParts(animeBase.parts)
-const visibleStarter = starterParts.filter((p) => !p.hidden).map((p) => p.name)
-assert.deepEqual(visibleStarter, ['Body', 'Face_Head', 'Hair', 'Underwear'])
-
-// Rig Anime Fantasy with exact 17-joint landmarks (both Standard and Mixamo bone names)
-const animeJoints = humanoid(animeBase)
-assert.equal(animeJoints.length, 17)
-const animeRigged = rigModel(
-  animeBase,
-  animeJoints,
-  new Int32Array(animeBase.count).fill(-1),
-  starterParts,
-)
-const animeMixamo = rigModel(
-  animeBase,
-  autoNameJointsForMixamo(animeJoints).joints,
-  new Int32Array(animeBase.count).fill(-1),
-  starterParts,
-)
-
-// Verify bilateral rigid armor splitting (Pauldrons -> UpperArm_L / UpperArm_R) & rigid weapon binding
-for (const modelTest of [animeRigged, animeMixamo]) {
-  const pauldronSrc = modelTest.sources.find((s) => s.node.name === 'Pauldrons')
-  const si = pauldronSrc.mesh.geometry.getAttribute('skinIndex')
-  const sw = pauldronSrc.mesh.geometry.getAttribute('skinWeight')
-  const bonesUsed = new Set()
-  for (let i = 0; i < si.count; i++) {
-    assert.ok(Math.abs(sw.getX(i) - 1) < 1e-4, 'Pauldrons must be 100% rigid per side')
-    bonesUsed.add(si.getX(i))
-  }
-  assert.equal(bonesUsed.size, 2, 'Pauldrons must bind left & right halves to UpperArm_L and UpperArm_R')
-
-  const swordSrc = modelTest.sources.find((s) => s.node.name === 'Fantasy_Sword')
-  const sSw = swordSrc.mesh.geometry.getAttribute('skinWeight')
-  for (let i = 0; i < sSw.count; i++) {
-    assert.ok(Math.abs(sSw.getX(i) - 1) < 1e-4, 'Fantasy_Sword must be 100% rigid on Hand_R')
-  }
-}
-
-// Generate natural-motion animations directly on Anime Fantasy & check secondary wrist/ankle tracks
-const animeWalk = generateCharacterAnimation(animeRigged, 'walk')
-const animeDance = generateCharacterAnimation(animeRigged, 'swordDance')
-const animePushup = generateCharacterAnimation(animeRigged, 'pushUpAnim')
-assert.ok(animeWalk.tracks.some((tr) => tr.name === 'Foot_L.quaternion'), 'Natural walk animates ankles')
-assert.ok(animeDance.tracks.some((tr) => tr.name === 'Hand_L.quaternion'), 'Natural motion drives trailing wrists')
-
-// WYSIWYG outfit export: Base Underwear vs Armored Knight preset (both pass gltf-validator 0 errors)
-const baseVisibleIds = concat(starterParts.filter((p) => !p.hidden).map((p) => p.ids))
-const armoredPreset = ANIME_OUTFIT_PRESETS.find((p) => p.id === 'armored')
-const armoredParts = applyAnimeOutfit(starterParts, armoredPreset.visibleParts)
-const armoredVisibleIds = concat(armoredParts.filter((p) => !p.hidden).map((p) => p.ids))
-assert.ok(armoredVisibleIds.length > baseVisibleIds.length * 1.3, 'Armored outfit adds clothes, armor & weapons')
-
-const baseExp = await exportPart({
-  root: animeRigged.gltf.scene,
-  faces: asFaces(animeRigged, baseVisibleIds),
-  keepRig: true,
-  animations: true,
-  pivot: 'original',
-  clips: [animeWalk, animePushup],
-  name: 'Anime_Fantasy_Underwear_Rig',
-  preset: 'standard',
-})
-const armoredExp = await exportPart({
-  root: animeRigged.gltf.scene,
-  faces: asFaces(animeRigged, armoredVisibleIds),
-  keepRig: true,
-  animations: true,
-  pivot: 'original',
-  clips: [animeWalk, animeDance],
-  name: 'Anime_Fantasy_Armored_Rig',
-  preset: 'godot',
-})
-for (const [label, exp, strictWarn] of [
-  ['Anime Base Underwear', baseExp, true],
-  ['Anime Armored Godot', armoredExp, false],
+// --- 5. AAA Anime Fantasy Male & Female Base Characters (Baked PNGs + Mannequin/Underwear/Dress-Up + Rig + Natural Motion) ---
+for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
+  ['male', '../src/anime-male.glb', 'Anime_Fantasy_Male.glb', 0.92, 0.96],
+  ['female', '../src/anime-female.glb', 'Anime_Fantasy_Female.glb', 0.85, 0.89],
 ]) {
-  const { issues } = await validateBytes(exp.bytes)
-  assert.equal(issues.numErrors, 0, `${label} GLB errors: ${JSON.stringify(issues.messages)}`)
-  if (strictWarn) {
-    assert.equal(issues.numWarnings, 0, `${label} GLB warnings: ${JSON.stringify(issues.messages)}`)
+  const animeBuf = readFileSync(new URL(relPath, import.meta.url))
+  const animeBase = await readModel(
+    animeBuf.buffer.slice(animeBuf.byteOffset, animeBuf.byteOffset + animeBuf.length),
+    expectedFile,
+  )
+  assert.equal(animeBase.parts.length, 17)
+  assert.equal(isAnimeFantasyParts(animeBase.parts), true)
+  assert.equal(detectAnimeGender(animeBase), gender)
+  assert.ok((animeBase.json?.images?.length ?? 0) >= 10, `${gender} AAA model must include baked PNG textures`)
+
+  // Starter state wears base body + underwear (4 visible, 13 outfit/armor/weapon parts hidden)
+  const starterParts = initialAnimeFantasyParts(animeBase.parts)
+  assert.deepEqual(
+    starterParts.filter((p) => !p.hidden).map((p) => p.name),
+    ['Body', 'Face_Head', 'Hair', 'Underwear'],
+  )
+
+  // Neutral Mannequin preset hides underwear too (3 base parts only)
+  const mannequinPreset = ANIME_OUTFIT_PRESETS.find((p) => p.id === 'mannequin')
+  const mannequinParts = applyAnimeOutfit(starterParts, mannequinPreset.visibleParts)
+  assert.deepEqual(
+    mannequinParts.filter((p) => !p.hidden).map((p) => p.name),
+    ['Body', 'Face_Head', 'Hair'],
+  )
+
+  // Rig with exact gender-specific 17-joint landmarks (both Standard and Mixamo bone names)
+  const animeJoints = humanoid(animeBase)
+  assert.equal(animeJoints.length, 17)
+  assert.ok(
+    animeJoints[0].point[1] >= minHipsY && animeJoints[0].point[1] <= maxHipsY,
+    `${gender} hips height ${animeJoints[0].point[1]} out of expected [${minHipsY}, ${maxHipsY}]`,
+  )
+  const animeRigged = rigModel(
+    animeBase,
+    animeJoints,
+    new Int32Array(animeBase.count).fill(-1),
+    starterParts,
+  )
+  const animeMixamo = rigModel(
+    animeBase,
+    autoNameJointsForMixamo(animeJoints).joints,
+    new Int32Array(animeBase.count).fill(-1),
+    starterParts,
+  )
+
+  // Verify bilateral rigid armor splitting (Pauldrons -> UpperArm_L / UpperArm_R) & rigid weapon binding
+  for (const modelTest of [animeRigged, animeMixamo]) {
+    const pauldronSrc = modelTest.sources.find((s) => s.node.name === 'Pauldrons')
+    const si = pauldronSrc.mesh.geometry.getAttribute('skinIndex')
+    const sw = pauldronSrc.mesh.geometry.getAttribute('skinWeight')
+    const bonesUsed = new Set()
+    for (let i = 0; i < si.count; i++) {
+      assert.ok(Math.abs(sw.getX(i) - 1) < 1e-4, `${gender} Pauldrons must be 100% rigid per side`)
+      bonesUsed.add(si.getX(i))
+    }
+    assert.equal(bonesUsed.size, 2, `${gender} Pauldrons must bind left & right halves to UpperArm_L/R`)
+
+    const swordSrc = modelTest.sources.find((s) => s.node.name === 'Fantasy_Sword')
+    const sSw = swordSrc.mesh.geometry.getAttribute('skinWeight')
+    for (let i = 0; i < sSw.count; i++) {
+      assert.ok(Math.abs(sSw.getX(i) - 1) < 1e-4, `${gender} Fantasy_Sword must be 100% rigid on Hand_R`)
+    }
+
+    // Verify ribcage / torso shell has ZERO arm bone weight (no flying-squirrel ribcage ballooning when raising arms!)
+    const bodySrc = modelTest.sources.find((s) => s.node.name === 'Body')
+    const bPos = bodySrc.mesh.geometry.getAttribute('position')
+    const bSi = bodySrc.mesh.geometry.getAttribute('skinIndex')
+    const bSw = bodySrc.mesh.geometry.getAttribute('skinWeight')
+    const bonesList = bodySrc.mesh.skeleton.bones
+    const armIndices = new Set(
+      bonesList
+        .map((b, idx) => (/Arm|Hand/i.test(b.name) ? idx : -1))
+        .filter((idx) => idx >= 0),
+    )
+    const rightLegIndices = new Set(
+      bonesList
+        .map((b, idx) => (/(Leg|Foot)_R|Right.*(Leg|Foot)/i.test(b.name) ? idx : -1))
+        .filter((idx) => idx >= 0),
+    )
+    let ribVertsChecked = 0
+    let leftLegChecked = 0
+    for (let i = 0; i < bPos.count; i++) {
+      const px = bPos.getX(i)
+      const py = bPos.getY(i)
+      // Ribcage sides (between waist and armpit, inside shoulder width)
+      if (Math.abs(px) < 0.145 && py > minHipsY + 0.1 && py < minHipsY + 0.34) {
+        ribVertsChecked++
+        for (let k = 0; k < 4; k++) {
+          const w = bSw.getComponent(i, k)
+          const bi = bSi.getComponent(i, k)
+          if (w > 1e-3) {
+            assert.ok(!armIndices.has(bi), `${gender} ribcage vertex (${px.toFixed(2)},${py.toFixed(2)}) leaked weight ${w.toFixed(2)} to arm bone ${bonesList[bi].name}`)
+          }
+        }
+      }
+      // Left lower leg must never pull toward Right leg bones
+      if (px > 0.04 && py < minHipsY - 0.15) {
+        leftLegChecked++
+        for (let k = 0; k < 4; k++) {
+          const w = bSw.getComponent(i, k)
+          const bi = bSi.getComponent(i, k)
+          if (w > 1e-3) {
+            assert.ok(!rightLegIndices.has(bi), `${gender} left leg leaked weight ${w.toFixed(2)} to right leg bone ${bonesList[bi].name}`)
+          }
+        }
+      }
+    }
+    assert.ok(ribVertsChecked >= 60 && leftLegChecked >= 60)
+
+    // Verify NO Underwear vertex ever receives Arm/Hand bone weights (no floating underwear discs!)
+    const legIndices = new Set(
+      bonesList
+        .map((b, idx) => (/Leg|Foot/i.test(b.name) ? idx : -1))
+        .filter((idx) => idx >= 0),
+    )
+    for (const uSrc of modelTest.sources.filter((s) => s.node.name === 'Underwear')) {
+      const uSi = uSrc.mesh.geometry.getAttribute('skinIndex')
+      const uSw = uSrc.mesh.geometry.getAttribute('skinWeight')
+      for (let i = 0; i < uSi.count; i++) {
+        for (let k = 0; k < 4; k++) {
+          const w = uSw.getComponent(i, k)
+          const bi = uSi.getComponent(i, k)
+          if (w > 1e-3) {
+            assert.ok(!armIndices.has(bi), `${gender} Underwear vertex leaked weight ${w.toFixed(2)} to arm bone ${bonesList[bi].name}`)
+          }
+        }
+      }
+    }
+    // Verify ALL Body finger/hand vertices (outer side |x| > 0.24) never get Leg weights (no detached floating fingers!)
+    let handVertsChecked = 0
+    for (let i = 0; i < bPos.count; i++) {
+      if (Math.abs(bPos.getX(i)) > 0.24 && bPos.getY(i) < minHipsY + 0.05) {
+        handVertsChecked++
+        for (let k = 0; k < 4; k++) {
+          const w = bSw.getComponent(i, k)
+          const bi = bSi.getComponent(i, k)
+          if (w > 1e-3) {
+            assert.ok(!legIndices.has(bi), `${gender} hand/finger vertex leaked weight ${w.toFixed(2)} to leg bone ${bonesList[bi].name}`)
+          }
+        }
+      }
+    }
+    assert.ok(handVertsChecked >= 40)
+  }
+
+  // Generate natural-motion animations directly on rigged Male & Female characters
+  const animeWalk = generateCharacterAnimation(animeRigged, 'walk')
+  const animeDance = generateCharacterAnimation(animeRigged, 'swordDance')
+  const animePushup = generateCharacterAnimation(animeRigged, 'pushUpAnim')
+  assert.ok(animeWalk.tracks.some((tr) => tr.name === 'Foot_L.quaternion'), 'Natural walk animates ankles')
+  assert.ok(animeDance.tracks.some((tr) => tr.name === 'Hand_L.quaternion'), 'Natural motion drives trailing wrists')
+
+  // WYSIWYG outfit export: Base Underwear vs Armored preset (validated by gltf-validator)
+  const baseVisibleIds = concat(starterParts.filter((p) => !p.hidden).map((p) => p.ids))
+  const armoredPreset = ANIME_OUTFIT_PRESETS.find((p) => p.id === 'armored')
+  const armoredParts = applyAnimeOutfit(starterParts, armoredPreset.visibleParts)
+  const armoredVisibleIds = concat(armoredParts.filter((p) => !p.hidden).map((p) => p.ids))
+  assert.ok(armoredVisibleIds.length > baseVisibleIds.length * 1.3, 'Armored outfit adds clothes, armor & weapons')
+
+  const baseExp = await exportPart({
+    root: animeRigged.gltf.scene,
+    parser: animeRigged.gltf.parser,
+    faces: asFaces(animeRigged, baseVisibleIds),
+    keepRig: true,
+    animations: true,
+    pivot: 'original',
+    clips: [animeWalk, animePushup],
+    name: `Anime_Fantasy_${gender}_Base_Rig`,
+    preset: 'standard',
+  })
+  const armoredExp = await exportPart({
+    root: animeRigged.gltf.scene,
+    parser: animeRigged.gltf.parser,
+    faces: asFaces(animeRigged, armoredVisibleIds),
+    keepRig: true,
+    animations: true,
+    pivot: 'original',
+    clips: [animeWalk, animeDance],
+    name: `Anime_Fantasy_${gender}_Armored_Rig`,
+    preset: 'godot',
+  })
+  for (const [label, exp, strictWarn] of [
+    [`Anime ${gender} Base`, baseExp, true],
+    [`Anime ${gender} Armored Godot`, armoredExp, false],
+  ]) {
+    const { issues } = await validateBytes(exp.bytes)
+    assert.equal(issues.numErrors, 0, `${label} GLB errors: ${JSON.stringify(issues.messages)}`)
+    if (strictWarn) {
+      assert.equal(issues.numWarnings, 0, `${label} GLB warnings: ${JSON.stringify(issues.messages)}`)
+    }
   }
 }
 console.log(
-  `Anime Fantasy base character (17 modular parts, underwear starter, bilateral rig, natural motion & WYSIWYG GLB export) passed`,
+  `AAA Anime Fantasy Male & Female characters (baked PNG textures, 17 modular parts each, Mannequin/Underwear/Dress-Up, bilateral rigs & WYSIWYG GLB exports) passed`,
 )

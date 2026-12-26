@@ -40,8 +40,11 @@ import {
   ANIME_OUTFIT_PRESETS,
   ANIME_WARDROBE_ITEMS,
   applyAnimeOutfit,
+  detectAnimeGender,
   initialAnimeFantasyParts,
   isAnimeFantasyParts,
+  itemLabels,
+  presetLabels,
   type WardrobeGroup,
 } from './wardrobe'
 import { updateMaterialPbr } from './textureEdit'
@@ -139,7 +142,8 @@ import {
   toGlobal,
   readModel,
   demo,
-  demoAnimeFantasy,
+  demoAnimeMale,
+  demoAnimeFemale,
   concat,
   partition,
   Mode,
@@ -613,6 +617,7 @@ function App() {
     }
   }
   const hasAnimeWardrobe = useMemo(() => isAnimeFantasyParts(parts), [parts])
+  const animeGender = useMemo(() => detectAnimeGender(m) ?? 'male', [m])
   function toggleWardrobePart(partName: string) {
     const target = parts.find((p) => p.name === partName)
     if (!target) return
@@ -631,19 +636,25 @@ function App() {
     })
     commit(nextParts, nextHidden ? combine(sel, target.ids, m!.count, 'sub') : sel)
   }
-  async function loadBuiltinCharacter(kind: 'knight' | 'anime') {
+  async function loadBuiltinCharacter(kind: 'knight' | 'animeMale' | 'animeFemale') {
     if (kind === 'knight') {
       await load()
       return
     }
-    work(t('กำลังโหลดตัวละคร Anime Fantasy', 'Loading Anime Fantasy'))
+    const isFemale = kind === 'animeFemale'
+    work(
+      isFemale
+        ? t('กำลังโหลด Anime Fantasy (หญิง)', 'Loading Anime Fantasy (Female)')
+        : t('กำลังโหลด Anime Fantasy (ชาย)', 'Loading Anime Fantasy (Male)'),
+    )
     percentage(0)
     show('')
     pop('')
     try {
       const v = view.current!
-      const raw = await demoAnimeFantasy()
-      const baseData = await readModel(raw, 'Anime_Fantasy.glb', v.renderer)
+      const raw = await (isFemale ? demoAnimeFemale() : demoAnimeMale())
+      const fileName = isFemale ? 'Anime_Fantasy_Female.glb' : 'Anime_Fantasy_Male.glb'
+      const baseData = await readModel(raw, fileName, v.renderer)
       const starterParts = initialAnimeFantasyParts(baseData.parts)
       const joints = humanoid(baseData)
       const bind = new Int32Array(baseData.count).fill(-1)
@@ -1624,13 +1635,23 @@ function App() {
             {popup === 'chars' && (
               <nav className="menu charsMenu">
                 <button
-                  className={hasAnimeWardrobe ? 'accent' : ''}
-                  onClick={() => loadBuiltinCharacter('anime')}
+                  className={hasAnimeWardrobe && animeGender === 'male' ? 'accent' : ''}
+                  onClick={() => loadBuiltinCharacter('animeMale')}
+                >
+                  <PersonStanding />
+                  <div>
+                    <b>{t('Anime Fantasy (ชาย)', 'Anime Fantasy (Male)')}</b>
+                    <small>{t('ผู้ชาย • กางเกงใน + แต่งตัว AAA', 'Male • Underwear base + AAA dress-up')}</small>
+                  </div>
+                </button>
+                <button
+                  className={hasAnimeWardrobe && animeGender === 'female' ? 'accent' : ''}
+                  onClick={() => loadBuiltinCharacter('animeFemale')}
                 >
                   <Shirt />
                   <div>
-                    <b>Anime Fantasy</b>
-                    <small>{t('ตัวละครฐาน (กางเกงใน + แต่งตัว)', 'Base body + dress-up')}</small>
+                    <b>{t('Anime Fantasy (หญิง)', 'Anime Fantasy (Female)')}</b>
+                    <small>{t('ผู้หญิง • ชุดชั้นใน + แต่งตัว AAA', 'Female • Innerwear base + AAA dress-up')}</small>
                   </div>
                 </button>
                 <button
@@ -1724,17 +1745,36 @@ function App() {
               </button>
               {wardrobeOpen && (
                 <div className="wardrobeBody">
+                  <div className="wardrobeGender">
+                    <button
+                      type="button"
+                      className={animeGender === 'male' ? 'active' : ''}
+                      onClick={() => animeGender !== 'male' && loadBuiltinCharacter('animeMale')}
+                    >
+                      {t('ผู้ชาย', 'Male')}
+                    </button>
+                    <button
+                      type="button"
+                      className={animeGender === 'female' ? 'active' : ''}
+                      onClick={() => animeGender !== 'female' && loadBuiltinCharacter('animeFemale')}
+                    >
+                      {t('ผู้หญิง', 'Female')}
+                    </button>
+                  </div>
                   <div className="wardrobePresets">
-                    {ANIME_OUTFIT_PRESETS.map((pr) => (
-                      <button
-                        key={pr.id}
-                        type="button"
-                        className="secondary"
-                        onClick={() => commit(applyAnimeOutfit(parts, pr.visibleParts), empty())}
-                      >
-                        {t(pr.labelTh, pr.labelEn)}
-                      </button>
-                    ))}
+                    {ANIME_OUTFIT_PRESETS.map((pr) => {
+                      const [lTh, lEn] = presetLabels(pr, animeGender)
+                      return (
+                        <button
+                          key={pr.id}
+                          type="button"
+                          className="secondary"
+                          onClick={() => commit(applyAnimeOutfit(parts, pr.visibleParts), empty())}
+                        >
+                          {t(lTh, lEn)}
+                        </button>
+                      )
+                    })}
                   </div>
                   {(
                     [
@@ -1750,6 +1790,7 @@ function App() {
                           const p = parts.find((x) => x.name === item.partName)
                           if (!p) return null
                           const worn = !p.hidden
+                          const [lTh, lEn] = itemLabels(item, animeGender)
                           return (
                             <button
                               key={item.partName}
@@ -1758,7 +1799,7 @@ function App() {
                               onClick={() => toggleWardrobePart(item.partName)}
                             >
                               {worn && <Check className="small" />}
-                              {t(item.labelTh, item.labelEn)}
+                              {t(lTh, lEn)}
                             </button>
                           )
                         })}
