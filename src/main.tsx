@@ -35,7 +35,15 @@ import {
   type AutosaveRecord,
   type ProjectPoseState,
 } from './project'
-import { rigModel, type Joint } from './rig'
+import { humanoid, rigModel, type Joint } from './rig'
+import {
+  ANIME_OUTFIT_PRESETS,
+  ANIME_WARDROBE_ITEMS,
+  applyAnimeOutfit,
+  initialAnimeFantasyParts,
+  isAnimeFantasyParts,
+  type WardrobeGroup,
+} from './wardrobe'
 import { updateMaterialPbr } from './textureEdit'
 import type { ExportPresetId } from './exportPresets'
 import type { ExportOptimizeOptions, MaxTextureSize } from './optimize'
@@ -131,6 +139,7 @@ import {
   toGlobal,
   readModel,
   demo,
+  demoAnimeFantasy,
   concat,
   partition,
   Mode,
@@ -374,6 +383,7 @@ function App() {
     [restoredCustomRig, setRestoredCustomRig] = useState<{ joints: Joint[]; bind: Int32Array } | null>(null),
     [restoredPoseState, setRestoredPoseState] = useState<ProjectPoseState | null>(null),
     [projectRevision, setProjectRevision] = useState(0),
+    [wardrobeOpen, setWardrobeOpen] = useState(true),
     [ex, how] = useState('all')
   const poseBridgeRef = useRef<PoseBridge | null>(null)
   const dirtyProjectRef = useRef(false)
@@ -596,6 +606,96 @@ function App() {
       chooseClips(liveData.gltf.animations.map((c) => c.name))
       dirtyProjectRef.current = false
       flash(t('เปิดโปรเจกต์แล้ว • ', 'Opened project • ') + (labelName || proj.sourceName))
+    } catch (e) {
+      fail(formatErr(e))
+    } finally {
+      work('')
+    }
+  }
+  const hasAnimeWardrobe = useMemo(() => isAnimeFantasyParts(parts), [parts])
+  function toggleWardrobePart(partName: string) {
+    const target = parts.find((p) => p.name === partName)
+    if (!target) return
+    const nextHidden = !target.hidden
+    // When equipping a right-hand weapon (Sword vs Magic Staff), gently stow the other right-hand weapon
+    const exclusiveR =
+      !nextHidden && (partName === 'Fantasy_Sword' || partName === 'Magic_Staff')
+        ? partName === 'Fantasy_Sword'
+          ? 'Magic_Staff'
+          : 'Fantasy_Sword'
+        : ''
+    const nextParts = parts.map((p) => {
+      if (p.name === partName) return { ...p, hidden: nextHidden }
+      if (exclusiveR && p.name === exclusiveR) return { ...p, hidden: true }
+      return p
+    })
+    commit(nextParts, nextHidden ? combine(sel, target.ids, m!.count, 'sub') : sel)
+  }
+  async function loadBuiltinCharacter(kind: 'knight' | 'anime') {
+    if (kind === 'knight') {
+      await load()
+      return
+    }
+    work(t('กำลังโหลดตัวละคร Anime Fantasy', 'Loading Anime Fantasy'))
+    percentage(0)
+    show('')
+    pop('')
+    try {
+      const v = view.current!
+      const raw = await demoAnimeFantasy()
+      const baseData = await readModel(raw, 'Anime_Fantasy.glb', v.renderer)
+      const starterParts = initialAnimeFantasyParts(baseData.parts)
+      const joints = humanoid(baseData)
+      const bind = new Int32Array(baseData.count).fill(-1)
+      const rigged = rigModel(baseData, joints, bind, starterParts)
+      v.selected = empty()
+      v.configure(defaults)
+      v.setModel(rigged)
+      v.playbackSpeed = 1
+      v.setLoop(true)
+      path.current = []
+      future.current = []
+      captureRestPose(rigged)
+      setRestoredCustomRig({ joints, bind })
+      setRestoredPoseState(null)
+      setEquipment([])
+      setRestGhost(false)
+      setShowOpenEdges(false)
+      setOpenEdgeCount(0)
+      setSequencePlaying(false)
+      setFootSlide(null)
+      dirtyProjectRef.current = false
+      model(rigged)
+      original(baseData)
+      posing(true)
+      setWardrobeOpen(true)
+      setAutoKey(false)
+      setTexEditorOpen(false)
+      setTexEditMat(null)
+      reload((n) => n + 1)
+      set({ parts: starterParts, sel: empty() })
+      search('')
+      expand(true)
+      preferences(defaults)
+      play(false)
+      setSpeed(1)
+      setLoop(true)
+      timeSet(0)
+      index(0)
+      setShowTimeline(false)
+      dest('new')
+      open('')
+      point(undefined)
+      setPivot('original')
+      keep(true)
+      include(false)
+      chooseClips([])
+      flash(
+        t(
+          'พร้อมแต่งตัว Anime Fantasy แล้ว • เลือกใส่เสื้อผ้า เกราะ หรืออาวุธได้เลย',
+          'Anime Fantasy ready • Dress up with clothes, armor, or weapons',
+        ),
+      )
     } catch (e) {
       fail(formatErr(e))
     } finally {
@@ -1138,8 +1238,9 @@ function App() {
     if (!m) return
     const full = which === 'rig' || which === 'static'
     const baseStem = m.name.replace(/\.(glb|fbx|vrm)$/i, '')
+    const visibleIds = concat(parts.filter((p) => !p.hidden).map((p) => p.ids))
     const chosen = full
-      ? [makePart(baseStem + (which === 'rig' ? '_Rig' : '_Pose'), range(m.count))]
+      ? [makePart(baseStem + (which === 'rig' ? '_Rig' : '_Pose'), visibleIds.length ? visibleIds : range(m.count))]
       : which === 'all'
         ? parts
         : which === 'selected'
@@ -1509,6 +1610,42 @@ function App() {
           )}
         </div>
         <div className="head-actions">
+          <div className="popwrap">
+            <button
+              className="secondary"
+              aria-expanded={popup === 'chars'}
+              title={t('สลับตัวละครเริ่มต้นในโปรแกรม', 'Switch built-in starter character')}
+              onClick={() => flip('chars')}
+            >
+              <PersonStanding />
+              <span className="desktop">{t('ตัวละคร', 'Characters')}</span>
+              <ChevronDown className="small" />
+            </button>
+            {popup === 'chars' && (
+              <nav className="menu charsMenu">
+                <button
+                  className={hasAnimeWardrobe ? 'accent' : ''}
+                  onClick={() => loadBuiltinCharacter('anime')}
+                >
+                  <Shirt />
+                  <div>
+                    <b>Anime Fantasy</b>
+                    <small>{t('ตัวละครฐาน (กางเกงใน + แต่งตัว)', 'Base body + dress-up')}</small>
+                  </div>
+                </button>
+                <button
+                  className={!hasAnimeWardrobe && m?.name === 'Aether_Knight.glb' ? 'accent' : ''}
+                  onClick={() => loadBuiltinCharacter('knight')}
+                >
+                  <Shield />
+                  <div>
+                    <b>Aether Knight</b>
+                    <small>{t('อัศวินเกราะเต็มชุด', 'Armored knight')}</small>
+                  </div>
+                </button>
+              </nav>
+            )}
+          </div>
           <input
             ref={file}
             hidden
@@ -1573,6 +1710,65 @@ function App() {
               )}
             </div>
           </div>
+          {hasAnimeWardrobe && (
+            <div className="wardrobeBox">
+              <button
+                type="button"
+                className="wardrobeHead"
+                onClick={() => setWardrobeOpen((o) => !o)}
+              >
+                <Shirt />
+                <span>{t('แต่งตัวตัวละคร', 'Dress-up wardrobe')}</span>
+                <div className="flex" />
+                {wardrobeOpen ? <ChevronDown className="small" /> : <ChevronRight className="small" />}
+              </button>
+              {wardrobeOpen && (
+                <div className="wardrobeBody">
+                  <div className="wardrobePresets">
+                    {ANIME_OUTFIT_PRESETS.map((pr) => (
+                      <button
+                        key={pr.id}
+                        type="button"
+                        className="secondary"
+                        onClick={() => commit(applyAnimeOutfit(parts, pr.visibleParts), empty())}
+                      >
+                        {t(pr.labelTh, pr.labelEn)}
+                      </button>
+                    ))}
+                  </div>
+                  {(
+                    [
+                      ['clothes', t('เสื้อผ้า', 'Clothes')],
+                      ['armor', t('ชุดเกราะ', 'Armor')],
+                      ['weapons', t('อาวุธ', 'Weapons')],
+                    ] as [WardrobeGroup, string][]
+                  ).map(([grp, label]) => (
+                    <div key={grp} className="wardrobeGroup">
+                      <small>{label}</small>
+                      <div className="wardrobeChips">
+                        {ANIME_WARDROBE_ITEMS.filter((item) => item.group === grp).map((item) => {
+                          const p = parts.find((x) => x.name === item.partName)
+                          if (!p) return null
+                          const worn = !p.hidden
+                          return (
+                            <button
+                              key={item.partName}
+                              type="button"
+                              className={worn ? 'worn' : ''}
+                              onClick={() => toggleWardrobePart(item.partName)}
+                            >
+                              {worn && <Check className="small" />}
+                              {t(item.labelTh, item.labelEn)}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <div className="tree">
             <div className="rootRow">
               <button onClick={() => expand(!expanded)}>

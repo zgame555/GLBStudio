@@ -2531,3 +2531,105 @@ canvas.view:focus {
   height: 30px;
   font-size: 12px;
 }
+
+/* --- Built-in Character Switcher & Anime Fantasy Dress-Up Wardrobe --- */
+.menu.charsMenu {
+  min-width: 244px;
+}
+.menu.charsMenu button {
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  height: auto;
+  text-align: left;
+}
+.menu.charsMenu button > div {
+  display: grid;
+  gap: 1px;
+}
+.menu.charsMenu button b {
+  font-size: 13px;
+  font-weight: 560;
+}
+.menu.charsMenu button small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.wardrobeBox {
+  margin: 0 12px 8px;
+  border-radius: 10px;
+  background: #171822;
+  border: 1px solid #353052;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.wardrobeHead {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: #d4c8ff;
+  background: #201d30;
+}
+.wardrobeHead svg {
+  width: 14px;
+  height: 14px;
+  color: var(--purple);
+}
+.wardrobeBody {
+  padding: 8px 9px 9px;
+  display: grid;
+  gap: 8px;
+}
+.wardrobePresets {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+}
+.wardrobePresets button {
+  height: 27px;
+  font-size: 11.5px;
+  padding: 0 6px;
+}
+.wardrobeGroup {
+  display: grid;
+  gap: 4px;
+}
+.wardrobeGroup > small {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.wardrobeChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.wardrobeChips button {
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  gap: 4px;
+  background: #21222d;
+  border: 1px solid var(--line2);
+  color: var(--fg2);
+}
+.wardrobeChips button:hover {
+  background: #2c2d3a;
+  color: var(--fg);
+}
+.wardrobeChips button.worn {
+  background: #352b54;
+  border-color: #6b58b3;
+  color: #dfd4ff;
+}
+.wardrobeChips button svg {
+  width: 11px;
+  height: 11px;
+}

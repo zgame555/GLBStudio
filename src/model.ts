@@ -8,10 +8,12 @@ import db from 'three/examples/jsm/libs/draco/gltf/draco_decoder.wasm?url'
 import kw from 'three/examples/jsm/libs/basis/basis_transcoder.js?url'
 import kb from 'three/examples/jsm/libs/basis/basis_transcoder.wasm?url'
 import knight from './knight.glb?url'
+import animeFantasy from './anime-fantasy.glb?url'
 import { analyze, groupsByAttribute } from './topology'
 import { extractVrmInfo, isVrmJson, VRM_EXTENSIONS, type VrmInfo } from './vrm'
 import { isFbxBuffer, parseFbxScene } from './fbx'
 export const demo = () => fetch(knight).then((r) => r.arrayBuffer())
+export const demoAnimeFantasy = () => fetch(animeFantasy).then((r) => r.arrayBuffer())
 export type ModelFormat = 'glb' | 'fbx' | 'vrm'
 export type Part = {
   id: number
@@ -52,11 +54,15 @@ export function concat(l: Uint32Array[]) {
   return a
 }
 export function category(n: string) {
-  if (/sword|blade|axe|dagger|bow|staff|weapon|spear|wand|ดาบ|อาวุธ/i.test(n)) return 'Weapon'
-  if (/helm|pauld|shield|breast|armor|mail|gaunt|boot|glove|greave|tasset|belt|หมวก|เกราะ/i.test(n))
+  if (/sword|blade|axe|dagger|bow|staff|weapon|spear|wand|ดาบ|อาวุธ|คทา/i.test(n)) return 'Weapon'
+  if (
+    /helm|pauld|shield|breast|armor|mail|gaunt|boot|glove|greave|tasset|belt|tunic|shirt|trouser|pant|หมวก|เกราะ|เสื้อ|กางเกง|รองเท้า|ถุงมือ/i.test(
+      n,
+    )
+  )
     return 'Armor'
-  if (/head|hair|body|hand|arm|face|eye|leg|torso|ผม|ตัว/i.test(n)) return 'Body'
-  if (/cape|wing|tail|gem|horn|amulet|ring/i.test(n)) return 'Accessory'
+  if (/head|hair|body|hand|arm|face|eye|leg|torso|underwear|ผม|ตัว|กางเกงใน/i.test(n)) return 'Body'
+  if (/cape|cloak|sash|wing|tail|gem|horn|amulet|ring|ผ้าคลุม|เข็มขัด/i.test(n)) return 'Accessory'
   return 'Other'
 }
 export const makePart = (name: string, ids: Uint32Array, cat = category(name)): Part => ({

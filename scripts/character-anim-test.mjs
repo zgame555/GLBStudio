@@ -20,10 +20,16 @@ globalThis.FileReader = class {
   }
 }
 
-const { readModel, range } = await import('../src/model.ts')
+const { readModel, range, asFaces, concat } = await import('../src/model.ts')
 const { humanoid, rigModel } = await import('../src/rig.ts')
 const { autoNameJointsForMixamo } = await import('../src/mixamo.ts')
 const { exportPart } = await import('../src/exporter.ts')
+const {
+  ANIME_OUTFIT_PRESETS,
+  applyAnimeOutfit,
+  initialAnimeFantasyParts,
+  isAnimeFantasyParts,
+} = await import('../src/wardrobe.ts')
 const {
   POSE_PRESETS,
   evaluatePosePreset,
@@ -304,3 +310,100 @@ for (const preset of ['standard', 'godot', 'unity']) {
 }
 
 console.log('Procedural character animations (41 presets incl. Emotion, React & Lie, MMO, Martial Arts & Fitness), clip tools, and GLB exports passed')
+
+// --- 5. Anime Fantasy Base Character (Underwear Starter + Modular Dress-Up + Rig + Natural Motion) ---
+const animeBuf = readFileSync(new URL('../src/anime-fantasy.glb', import.meta.url))
+const animeBase = await readModel(
+  animeBuf.buffer.slice(animeBuf.byteOffset, animeBuf.byteOffset + animeBuf.length),
+  'Anime_Fantasy.glb',
+)
+assert.equal(animeBase.parts.length, 17)
+assert.equal(isAnimeFantasyParts(animeBase.parts), true)
+
+// Starter state wears ONLY base body + underwear (4 visible, 13 outfit/armor/weapon parts hidden)
+const starterParts = initialAnimeFantasyParts(animeBase.parts)
+const visibleStarter = starterParts.filter((p) => !p.hidden).map((p) => p.name)
+assert.deepEqual(visibleStarter, ['Body', 'Face_Head', 'Hair', 'Underwear'])
+
+// Rig Anime Fantasy with exact 17-joint landmarks (both Standard and Mixamo bone names)
+const animeJoints = humanoid(animeBase)
+assert.equal(animeJoints.length, 17)
+const animeRigged = rigModel(
+  animeBase,
+  animeJoints,
+  new Int32Array(animeBase.count).fill(-1),
+  starterParts,
+)
+const animeMixamo = rigModel(
+  animeBase,
+  autoNameJointsForMixamo(animeJoints).joints,
+  new Int32Array(animeBase.count).fill(-1),
+  starterParts,
+)
+
+// Verify bilateral rigid armor splitting (Pauldrons -> UpperArm_L / UpperArm_R) & rigid weapon binding
+for (const modelTest of [animeRigged, animeMixamo]) {
+  const pauldronSrc = modelTest.sources.find((s) => s.node.name === 'Pauldrons')
+  const si = pauldronSrc.mesh.geometry.getAttribute('skinIndex')
+  const sw = pauldronSrc.mesh.geometry.getAttribute('skinWeight')
+  const bonesUsed = new Set()
+  for (let i = 0; i < si.count; i++) {
+    assert.ok(Math.abs(sw.getX(i) - 1) < 1e-4, 'Pauldrons must be 100% rigid per side')
+    bonesUsed.add(si.getX(i))
+  }
+  assert.equal(bonesUsed.size, 2, 'Pauldrons must bind left & right halves to UpperArm_L and UpperArm_R')
+
+  const swordSrc = modelTest.sources.find((s) => s.node.name === 'Fantasy_Sword')
+  const sSw = swordSrc.mesh.geometry.getAttribute('skinWeight')
+  for (let i = 0; i < sSw.count; i++) {
+    assert.ok(Math.abs(sSw.getX(i) - 1) < 1e-4, 'Fantasy_Sword must be 100% rigid on Hand_R')
+  }
+}
+
+// Generate natural-motion animations directly on Anime Fantasy & check secondary wrist/ankle tracks
+const animeWalk = generateCharacterAnimation(animeRigged, 'walk')
+const animeDance = generateCharacterAnimation(animeRigged, 'swordDance')
+const animePushup = generateCharacterAnimation(animeRigged, 'pushUpAnim')
+assert.ok(animeWalk.tracks.some((tr) => tr.name === 'Foot_L.quaternion'), 'Natural walk animates ankles')
+assert.ok(animeDance.tracks.some((tr) => tr.name === 'Hand_L.quaternion'), 'Natural motion drives trailing wrists')
+
+// WYSIWYG outfit export: Base Underwear vs Armored Knight preset (both pass gltf-validator 0 errors)
+const baseVisibleIds = concat(starterParts.filter((p) => !p.hidden).map((p) => p.ids))
+const armoredPreset = ANIME_OUTFIT_PRESETS.find((p) => p.id === 'armored')
+const armoredParts = applyAnimeOutfit(starterParts, armoredPreset.visibleParts)
+const armoredVisibleIds = concat(armoredParts.filter((p) => !p.hidden).map((p) => p.ids))
+assert.ok(armoredVisibleIds.length > baseVisibleIds.length * 1.3, 'Armored outfit adds clothes, armor & weapons')
+
+const baseExp = await exportPart({
+  root: animeRigged.gltf.scene,
+  faces: asFaces(animeRigged, baseVisibleIds),
+  keepRig: true,
+  animations: true,
+  pivot: 'original',
+  clips: [animeWalk, animePushup],
+  name: 'Anime_Fantasy_Underwear_Rig',
+  preset: 'standard',
+})
+const armoredExp = await exportPart({
+  root: animeRigged.gltf.scene,
+  faces: asFaces(animeRigged, armoredVisibleIds),
+  keepRig: true,
+  animations: true,
+  pivot: 'original',
+  clips: [animeWalk, animeDance],
+  name: 'Anime_Fantasy_Armored_Rig',
+  preset: 'godot',
+})
+for (const [label, exp, strictWarn] of [
+  ['Anime Base Underwear', baseExp, true],
+  ['Anime Armored Godot', armoredExp, false],
+]) {
+  const { issues } = await validateBytes(exp.bytes)
+  assert.equal(issues.numErrors, 0, `${label} GLB errors: ${JSON.stringify(issues.messages)}`)
+  if (strictWarn) {
+    assert.equal(issues.numWarnings, 0, `${label} GLB warnings: ${JSON.stringify(issues.messages)}`)
+  }
+}
+console.log(
+  `Anime Fantasy base character (17 modular parts, underwear starter, bilateral rig, natural motion & WYSIWYG GLB export) passed`,
+)

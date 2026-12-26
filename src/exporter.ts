@@ -221,6 +221,12 @@ function bakeSkin(src: THREE.SkinnedMesh, geometry: THREE.BufferGeometry) {
 
 function keepClips(input: ExportInput, copies: Map<THREE.Object3D, THREE.Object3D>) {
   if (!input.animations) return []
+  const bonesByName = new Map<string, THREE.Bone>()
+  for (const src of copies.keys()) {
+    if (src instanceof THREE.Bone && src.name && !bonesByName.has(src.name)) {
+      bonesByName.set(src.name, src)
+    }
+  }
   const out: THREE.AnimationClip[] = []
   for (const clip of input.clips) {
     const tracks: THREE.KeyframeTrack[] = []
@@ -236,9 +242,16 @@ function keepClips(input: ExportInput, copies: Map<THREE.Object3D, THREE.Object3
         : rawProp
       if (!['position', 'quaternion', 'scale', 'morphTargetInfluences'].includes(propName))
         continue
-      let source = THREE.PropertyBinding.findNode(input.root, binding.nodeName) as
-        | THREE.Object3D
-        | undefined
+      // Prefer Bone targets over same-named mesh groups for transform tracks
+      let source: THREE.Object3D | undefined =
+        propName !== 'morphTargetInfluences' && binding.objectName !== 'bones'
+          ? bonesByName.get(binding.nodeName) ?? (rawNodeName ? bonesByName.get(rawNodeName) : undefined)
+          : undefined
+      if (!source) {
+        source = THREE.PropertyBinding.findNode(input.root, binding.nodeName) as
+          | THREE.Object3D
+          | undefined
+      }
       if (!source && rawNodeName) {
         source = input.root.getObjectByName(rawNodeName)
       }
@@ -309,7 +322,18 @@ function releaseCheck(scene: THREE.Object3D) {
 // An attached skin already carries its original mesh world matrix in
 // bindMatrix. glTF ignores skin-node parent transforms, so generated skins
 // can be exported at the scene root without losing the original placement.
-function liftGeneratedSkins(scene: THREE.Scene, copies: Map<THREE.Object3D, THREE.Object3D>) {
+function liftGeneratedSkins(
+  scene: THREE.Scene,
+  copies: Map<THREE.Object3D, THREE.Object3D>,
+  clips: THREE.AnimationClip[],
+) {
+  const animatedUuids = new Set<string>()
+  for (const c of clips) {
+    for (const t of c.tracks) {
+      const dot = t.name.indexOf('.')
+      if (dot > 0) animatedUuids.add(t.name.slice(0, dot))
+    }
+  }
   const lifted: THREE.SkinnedMesh[][] = []
   const parents = new Map<THREE.Object3D, THREE.SkinnedMesh[]>()
   for (const [source, node] of copies) {
@@ -323,6 +347,7 @@ function liftGeneratedSkins(scene: THREE.Scene, copies: Map<THREE.Object3D, THRE
       )
     )
       continue
+    if (animatedUuids.has(node.uuid) || (node.parent && animatedUuids.has(node.parent.uuid))) continue
     const owner = source.parent!
     const group = source.userData.autoRigGroup
     const matches = group && !node.morphTargetInfluences && !Array.isArray(node.material)
@@ -489,7 +514,7 @@ export async function exportPart(input: ExportInput) {
     for (const child of [...wrapper.children]) scene.add(child)
     scene.remove(wrapper)
   }
-  if (hasSkin && !clips.length) liftGeneratedSkins(scene, copies)
+  if (hasSkin) liftGeneratedSkins(scene, copies, clips)
   if (input.optimize?.dedupeVertices) {
     optimizeStats.removedVertices = dedupeStaticVertices(scene)
   }

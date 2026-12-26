@@ -127,80 +127,97 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
 
   if (id === 'idle') {
     const breath = Math.sin(p)
-    const sway = Math.sin(p * 0.5) * Math.sin(p) // zero at u=0 and u=1
+    const exhaleHold = Math.sin(p - 0.35) * 0.5 + breath * 0.5
+    const weight = Math.sin(p)
+    const glance = Math.sin(p) * 0.7 + Math.sin(p * 2) * 0.3
     return {
-      hipsY: breath * 0.012 * s,
-      hipsX: Math.sin(p) * 0.012 * s,
+      hipsY: (-0.008 + exhaleHold * 0.009) * s,
+      hipsX: weight * 0.006 * s,
       rotations: {
-        hips: [0, Math.sin(p) * 3 * s, Math.sin(p) * -1.5 * s],
-        spine: [(2 + breath * 2.5) * s, Math.sin(p) * -2 * s, 0],
-        spine2: [(2 + breath * 3.5) * s, Math.sin(p) * -3 * s, 0],
-        neck: [-breath * 2 * s, Math.sin(p) * 4 * s, 0],
-        head: [-breath * 1.5 * s, Math.sin(p) * 6 * s, sway * 3 * s],
-        leftUpperArm: [(4 + breath * 2) * s, 0, (13 + breath * 3.5) * s],
-        leftLowerArm: [(-16 - breath * 3) * s, 0, 5 * s],
-        rightUpperArm: [(4 + breath * 2) * s, 0, (-13 - breath * 3.5) * s],
-        rightLowerArm: [(-16 - breath * 3) * s, 0, -5 * s],
-        leftUpperLeg: [-2 * s, 0, 3 * s],
-        leftLowerLeg: [(4 - breath * 1.5) * s, 0, 0],
-        rightUpperLeg: [-2 * s, 0, -3 * s],
-        rightLowerLeg: [(4 - breath * 1.5) * s, 0, 0],
+        hips: [0, weight * 1.8 * s, -weight * 1.2 * s],
+        spine: [(2 + exhaleHold * 2.8) * s, (-1.5 - weight * 2.4) * s, (1.2 + weight * 1.8) * s],
+        spine2: [(2.5 + exhaleHold * 4.4) * s, (-2.5 - weight * 3) * s, (1 + weight * 1.6) * s],
+        neck: [(-1.5 - exhaleHold * 2.2) * s, (2 + glance * 4.8) * s, -weight * 1.4 * s],
+        head: [(-1 - exhaleHold * 1.8) * s, (3 + glance * 7.8) * s, (2 + Math.sin(p * 2) * 2.4) * s],
+        leftUpperArm: [(4 + exhaleHold * 2.4) * s, (3 + weight * 2) * s, (12 + exhaleHold * 4) * s],
+        leftLowerArm: [(-16 - exhaleHold * 3.8) * s, 4 * s, 5 * s],
+        leftHand: [(-4 + exhaleHold * 3.2) * s, 0, 3 * s],
+        rightUpperArm: [(3 + exhaleHold * 2.4) * s, (-3 + weight * 2) * s, (-12 - exhaleHold * 4) * s],
+        rightLowerArm: [(-15 - exhaleHold * 3.8) * s, -4 * s, -5 * s],
+        rightHand: [(-4 + exhaleHold * 3.2) * s, 0, -3 * s],
+        leftUpperLeg: [-1.5 * s, -weight * 1.8 * s, (2.5 + weight * 1.2) * s],
+        leftLowerLeg: [(3 - exhaleHold * 1.2) * s, 0, 0],
+        leftFoot: [(-1.5 + exhaleHold * 0.8) * s, 0, 0],
+        rightUpperLeg: [-1.5 * s, -weight * 1.8 * s, (-2.5 + weight * 1.2) * s],
+        rightLowerLeg: [(3 - exhaleHold * 1.2) * s, 0, 0],
+        rightFoot: [(-1.5 + exhaleHold * 0.8) * s, 0, 0],
       },
     }
   }
 
   if (id === 'walk') {
     const swing = Math.sin(p)
-    const bounce = -Math.abs(Math.sin(p)) * 0.045 + 0.015
-    const kneeL = Math.max(0, Math.sin(p - 0.7)) * 42 + 6
-    const kneeR = Math.max(0, Math.sin(p + Math.PI - 0.7)) * 42 + 6
+    const passing = Math.cos(p)
+    // True gait vertical rhythm: lowest at double-support contact, highest at single-leg passing
+    const bounce = -Math.cos(p * 2) * 0.032 - 0.022
+    const kneeL = Math.max(0, Math.sin(p - 0.65)) * 46 + Math.max(0, Math.sin(p + 1.2)) * 10 + 5
+    const kneeR = Math.max(0, Math.sin(p + Math.PI - 0.65)) * 46 + Math.max(0, Math.sin(p + Math.PI + 1.2)) * 10 + 5
+    const toeOffL = Math.max(0, Math.sin(p - 1.1)) * 26 - Math.max(0, Math.sin(p + 0.5)) * 14
+    const toeOffR = Math.max(0, Math.sin(p + Math.PI - 1.1)) * 26 - Math.max(0, Math.sin(p + Math.PI + 0.5)) * 14
     return {
       hipsY: bounce * s,
-      hipsX: Math.cos(p) * 0.028 * s,
+      hipsX: passing * 0.032 * s,
       rotations: {
-        hips: [3 * s, swing * 11 * s, Math.cos(p) * 3.5 * s],
-        spine: [3 * s, -swing * 6 * s, -Math.cos(p) * 2 * s],
-        spine2: [3 * s, -swing * 8 * s, -Math.cos(p) * 2 * s],
-        neck: [-2 * s, swing * 5 * s, 0],
-        head: [-2 * s, swing * 4 * s, 0],
-        leftUpperLeg: [-swing * 28 * s, 0, 2 * s],
+        hips: [(3.5 + Math.cos(p * 2) * 1.5) * s, swing * 12 * s, passing * 4.2 * s],
+        spine: [(3 - Math.cos(p * 2) * 1) * s, -swing * 6.5 * s, -passing * 2.4 * s],
+        spine2: [(3.5 - Math.cos(p * 2) * 1) * s, -swing * 9.5 * s, -passing * 2.6 * s],
+        neck: [-2 * s, swing * 5.5 * s, passing * 1.2 * s],
+        head: [-2.5 * s, swing * 4.5 * s, -passing * 0.8 * s],
+        leftUpperLeg: [(-swing * 30 - 2) * s, swing * 3 * s, (2.2 - passing * 1.8) * s],
         leftLowerLeg: [kneeL * s, 0, 0],
-        leftFoot: [(swing * 12 - kneeL * 0.25) * s, 0, 0],
-        rightUpperLeg: [swing * 28 * s, 0, -2 * s],
+        leftFoot: [toeOffL * s, 0, 0],
+        rightUpperLeg: [(swing * 30 - 2) * s, -swing * 3 * s, (-2.2 - passing * 1.8) * s],
         rightLowerLeg: [kneeR * s, 0, 0],
-        rightFoot: [(-swing * 12 - kneeR * 0.25) * s, 0, 0],
-        leftUpperArm: [swing * 26 * s, 0, 10 * s],
-        leftLowerArm: [(-18 - Math.max(0, -swing) * 22) * s, 0, 4 * s],
-        rightUpperArm: [-swing * 26 * s, 0, -10 * s],
-        rightLowerArm: [(-18 - Math.max(0, swing) * 22) * s, 0, -4 * s],
+        rightFoot: [toeOffR * s, 0, 0],
+        leftUpperArm: [(swing * 28 + 2) * s, -swing * 5 * s, (10 + Math.abs(swing) * 2.5) * s],
+        leftLowerArm: [(-16 - Math.max(0, -swing) * 26 - Math.max(0, swing) * 4) * s, 4 * s, 4 * s],
+        leftHand: [(swing * 9 - 4) * s, 0, 4 * s],
+        rightUpperArm: [(-swing * 28 + 2) * s, swing * 5 * s, (-10 - Math.abs(swing) * 2.5) * s],
+        rightLowerArm: [(-16 - Math.max(0, swing) * 26 - Math.max(0, -swing) * 4) * s, -4 * s, -4 * s],
+        rightHand: [(-swing * 9 - 4) * s, 0, -4 * s],
       },
     }
   }
 
   if (id === 'run') {
     const swing = Math.sin(p)
-    const bounce = Math.cos(p * 2) * 0.065 - 0.05
-    const kneeL = Math.max(0, Math.sin(p - 0.55)) * 78 + 14
-    const kneeR = Math.max(0, Math.sin(p + Math.PI - 0.55)) * 78 + 14
+    const passing = Math.cos(p)
+    const bounce = Math.cos(p * 2) * 0.072 - 0.055
+    const kneeL = Math.max(0, Math.sin(p - 0.5)) * 86 + 14
+    const kneeR = Math.max(0, Math.sin(p + Math.PI - 0.5)) * 86 + 14
+    const ankleL = Math.max(0, Math.sin(p - 1.1)) * 34 - Math.max(0, Math.sin(p + 0.6)) * 18
+    const ankleR = Math.max(0, Math.sin(p + Math.PI - 1.1)) * 34 - Math.max(0, Math.sin(p + Math.PI + 0.6)) * 18
     return {
       hipsY: bounce * s,
-      hipsX: Math.cos(p) * 0.025 * s,
+      hipsX: passing * 0.026 * s,
       rotations: {
-        hips: [12 * s, swing * 16 * s, Math.cos(p) * 4 * s],
-        spine: [10 * s, -swing * 10 * s, -Math.cos(p) * 2.5 * s],
-        spine2: [10 * s, -swing * 12 * s, -Math.cos(p) * 2.5 * s],
-        neck: [-8 * s, swing * 8 * s, 0],
-        head: [-8 * s, swing * 6 * s, 0],
-        leftUpperLeg: [-swing * 52 * s, 0, 2 * s],
+        hips: [(13 + Math.cos(p * 2) * 3) * s, swing * 18 * s, passing * 4.8 * s],
+        spine: [(10 - Math.cos(p * 2) * 2) * s, -swing * 11 * s, -passing * 2.8 * s],
+        spine2: [(10 - Math.cos(p * 2) * 2) * s, -swing * 14 * s, -passing * 2.8 * s],
+        neck: [-8 * s, swing * 9 * s, 0],
+        head: [-9 * s, swing * 7 * s, 0],
+        leftUpperLeg: [(-swing * 55 - 4) * s, swing * 4 * s, 2.5 * s],
         leftLowerLeg: [kneeL * s, 0, 0],
-        leftFoot: [(swing * 16 - 10) * s, 0, 0],
-        rightUpperLeg: [swing * 52 * s, 0, -2 * s],
+        leftFoot: [ankleL * s, 0, 0],
+        rightUpperLeg: [(swing * 55 - 4) * s, -swing * 4 * s, -2.5 * s],
         rightLowerLeg: [kneeR * s, 0, 0],
-        rightFoot: [(-swing * 16 - 10) * s, 0, 0],
-        leftUpperArm: [swing * 52 * s, 0, 14 * s],
-        leftLowerArm: [(-78 - Math.max(0, -swing) * 24) * s, 0, 0],
-        rightUpperArm: [-swing * 52 * s, 0, -14 * s],
-        rightLowerArm: [(-78 - Math.max(0, swing) * 24) * s, 0, 0],
+        rightFoot: [ankleR * s, 0, 0],
+        leftUpperArm: [(swing * 56 + 4) * s, -swing * 8 * s, (14 + Math.abs(swing) * 4) * s],
+        leftLowerArm: [(-80 - Math.max(0, -swing) * 28) * s, 10 * s, 0],
+        leftHand: [(swing * 12) * s, 0, 0],
+        rightUpperArm: [(-swing * 56 + 4) * s, swing * 8 * s, (-14 - Math.abs(swing) * 4) * s],
+        rightLowerArm: [(-80 - Math.max(0, swing) * 28) * s, -10 * s, 0],
+        rightHand: [(-swing * 12) * s, 0, 0],
       },
     }
   }
@@ -1193,17 +1210,85 @@ export function generateCharacterAnimation(
   const localQ = new T.Quaternion()
   const worldVec = new T.Vector3()
 
+  // Natural Motion Engine:
+  // 1) Periodic overlapping action (hierarchical phase lag from core -> chest -> head/elbows/wrists)
+  // 2) Secondary living micro-motion (subtle chest breath + automatic wrist/ankle articulation)
+  // Floor-planted clips keep limbs synchronized so hands/body stay firmly anchored on the ground.
+  const floorLocked = new Set<CharacterAnimId>(['pushUpAnim', 'sitUpAnim', 'sleep', 'sleepSide', 'meditate', 'fall'])
+  const isFloorLocked = floorLocked.has(id)
+  const PHASE_LAG: Partial<Record<CanonicalBone, number>> = isFloorLocked
+    ? { spine2: 0.012, neck: 0.022, head: 0.032 }
+    : {
+        spine: 0.012,
+        spine1: 0.02,
+        spine2: 0.026,
+        neck: 0.042,
+        head: 0.056,
+        leftUpperArm: 0.018,
+        rightUpperArm: 0.018,
+        leftLowerArm: 0.04,
+        rightLowerArm: 0.04,
+        leftHand: 0.064,
+        rightHand: 0.064,
+        leftLowerLeg: 0.018,
+        rightLowerLeg: 0.018,
+        leftFoot: 0.034,
+        rightFoot: 0.034,
+      }
+  const wrapU = (val: number) => ((val % 1) + 1) % 1
+  const sampleBoneAngles = (canon: CanonicalBone, uBase: number): Angles | undefined => {
+    const lag = PHASE_LAG[canon] ?? 0
+    const uSample = lag ? wrapU(uBase - lag) : uBase
+    const fr = sampleAnimFrame(id, uSample, intensity)
+    const base =
+      fr.rotations[canon] ??
+      (canon === 'spine1' && !fr.rotations.spine1 && fr.rotations.spine2
+        ? (fr.rotations.spine2.map((v) => v * 0.5) as Angles)
+        : undefined)
+
+    // Secondary organic life when the bone isn't locked on the floor
+    if (!isFloorLocked) {
+      const pMicro = uSample * TAU
+      const breath = Math.sin(pMicro)
+      if (canon === 'spine2' && base) {
+        return [base[0] + breath * 1.4 * intensity, base[1], base[2]]
+      }
+      if (canon === 'neck' && base) {
+        return [base[0] - breath * 0.7 * intensity, base[1], base[2]]
+      }
+      if ((canon === 'leftHand' || canon === 'rightHand') && !base) {
+        const armCanon: CanonicalBone = canon === 'leftHand' ? 'leftLowerArm' : 'rightLowerArm'
+        const aPrev = sampleAnimFrame(id, wrapU(uSample - 0.035), intensity).rotations[armCanon]
+        const aCur = fr.rotations[armCanon]
+        if (aPrev && aCur) {
+          // Soft trailing wrist flex proportional to forearm angular velocity
+          const vx = T.MathUtils.clamp((aCur[0] - aPrev[0]) * 0.35, -18, 18)
+          const vz = T.MathUtils.clamp((aCur[2] - aPrev[2]) * 0.35, -16, 16)
+          return [-vx * 0.75, 0, -vz * 0.65]
+        }
+      }
+      if ((canon === 'leftFoot' || canon === 'rightFoot') && !base) {
+        const kneeCanon: CanonicalBone = canon === 'leftFoot' ? 'leftLowerLeg' : 'rightLowerLeg'
+        const thighCanon: CanonicalBone = canon === 'leftFoot' ? 'leftUpperLeg' : 'rightUpperLeg'
+        const knee = fr.rotations[kneeCanon]?.[0] ?? 0
+        const thigh = fr.rotations[thighCanon]?.[0] ?? 0
+        if (Math.abs(knee) > 8 || Math.abs(thigh) > 8) {
+          // Ground compliance: counter-tilt ankle gently so foot stays natural during stances & squats
+          const pitch = T.MathUtils.clamp(-(thigh + knee) * 0.42, -26, 26)
+          return [pitch, 0, 0]
+        }
+      }
+    }
+    return base
+  }
+
   for (let f = 0; f < frameCount; f++) {
-    const u = f === frameCount - 1 ? 1 : f / (frameCount - 1)
+    const u = f === frameCount - 1 ? 0 : f / (frameCount - 1)
     const frame = sampleAnimFrame(id, u, intensity)
 
     for (const i of matchedIndices) {
       const canon = canonMap.get(bones[i])!
-      const rawAngles =
-        frame.rotations[canon] ??
-        (canon === 'spine1' && !frame.rotations.spine1 && frame.rotations.spine2
-          ? (frame.rotations.spine2.map((v) => v * 0.5) as Angles)
-          : undefined)
+      const rawAngles = sampleBoneAngles(canon, u)
 
       if (rawAngles) {
         const localDeg = canonicalEulerToBoneDelta(rawAngles, restWorld[i], flipFacing)
@@ -1243,6 +1328,53 @@ export function generateCharacterAnimation(
       hipsPosBuffer[f * 3] = worldVec.x
       hipsPosBuffer[f * 3 + 1] = worldVec.y
       hipsPosBuffer[f * 3 + 2] = worldVec.z
+    }
+  }
+
+  // Subtle periodic quaternion SLERP smoothing pass so transitions flow organically without losing sharp peaks
+  if (frameCount >= 12) {
+    const period = frameCount - 1
+    const qPrev = new T.Quaternion()
+    const qCur = new T.Quaternion()
+    const qNext = new T.Quaternion()
+    const qAvg = new T.Quaternion()
+    for (const i of matchedIndices) {
+      const buf = quatBuffers.get(i)!
+      const copy = buf.slice()
+      for (let f = 0; f < period; f++) {
+        const fp = (f - 1 + period) % period
+        const fn = (f + 1) % period
+        qPrev.set(copy[fp * 4], copy[fp * 4 + 1], copy[fp * 4 + 2], copy[fp * 4 + 3])
+        qCur.set(copy[f * 4], copy[f * 4 + 1], copy[f * 4 + 2], copy[f * 4 + 3])
+        qNext.set(copy[fn * 4], copy[fn * 4 + 1], copy[fn * 4 + 2], copy[fn * 4 + 3])
+        if (qPrev.dot(qCur) < 0) qPrev.set(-qPrev.x, -qPrev.y, -qPrev.z, -qPrev.w)
+        if (qNext.dot(qCur) < 0) qNext.set(-qNext.x, -qNext.y, -qNext.z, -qNext.w)
+        qAvg.copy(qPrev).slerp(qNext, 0.5)
+        qCur.slerp(qAvg, 0.28).normalize()
+        buf[f * 4] = qCur.x
+        buf[f * 4 + 1] = qCur.y
+        buf[f * 4 + 2] = qCur.z
+        buf[f * 4 + 3] = qCur.w
+      }
+      // Guarantee exact seamless loop closure at last frame === first frame
+      buf[period * 4] = buf[0]
+      buf[period * 4 + 1] = buf[1]
+      buf[period * 4 + 2] = buf[2]
+      buf[period * 4 + 3] = buf[3]
+      // Re-hemispherize consecutive frames after smoothing so shortest-arc SLERP holds
+      for (let f = 1; f < frameCount; f++) {
+        const dot =
+          buf[(f - 1) * 4] * buf[f * 4] +
+          buf[(f - 1) * 4 + 1] * buf[f * 4 + 1] +
+          buf[(f - 1) * 4 + 2] * buf[f * 4 + 2] +
+          buf[(f - 1) * 4 + 3] * buf[f * 4 + 3]
+        if (dot < 0) {
+          buf[f * 4] = -buf[f * 4]
+          buf[f * 4 + 1] = -buf[f * 4 + 1]
+          buf[f * 4 + 2] = -buf[f * 4 + 2]
+          buf[f * 4 + 3] = -buf[f * 4 + 3]
+        }
+      }
     }
   }
 

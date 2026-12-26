@@ -35,6 +35,19 @@ function isKnight(m: Model) {
   ].every((n) => names.has(n))
 }
 
+function isAnimeFantasy(m: Model) {
+  const names = new Set(m.sources.map((s) => s.node.name))
+  return [
+    'Body',
+    'Face_Head',
+    'Hair',
+    'Underwear',
+    'Tunic_Shirt',
+    'Chest_Armor',
+    'Fantasy_Sword',
+  ].every((n) => names.has(n))
+}
+
 /** A Y-up, front-facing starting template. All landmarks can be adjusted before binding. */
 export function humanoid(m: Model): Joint[] {
   const demo = isKnight(m)
@@ -88,6 +101,26 @@ export function humanoid(m: Model): Joint[] {
       const thigh = place('UpperLeg' + side, 0, s * 0.32, 2.155, 0)
       const knee = place('LowerLeg' + side, thigh, s * 0.54, 1.2, 0.045)
       place('Foot' + side, knee, s * 0.635, 0.34, 0.03)
+    }
+    return joints
+  }
+  if (isAnimeFantasy(m)) {
+    // Exact anatomical landmarks of the built-in Anime Fantasy character (meters, Y-up).
+    const place = (name: string, parent: number, x: number, y: number, z: number) =>
+      joints.push({ name, parent, point: [x, y, z] }) - 1
+    place('Hips', -1, 0, 0.9, 0)
+    place('Spine', 0, 0, 1.03, 0)
+    place('Chest', 1, 0, 1.22, 0.004)
+    place('Neck', 2, 0, 1.385, -0.004)
+    place('Head', 3, 0, 1.445, 0.004)
+    for (const s of [-1, 1]) {
+      const side = s < 0 ? '_R' : '_L'
+      const upper = place('UpperArm' + side, 2, s * 0.165, 1.335, -0.008)
+      const lower = place('LowerArm' + side, upper, s * 0.245, 1.095, -0.012)
+      place('Hand' + side, lower, s * 0.315, 0.865, 0.015)
+      const thigh = place('UpperLeg' + side, 0, s * 0.085, 0.865, 0)
+      const knee = place('LowerLeg' + side, thigh, s * 0.092, 0.475, 0.014)
+      place('Foot' + side, knee, s * 0.096, 0.075, 0.005)
     }
     return joints
   }
@@ -198,6 +231,38 @@ function knightExtremities(
     if (target === undefined) continue
     for (let f = s.start; f < s.start + s.n; f++) {
       if (labels[f] === -1 && high.get(root(f))! < (boot ? 0.48 : 2.48)) labels[f] = target
+    }
+  }
+}
+
+// Bilateral rigid armor plates on Anime Fantasy (Pauldrons, Gauntlets, Greaves)
+// split cleanly onto Left (+X) and Right (-X) limb bones regardless of bone naming.
+function animeFantasyBindings(
+  m: Model,
+  lookup: ReturnType<typeof buildJointLookup>,
+  labels: Int32Array,
+) {
+  const bilateral: Record<string, string> = {
+    Pauldrons: 'UpperArm',
+    Gauntlets: 'LowerArm',
+    Greaves: 'LowerLeg',
+  }
+  for (const s of m.sources) {
+    const roleBase = bilateral[s.node.name]
+    if (!roleBase) continue
+    const left = lookup.resolve(roleBase + '_L')
+    const right = lookup.resolve(roleBase + '_R')
+    if (left === undefined || right === undefined) continue
+    const g = s.mesh.geometry
+    const pos = g.getAttribute('position')
+    for (let f = 0; f < s.n; f++) {
+      const id = s.start + f
+      if (labels[id] !== -1) continue
+      const k0 = g.index?.getX(f * 3) ?? f * 3
+      const k1 = g.index?.getX(f * 3 + 1) ?? f * 3 + 1
+      const k2 = g.index?.getX(f * 3 + 2) ?? f * 3 + 2
+      const cx = (pos.getX(k0) + pos.getX(k1) + pos.getX(k2)) / 3
+      labels[id] = cx >= 0 ? left : right
     }
   }
 }
@@ -385,6 +450,7 @@ export function rigModel(m: Model, joints: Joint[], bindings: Int32Array, parts:
   const labels = bindings.slice()
   for (const i of labels) if (i < -1 || i >= joints.length) throw Error('Invalid joint binding')
   if (isKnight(m)) knightExtremities(m, lookup, labels)
+  if (isAnimeFantasy(m)) animeFantasyBindings(m, lookup, labels)
   for (const part of parts) {
     const target = attachment(part.name, lookup)
     if (target >= 0) for (const i of part.ids) if (labels[i] === -1) labels[i] = target
