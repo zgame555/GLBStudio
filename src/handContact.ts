@@ -489,60 +489,108 @@ export function applyHandContactToLocalQuats(
     }
   }
 
-  // Enforce anatomical minimum palm thickness clearance so pressed palms kiss flush and NEVER interpenetrate!
-  const minPalmClearance = (basisL.handLen + basisR.handLen) * 0.132
+  // Enforce anatomical minimum hand clearance so pressed/nested/gripped hands kiss flush and NEVER penetrate!
+  const handSpan = basisL.handLen + basisR.handLen
+  const minPalmClearance = handSpan * 0.132
+  const minClaspWide = handSpan * 0.35
+  const minClaspStack = handSpan * 0.245
+  const minGripSep = handSpan * 0.315
+  const minSaluteGap = handSpan * 0.405
+  // Precompute finger direction & outward nesting axis for 'clasp' hands (0mm penetration at any curl!)
+  const fSpec0 = spec.fingerDir ?? [0, 0.88, 0.48]
+  const fDirW0 = charLeft
+    .clone()
+    .multiplyScalar(fSpec0[0])
+    .addScaledVector(charUp, fSpec0[1])
+    .addScaledVector(charFwd, fSpec0[2])
+    .normalize()
+  const claspNestOut = new T.Vector3().crossVectors(charLeft, fDirW0)
+  if (claspNestOut.lengthSq() < 1e-6) claspNestOut.copy(charFwd)
+  else claspNestOut.normalize()
+  const isLapCup0 = Math.abs(fDirW0.dot(charFwd)) > 0.85 && fDirW0.dot(charUp) >= -0.05
+  if (isLapCup0) {
+    if (claspNestOut.dot(charUp) < 0) claspNestOut.negate()
+  } else if (claspNestOut.dot(charFwd) < 0) {
+    claspNestOut.negate()
+  }
+  const sharedClaspPalm = isLapCup0 ? claspNestOut.clone() : claspNestOut.clone().negate()
+  // Check whether thumbs point INWARD toward midline (bow, shy, meditate) vs OUTWARD (claspHands, stretchUp, hitGut)
+  const claspThumbsInward = new T.Vector3().crossVectors(sharedClaspPalm, fDirW0).dot(charLeft) < 0 || isLapCup0
   const gap = Math.max(
     (spec.gap ?? DEFAULT_GAP[spec.mode]) * hipHeight,
-    spec.mode === 'palms' || spec.mode === 'clasp' ? minPalmClearance : 0,
+    spec.mode === 'palms'
+      ? minPalmClearance
+      : spec.mode === 'clasp'
+        ? claspThumbsInward
+          ? minClaspStack
+          : minClaspWide
+        : spec.mode === 'grip'
+          ? minGripSep
+          : spec.mode === 'salute'
+            ? minSaluteGap
+            : 0,
   )
+
   let goalL: T.Vector3
   let goalR: T.Vector3
   let solveRight = true
 
   if (spec.mode === 'grip') {
-    // Support left hand wraps tightly around right grip hand (center toward midline if beyond left arm reach!)
+    // Authentic two-handed tactical pistol grip: Left support palm wraps cleanly IN FRONT OF Right knuckles (0mm clip!)
     solveRight = true
     const reachL =
       world.pos[lL].distanceTo(sL) + world.pos[hL].distanceTo(world.pos[lL])
     const desiredL = wR0
       .clone()
-      .addScaledVector(charLeft, gap * 0.55)
-      .addScaledVector(charFwd, gap * 0.45)
-      .addScaledVector(charUp, -gap * 0.3)
+      .addScaledVector(charLeft, gap * 0.56)
+      .addScaledVector(charFwd, gap * 0.96)
+      .addScaledVector(charUp, -gap * 0.42)
     const distFromSL = desiredL.distanceTo(sL)
     if (distFromSL > reachL * 0.9) {
       // Classic two-handed Isosceles grip right in front of the chest centerline so BOTH hands lock together!
       const relY = wR0.clone().sub(shoulderMid).dot(charUp)
       goalR = shoulderMid
         .clone()
-        .addScaledVector(charLeft, -gap * 0.4)
+        .addScaledVector(charLeft, -gap * 0.36)
         .addScaledVector(charUp, relY)
-        .addScaledVector(charFwd, reachL * 0.86)
+        .addScaledVector(charFwd, reachL * 0.78)
     } else {
       goalR = wR0.clone()
     }
     goalL = goalR
       .clone()
-      .addScaledVector(charLeft, gap * 0.55)
-      .addScaledVector(charFwd, gap * 0.45)
-      .addScaledVector(charUp, -gap * 0.3)
+      .addScaledVector(charLeft, gap * 0.56)
+      .addScaledVector(charFwd, gap * 0.96)
+      .addScaledVector(charUp, -gap * 0.42)
   } else if (spec.mode === 'clasp') {
-    // Subtle front/back stagger so clasped hands cup cleanly together without crossing or z-fighting
-    goalL = center
-      .clone()
-      .addScaledVector(charLeft, gap * 0.54)
-      .addScaledVector(charFwd, gap * 0.42)
-    goalR = center
-      .clone()
-      .addScaledVector(charLeft, -gap * 0.54)
-      .addScaledVector(charFwd, -gap * 0.42)
+    if (claspThumbsInward) {
+      // Stacked clasp (Bow / Meditate / Shy): Left hand rests cleanly ON TOP / IN FRONT OF Right hand's back (0mm overlap!)
+      goalL = center
+        .clone()
+        .addScaledVector(claspNestOut, gap * 0.54)
+        .addScaledVector(charLeft, gap * 0.14)
+      goalR = center
+        .clone()
+        .addScaledVector(claspNestOut, -gap * 0.54)
+        .addScaledVector(charLeft, -gap * 0.14)
+    } else {
+      // Side-by-side flush clasp (ClaspHands / CuteHeart / StretchUp / HitGut): thumbs outward, inner pinky edges kiss flush!
+      goalL = center
+        .clone()
+        .addScaledVector(charLeft, gap * 0.52)
+        .addScaledVector(claspNestOut, gap * 0.06)
+      goalR = center
+        .clone()
+        .addScaledVector(charLeft, -gap * 0.52)
+        .addScaledVector(claspNestOut, -gap * 0.06)
+    }
   } else if (spec.mode === 'salute') {
-    // Kung Fu Salute: Right fist extends ~5.5cm past Hand_R toward +charLeft into flat Left palm!
-    goalL = center.clone().addScaledVector(charLeft, gap * 0.25)
+    // Kung Fu Salute: Right clenched fist knuckles press flush against upright open Left palm (0mm clip!)
+    goalL = center.clone().addScaledVector(charLeft, gap * 0.24)
     goalR = center
       .clone()
-      .addScaledVector(charLeft, -gap * 0.75)
-      .addScaledVector(charUp, gap * 0.42)
+      .addScaledVector(charLeft, -gap * 0.76)
+      .addScaledVector(charUp, gap * 0.34)
   } else {
     // 'palms': symmetric across midline plane
     goalL = center.clone().addScaledVector(charLeft, gap * 0.5)
@@ -602,23 +650,18 @@ export function applyHandContactToLocalQuats(
       applyHandOrientationWithForearmTwist(uL, lL, hL, qTargetLW, weight, initial, bones, boneToIdx, localQuats, world)
       applyHandOrientationWithForearmTwist(uR, lR, hR, qTargetRW, weight, initial, bones, boneToIdx, localQuats, world)
     } else if (spec.mode === 'clasp') {
-      // Clasped hands: gently cupped palms facing each other cleanly without crossing through each other
-      const fL = fDirW.clone().addScaledVector(charLeft, -0.025).normalize()
-      const fR = fDirW.clone().addScaledVector(charLeft, 0.025).normalize()
-      const palmL = charLeft.clone().multiplyScalar(-0.96).addScaledVector(charFwd, -0.26).normalize()
-      const palmR = charLeft.clone().multiplyScalar(0.96).addScaledVector(charFwd, 0.26).normalize()
-
-      const qTargetLW = alignHandWorldQuaternion('left', basisL, fL, palmL)
-      const qTargetRW = alignHandWorldQuaternion('right', basisR, fR, palmR)
+      // Both palms share the same natural inward/upward normal so hands nest or kiss side-by-side cleanly!
+      const qTargetLW = alignHandWorldQuaternion('left', basisL, fDirW, sharedClaspPalm)
+      const qTargetRW = alignHandWorldQuaternion('right', basisR, fDirW, sharedClaspPalm)
 
       applyHandOrientationWithForearmTwist(uL, lL, hL, qTargetLW, weight * 0.96, initial, bones, boneToIdx, localQuats, world)
       applyHandOrientationWithForearmTwist(uR, lR, hR, qTargetRW, weight * 0.96, initial, bones, boneToIdx, localQuats, world)
     }
   } else if (spec.mode === 'grip') {
-    // Align Left support palm cleanly onto Right grip hand pointing forward along aim line!
-    const aimDir = goalR.clone().sub(sR).normalize()
-    const palmL = charLeft.clone().negate()
-    const qTargetLW = alignHandWorldQuaternion('left', basisL, aimDir, palmL)
+    // Align Left support palm cleanly onto the front knuckles of Right pistol-grip hand (zero penetration!)
+    const supportFinger = charLeft.clone().multiplyScalar(-0.92).addScaledVector(charFwd, 0.38).normalize()
+    const supportPalm = charFwd.clone().negate()
+    const qTargetLW = alignHandWorldQuaternion('left', basisL, supportFinger, supportPalm)
     applyHandOrientationWithForearmTwist(uL, lL, hL, qTargetLW, weight * 0.9, initial, bones, boneToIdx, localQuats, world)
   }
 }

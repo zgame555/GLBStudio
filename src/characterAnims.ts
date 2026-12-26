@@ -1015,12 +1015,13 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
       handTargets: {
         left: {
           ref: 'floor',
-          right: 0,
+          right: 0.04,
           up: 0.075,
-          forward: 0.24,
-          fingerDir: [0.3, -0.2, 0.93],
+          forward: 0.31,
+          fingerDir: [0.25, -0.2, 0.94],
           palmDir: [0, -0.98, -0.2],
-          elbowPole: [0.2, 0.85, 0.4],
+          elbowPole: [0.35, 0.8, 0.45],
+          poleWeight: 0.65,
         },
       },
       rotations: {
@@ -1029,8 +1030,8 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         spine2: [10 + breath * 3.5 * s, 0, -4],
         neck: [6 - breath * 1.5 * s, -6, 6],
         head: [10 - breath * 2 * s, -8, 10],
-        rightUpperArm: [-26, 0, -118],
-        rightLowerArm: [-78, 0, -16],
+        rightUpperArm: [-24, 0, -112],
+        rightLowerArm: [-72, 0, -14],
         leftUpperArm: [-22 + breath * 3 * s, -22, 8 + breath * 3 * s],
         leftLowerArm: [-52, -16, -8],
         leftUpperLeg: [-40 + breath * 2 * s, -6, -4],
@@ -1267,7 +1268,7 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
               ref: 'head',
               right: -0.07,
               up: 0.014 + 0.012 * gulp,
-              forward: 0.186 - 0.002 * gulp,
+              forward: 0.19 - 0.001 * gulp,
               weight: lift,
               fingerDir: [0.92, 0.34 + 0.14 * gulp, -0.18],
               palmDir: [0.14, 0.16 + 0.08 * gulp, -0.98],
@@ -1313,11 +1314,11 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
               palmDir: [-0.15, 0.94, -0.3],
               elbowPole: [0.65, -0.72, 0.2],
             },
-            // Right hand dips to scoop from the bowl (scoop=0), then lifts FLUSH TO THE MOUTH (scoop=1, zero penetration)!
+            // Right hand scoops cleanly ABOVE the held bowl (scoop=0, zero hand-to-hand collision!), then lifts FLUSH TO MOUTH (scoop=1)!
             right: {
               ref: 'head',
-              right: -0.025 * (1 - scoop) - 0.072 * scoop,
-              up: -0.24 * (1 - scoop) + 0.012 * scoop,
+              right: -0.065 * (1 - scoop) - 0.072 * scoop,
+              up: -0.14 * (1 - scoop) + 0.012 * scoop,
               forward: 0.25 * (1 - scoop) + 0.192 * scoop,
               weight: holdBowl,
               fingerDir: [
@@ -1364,7 +1365,7 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
       handsTogether: {
         mode: 'clasp',
         gap: 0.026,
-        anchor: { ref: 'hips', up: 0.09, forward: 0.24 },
+        anchor: { ref: 'hips', up: 0.08, forward: 0.31 },
         fingerDir: [0, 0.14, 0.99],
       },
       rotations: {
@@ -1726,17 +1727,23 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
       handTargets: {
         left: {
           ref: 'head',
-          right: 0.135,
-          up: 0.08,
-          forward: -0.02,
-          elbowPole: [0.85, 0.3, 0.4],
+          right: 0.14,
+          up: 0.105,
+          forward: -0.145,
+          fingerDir: [-0.55, 0.8, -0.22],
+          palmDir: [0.18, -0.2, 0.96],
+          elbowPole: [0.85, 0.25, 0.45],
+          poleWeight: 0.6,
         },
         right: {
           ref: 'head',
-          right: -0.135,
-          up: 0.08,
-          forward: -0.02,
-          elbowPole: [-0.85, 0.3, 0.4],
+          right: -0.14,
+          up: 0.105,
+          forward: -0.145,
+          fingerDir: [0.55, 0.8, -0.22],
+          palmDir: [-0.18, -0.2, 0.96],
+          elbowPole: [-0.85, 0.25, 0.45],
+          poleWeight: 0.6,
         },
       },
       rotations: {
@@ -1918,6 +1925,7 @@ export function generateCharacterAnimation(
     'clap',
     'prayWai',
     'bowShoot',
+    'gunShoot',
     'drink',
     'eat',
   ])

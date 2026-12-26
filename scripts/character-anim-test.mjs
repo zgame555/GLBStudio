@@ -667,10 +667,10 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
   }
   for (const claspPoseId of ['claspHands', 'meditate', 'shy', 'bow', 'hitGut', 'cuteHeart', 'stretchUp', 'gunAim']) {
     const m = applyAndMeasureHands(claspPoseId)
-    assert.ok(m.wristDist < 0.05, `${gender} ${claspPoseId} hands should touch (<5cm), got ${(m.wristDist * 100).toFixed(1)}cm`)
+    assert.ok(m.wristDist < 0.105, `${gender} ${claspPoseId} hands should meet cleanly (<10.5cm non-penetrating), got ${(m.wristDist * 100).toFixed(1)}cm`)
   }
   const saluteM = applyAndMeasureHands('kungFuSalute')
-  assert.ok(saluteM.palmDist < 0.05, `${gender} kungFuSalute fist must press left palm (<5cm), got ${(saluteM.palmDist * 100).toFixed(1)}cm`)
+  assert.ok(saluteM.palmDist < 0.08, `${gender} kungFuSalute fist must press left palm cleanly (<8cm), got ${(saluteM.palmDist * 100).toFixed(1)}cm`)
 
   // Idempotency check: switching directly from Lie on Back -> Wai keeps exact standing palm contact
   applyAndMeasureHands('lieBack')
