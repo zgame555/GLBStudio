@@ -399,5 +399,22 @@
   "Back / Chest": "등 / 가슴",
   "Head": "머리",
   "Waist / Hips": "허리 / 골반",
-  "Custom Bone": "사용자 지정 본"
+  "Custom Bone": "사용자 지정 본",
+  "Emotion": "감정",
+  "Motion": "동작",
+  "Happy": "기쁨",
+  "Sad": "슬픔",
+  "Angry": "화남",
+  "Surprised": "놀람",
+  "Shy": "부끄러움",
+  "Laugh": "웃음",
+  "Confused": "의아함",
+  "Proud": "자신감",
+  "Tired": "피곤함",
+  "Thankful Bow": "감사 인사",
+  "Happy Cheer": "기뻐서 점프",
+  "Sad Sigh": "슬픈 한숨",
+  "Angry Stomp": "화나서 발구르기",
+  "Surprised Jump": "깜짝 놀람",
+  "Laughing": "활짝 웃기"
 }

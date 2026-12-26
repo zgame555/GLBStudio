@@ -13,9 +13,16 @@ export type CharacterAnimId =
   | 'wave'
   | 'dance'
   | 'victory'
+  | 'cheer'
+  | 'sad'
+  | 'angry'
+  | 'surprised'
+  | 'laugh'
+  | 'bow'
 
 export interface CharacterAnimSpec {
   id: CharacterAnimId
+  category: 'motion' | 'emotion'
   labelTh: string
   labelEn: string
   defaultDuration: number
@@ -23,14 +30,20 @@ export interface CharacterAnimSpec {
 }
 
 export const CHARACTER_ANIMS: CharacterAnimSpec[] = [
-  { id: 'idle', labelTh: 'ยืนหายใจ', labelEn: 'Idle', defaultDuration: 2.4, loop: true },
-  { id: 'walk', labelTh: 'เดิน', labelEn: 'Walk', defaultDuration: 1.0, loop: true },
-  { id: 'run', labelTh: 'วิ่ง', labelEn: 'Run', defaultDuration: 0.65, loop: true },
-  { id: 'jump', labelTh: 'กระโดด', labelEn: 'Jump', defaultDuration: 1.1, loop: true },
-  { id: 'slash', labelTh: 'ฟันดาบ', labelEn: 'Slash', defaultDuration: 1.1, loop: true },
-  { id: 'wave', labelTh: 'โบกมือ', labelEn: 'Wave', defaultDuration: 1.6, loop: true },
-  { id: 'dance', labelTh: 'เต้น', labelEn: 'Dance', defaultDuration: 1.6, loop: true },
-  { id: 'victory', labelTh: 'ฉลองชัยชนะ', labelEn: 'Victory', defaultDuration: 1.5, loop: true },
+  { id: 'idle', category: 'motion', labelTh: 'ยืนหายใจ', labelEn: 'Idle', defaultDuration: 2.4, loop: true },
+  { id: 'walk', category: 'motion', labelTh: 'เดิน', labelEn: 'Walk', defaultDuration: 1.0, loop: true },
+  { id: 'run', category: 'motion', labelTh: 'วิ่ง', labelEn: 'Run', defaultDuration: 0.65, loop: true },
+  { id: 'jump', category: 'motion', labelTh: 'กระโดด', labelEn: 'Jump', defaultDuration: 1.1, loop: true },
+  { id: 'slash', category: 'motion', labelTh: 'ฟันดาบ', labelEn: 'Slash', defaultDuration: 1.1, loop: true },
+  { id: 'wave', category: 'motion', labelTh: 'โบกมือ', labelEn: 'Wave', defaultDuration: 1.6, loop: true },
+  { id: 'dance', category: 'motion', labelTh: 'เต้น', labelEn: 'Dance', defaultDuration: 1.6, loop: true },
+  { id: 'victory', category: 'motion', labelTh: 'ฉลองชัยชนะ', labelEn: 'Victory', defaultDuration: 1.5, loop: true },
+  { id: 'cheer', category: 'emotion', labelTh: 'ดีใจกระโดด', labelEn: 'Happy Cheer', defaultDuration: 1.4, loop: true },
+  { id: 'sad', category: 'emotion', labelTh: 'เศร้าถอนหายใจ', labelEn: 'Sad Sigh', defaultDuration: 2.4, loop: true },
+  { id: 'angry', category: 'emotion', labelTh: 'โกรธโมโห', labelEn: 'Angry Stomp', defaultDuration: 1.4, loop: true },
+  { id: 'surprised', category: 'emotion', labelTh: 'ตกใจผงะ', labelEn: 'Surprised Jump', defaultDuration: 1.3, loop: true },
+  { id: 'laugh', category: 'emotion', labelTh: 'หัวเราะ', labelEn: 'Laughing', defaultDuration: 1.5, loop: true },
+  { id: 'bow', category: 'emotion', labelTh: 'โค้งขอบคุณ', labelEn: 'Thankful Bow', defaultDuration: 1.8, loop: true },
 ]
 
 interface FramePose {
@@ -232,6 +245,143 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
         leftLowerLeg: [(dip * 46) * s, 0, 0],
         rightUpperLeg: [(-dip * 28 + Math.max(0, -sway) * 14) * s, 0, (-6 + sway * 6) * s],
         rightLowerLeg: [(dip * 46) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'cheer') {
+    const bounce = Math.abs(Math.sin(p * 2))
+    const sway = Math.sin(p)
+    return {
+      hipsY: (bounce * 0.14 - 0.04) * s,
+      rotations: {
+        hips: [(-4 - bounce * 4) * s, sway * 8 * s, sway * 4 * s],
+        spine: [-6 * s, -sway * 4 * s, sway * 4 * s],
+        spine2: [(-10 - bounce * 4) * s, -sway * 5 * s, sway * 4 * s],
+        head: [(-10 - bounce * 6) * s, sway * 6 * s, sway * 8 * s],
+        leftUpperArm: [(-20 - bounce * 10) * s, 0, (124 + bounce * 24) * s],
+        leftLowerArm: [(-18 - bounce * 14) * s, 0, (14 + sway * 16) * s],
+        rightUpperArm: [(-20 - bounce * 10) * s, 0, (-124 - bounce * 24) * s],
+        rightLowerArm: [(-18 - bounce * 14) * s, 0, (-14 + sway * 16) * s],
+        leftUpperLeg: [(-bounce * 18) * s, 0, 6 * s],
+        leftLowerLeg: [(bounce * 34) * s, 0, 0],
+        rightUpperLeg: [(-bounce * 18) * s, 0, -6 * s],
+        rightLowerLeg: [(bounce * 34) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'sad') {
+    const sigh = Math.sin(p)
+    const shake = Math.sin(p * 2) * bell(u, 0.55, 0.35)
+    return {
+      hipsY: (-0.05 + sigh * 0.015) * s,
+      rotations: {
+        hips: [(6 - sigh * 1.5) * s, 0, 0],
+        spine: [(12 - sigh * 3) * s, 0, 0],
+        spine2: [(16 - sigh * 4.5) * s, 0, 0],
+        neck: [(14 - sigh * 2) * s, shake * 8 * s, 4 * s],
+        head: [(22 - sigh * 3) * s, shake * 14 * s, (6 + shake * 4) * s],
+        leftUpperArm: [(14 - sigh * 2) * s, 10 * s, (-4 + sigh * 2) * s],
+        leftLowerArm: [-18 * s, 0, -6 * s],
+        rightUpperArm: [(14 - sigh * 2) * s, -10 * s, (4 - sigh * 2) * s],
+        rightLowerArm: [-18 * s, 0, 6 * s],
+        leftUpperLeg: [-6 * s, -4 * s, 2 * s],
+        leftLowerLeg: [(14 - sigh * 2) * s, 0, 0],
+        rightUpperLeg: [-4 * s, 4 * s, -2 * s],
+        rightLowerLeg: [(12 - sigh * 2) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'angry') {
+    const tremble = Math.sin(p * 4)
+    const stomp = bell(u, 0.36, 0.16)
+    const lift = bell(u, 0.2, 0.14)
+    return {
+      hipsY: (-0.06 - stomp * 0.05 + lift * 0.02) * s,
+      rotations: {
+        hips: [(10 + stomp * 4) * s, (-6 + tremble * 3) * s, (lift * 5) * s],
+        spine: [(10 + stomp * 4) * s, tremble * 3 * s, 0],
+        spine2: [(12 + tremble * 2) * s, tremble * 4 * s, 0],
+        neck: [-8 * s, -tremble * 3 * s, 0],
+        head: [(8 + stomp * 5) * s, -tremble * 4 * s, 0],
+        leftUpperArm: [(-26 - stomp * 12) * s, -18 * s, (36 + tremble * 6) * s],
+        leftLowerArm: [(-78 - stomp * 14) * s, 12 * s, 16 * s],
+        rightUpperArm: [(-28 - stomp * 12) * s, 18 * s, (-36 - tremble * 6) * s],
+        rightLowerArm: [(-82 - stomp * 14) * s, -12 * s, -16 * s],
+        leftUpperLeg: [(-14 - stomp * 8) * s, 8 * s, 12 * s],
+        leftLowerLeg: [(24 + stomp * 12) * s, 0, 0],
+        rightUpperLeg: [(10 - lift * 48 + stomp * 6) * s, -8 * s, -12 * s],
+        rightLowerLeg: [(18 + lift * 62 + stomp * 10) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'surprised') {
+    const shock = bell(u, 0.24, 0.22)
+    const recoil = smoothstep(0.04, 0.2, u) * (1 - smoothstep(0.55, 0.96, u))
+    return {
+      hipsY: (shock * 0.14 - recoil * 0.04) * s,
+      hipsZ: (-recoil * 0.12) * s,
+      rotations: {
+        hips: [(-10 * recoil - shock * 4) * s, 0, 0],
+        spine: [(-10 * recoil) * s, 0, 0],
+        spine2: [(-12 * recoil) * s, 0, 0],
+        head: [(-10 * recoil) * s, 0, 0],
+        leftUpperArm: [(-44 * recoil - shock * 14) * s, 22 * recoil * s, (12 + 54 * recoil) * s],
+        leftLowerArm: [(-16 - 82 * recoil) * s, 14 * recoil * s, 16 * recoil * s],
+        rightUpperArm: [(-44 * recoil - shock * 14) * s, -22 * recoil * s, (-12 - 54 * recoil) * s],
+        rightLowerArm: [(-16 - 82 * recoil) * s, -14 * recoil * s, -16 * recoil * s],
+        leftUpperLeg: [(-16 * recoil - shock * 14) * s, 6 * recoil * s, (4 + 8 * recoil) * s],
+        leftLowerLeg: [(26 * recoil + shock * 28) * s, 0, 0],
+        rightUpperLeg: [(10 * recoil - shock * 14) * s, -6 * recoil * s, (-4 - 8 * recoil) * s],
+        rightLowerLeg: [(20 * recoil + shock * 28) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'laugh') {
+    const chuckle = Math.sin(p * 4)
+    const lean = smoothstep(0, 0.18, u) * (1 - smoothstep(0.82, 1.0, u))
+    return {
+      hipsY: (-0.03 + chuckle * 0.018 * lean) * s,
+      rotations: {
+        hips: [(-6 * lean) * s, 6 * lean * s, (-3 * lean) * s],
+        spine: [(-8 * lean + chuckle * 5 * lean) * s, -4 * lean * s, 3 * lean * s],
+        spine2: [(-10 * lean + chuckle * 7 * lean) * s, -6 * lean * s, 4 * lean * s],
+        neck: [(-8 * lean + chuckle * 4 * lean) * s, 0, 5 * lean * s],
+        head: [(-14 * lean + chuckle * 8 * lean) * s, 6 * lean * s, (7 + chuckle * 4) * lean * s],
+        leftUpperArm: [(-20 * lean) * s, 16 * lean * s, (12 + 10 * lean) * s],
+        leftLowerArm: [(-24 - 46 * lean + chuckle * 8 * lean) * s, 18 * lean * s, 0],
+        rightUpperArm: [(-24 * lean) * s, -10 * lean * s, (-14 - 18 * lean - chuckle * 8 * lean) * s],
+        rightLowerArm: [(-26 - 38 * lean + chuckle * 10 * lean) * s, 0, 0],
+        leftUpperLeg: [(-8 * lean) * s, 4 * lean * s, 4 * lean * s],
+        leftLowerLeg: [(16 * lean + chuckle * 4 * lean) * s, 0, 0],
+        rightUpperLeg: [(4 * lean) * s, -4 * lean * s, -4 * lean * s],
+        rightLowerLeg: [(10 * lean + chuckle * 4 * lean) * s, 0, 0],
+      },
+    }
+  }
+
+  if (id === 'bow') {
+    const bend = smoothstep(0.05, 0.34, u) * (1 - smoothstep(0.66, 0.95, u))
+    return {
+      hipsY: (-0.08 * bend) * s,
+      rotations: {
+        hips: [28 * bend * s, 0, 0],
+        spine: [24 * bend * s, 0, 0],
+        spine2: [22 * bend * s, 0, 0],
+        neck: [12 * bend * s, 0, 0],
+        head: [14 * bend * s, 0, 0],
+        leftUpperArm: [-24 * bend * s, 8 * bend * s, (10 - 6 * bend) * s],
+        leftLowerArm: [(-14 + 4 * bend) * s, 0, 0],
+        rightUpperArm: [-24 * bend * s, -8 * bend * s, (-10 + 6 * bend) * s],
+        rightLowerArm: [(-14 + 4 * bend) * s, 0, 0],
+        leftUpperLeg: [-26 * bend * s, 0, 2 * s],
+        leftLowerLeg: [6 * bend * s, 0, 0],
+        rightUpperLeg: [-26 * bend * s, 0, -2 * s],
+        rightLowerLeg: [6 * bend * s, 0, 0],
       },
     }
   }

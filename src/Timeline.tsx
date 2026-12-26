@@ -361,35 +361,15 @@ export function Timeline({
               <KeyRound />
               <span>{t('คีย์เฟรม', 'Keyframe')}</span>
             </button>
-            <div className="tlPresetWrap">
-              <button
-                type="button"
-                className={'tlAction ' + (showPresets ? 'active' : '')}
-                title={t('แอนิเมชันตัวละครสำเร็จรูป', 'Character animation presets')}
-                onClick={() => setShowPresets(!showPresets)}
-              >
-                <Sparkles />
-                <span>{t('แอนิเมชัน', 'Presets')}</span>
-              </button>
-              {showPresets && (
-                <div className="tlPresetMenu">
-                  {CHARACTER_ANIMS.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      onClick={() => {
-                        setShowPresets(false)
-                        onGenerateAnim(a.id)
-                      }}
-                    >
-                      <Play className="small" />
-                      <span>{t(a.labelTh, a.labelEn)}</span>
-                      <small>{a.defaultDuration}s</small>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <button
+              type="button"
+              className={'tlAction ' + (showPresets ? 'active' : '')}
+              title={t('แอนิเมชันตัวละครสำเร็จรูป', 'Character animation presets')}
+              onClick={() => setShowPresets(!showPresets)}
+            >
+              <Sparkles />
+              <span>{t('แอนิเมชัน', 'Presets')}</span>
+            </button>
             <button
               type="button"
               className="tlAction"
@@ -402,6 +382,24 @@ export function Timeline({
           </>
         )}
       </div>
+      {showPresets && hasBones && (
+        <div className="tlPresetMenu">
+          {CHARACTER_ANIMS.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => {
+                setShowPresets(false)
+                onGenerateAnim(a.id)
+              }}
+            >
+              <Play className="small" />
+              <span>{t(a.labelTh, a.labelEn)}</span>
+              <small>{a.defaultDuration}s</small>
+            </button>
+          ))}
+        </div>
+      )}
 
       {expanded && (
         <div className="tlBody">

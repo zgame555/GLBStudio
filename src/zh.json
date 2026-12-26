@@ -399,5 +399,22 @@
   "Back / Chest": "背部 / 胸部",
   "Head": "头部",
   "Waist / Hips": "腰部 / 胯部",
-  "Custom Bone": "自定义骨骼"
+  "Custom Bone": "自定义骨骼",
+  "Emotion": "情绪",
+  "Motion": "运动",
+  "Happy": "开心",
+  "Sad": "难过",
+  "Angry": "生气",
+  "Surprised": "惊讶",
+  "Shy": "害羞",
+  "Laugh": "大笑",
+  "Confused": "疑惑",
+  "Proud": "自豪",
+  "Tired": "疲惫",
+  "Thankful Bow": "鞠躬致谢",
+  "Happy Cheer": "欢呼雀跃",
+  "Sad Sigh": "失落叹气",
+  "Angry Stomp": "愤怒跺脚",
+  "Surprised Jump": "惊吓后仰",
+  "Laughing": "开怀大笑"
 }

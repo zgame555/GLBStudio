@@ -399,5 +399,22 @@
   "Back / Chest": "Punggung / Dada",
   "Head": "Kepala",
   "Waist / Hips": "Pinggang / Pinggul",
-  "Custom Bone": "Tulang Kustom"
+  "Custom Bone": "Tulang Kustom",
+  "Emotion": "Emosi",
+  "Motion": "Gerakan",
+  "Happy": "Senang",
+  "Sad": "Sedih",
+  "Angry": "Marah",
+  "Surprised": "Terkejut",
+  "Shy": "Malu",
+  "Laugh": "Tertawa",
+  "Confused": "Bingung",
+  "Proud": "Bangga",
+  "Tired": "Lelah",
+  "Thankful Bow": "Membungkuk",
+  "Happy Cheer": "Sorak Gembira",
+  "Sad Sigh": "Helahan Sedih",
+  "Angry Stomp": "Hentak Marah",
+  "Surprised Jump": "Kaget Melompat",
+  "Laughing": "Tertawa Lepas"
 }

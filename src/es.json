@@ -399,5 +399,22 @@
   "Back / Chest": "Espalda / Pecho",
   "Head": "Cabeza",
   "Waist / Hips": "Cintura / Cadera",
-  "Custom Bone": "Hueso personalizado"
+  "Custom Bone": "Hueso personalizado",
+  "Emotion": "Emoción",
+  "Motion": "Movimiento",
+  "Happy": "Feliz",
+  "Sad": "Triste",
+  "Angry": "Enojado",
+  "Surprised": "Sorprendido",
+  "Shy": "Tímido",
+  "Laugh": "Risa",
+  "Confused": "Confundido",
+  "Proud": "Orgulloso",
+  "Tired": "Cansado",
+  "Thankful Bow": "Reverencia",
+  "Happy Cheer": "Alegría",
+  "Sad Sigh": "Suspiro triste",
+  "Angry Stomp": "Pisotón furioso",
+  "Surprised Jump": "Sobresalto",
+  "Laughing": "Carcajada"
 }

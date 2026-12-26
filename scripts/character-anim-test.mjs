@@ -29,6 +29,7 @@ const {
   evaluatePosePreset,
   captureCustomPose,
   applyCustomPose,
+  resolvePoseVrmWeights,
 } = await import('../src/poses.ts')
 const { CHARACTER_ANIMS, generateCharacterAnimation } = await import('../src/characterAnims.ts')
 const { reverseClip, mirrorClip, applyClipEasing, renameClip, upsertBoneKeyframe, createEmptyClip } =
@@ -61,10 +62,34 @@ function collectBones(model) {
   }
 }
 
-// --- 1. Pose Library (all 15 presets) on GLBStudio & Mixamo skeletons ---
+// --- 1. Pose Library (all 25 presets including 10 emotion poses) on GLBStudio & Mixamo skeletons ---
 const kRig = collectBones(knight)
 const mRig = collectBones(mixamoKnight)
-assert.ok(POSE_PRESETS.length >= 15)
+assert.equal(POSE_PRESETS.length, 25)
+const emotionPoses = POSE_PRESETS.filter((p) => p.category === 'emotion')
+assert.equal(emotionPoses.length, 10)
+
+// Verify VRM expression matching for emotion poses (both VRM 0.x and VRM 1.0 naming)
+const mockVrm = {
+  version: '1.0',
+  title: 'Test',
+  author: 'Test',
+  license: '',
+  humanoidBones: {},
+  expressions: [
+    { name: 'happy', preset: 'happy', binds: [] },
+    { name: 'Sorrow', preset: 'sorrow', binds: [] },
+    { name: 'angry', preset: 'angry', binds: [] },
+    { name: 'aa', preset: 'aa', binds: [] },
+  ],
+}
+const happyPreset = POSE_PRESETS.find((p) => p.id === 'happy')
+assert.equal(resolvePoseVrmWeights(happyPreset, mockVrm, 1).happy, 1)
+assert.equal(resolvePoseVrmWeights(happyPreset, mockVrm, 0.5).happy, 0.5)
+const sadPreset = POSE_PRESETS.find((p) => p.id === 'sad')
+assert.equal(resolvePoseVrmWeights(sadPreset, mockVrm, 1).Sorrow, 1)
+const laughPreset = POSE_PRESETS.find((p) => p.id === 'laugh')
+assert.equal(resolvePoseVrmWeights(laughPreset, mockVrm, 1).aa, 0.7)
 
 for (const preset of POSE_PRESETS) {
   for (const rig of [kRig, mRig]) {
@@ -109,8 +134,9 @@ const restored = applyCustomPose(captured, kRig.bones, kRig.home, 1)
 assert.ok(Math.abs(restored.rotation[armLIdx][2] - crouchPose.rotation[armLIdx][2]) < 0.05)
 console.log(`Pose library (${POSE_PRESETS.length} presets), blending, and custom pose save/load passed`)
 
-// --- 2. Procedural Character Animations (all 8 clips) ---
-assert.equal(CHARACTER_ANIMS.length, 8)
+// --- 2. Procedural Character Animations (all 14 clips including 6 emotion animations) ---
+assert.equal(CHARACTER_ANIMS.length, 14)
+assert.equal(CHARACTER_ANIMS.filter((a) => a.category === 'emotion').length, 6)
 const generatedClips = []
 
 for (const spec of CHARACTER_ANIMS) {
@@ -203,6 +229,8 @@ const exportSet = [
   generatedClips.find((c) => c.name === 'Idle'),
   generatedClips.find((c) => c.name === 'Walk'),
   generatedClips.find((c) => c.name === 'Slash'),
+  generatedClips.find((c) => c.name === 'Happy Cheer'),
+  generatedClips.find((c) => c.name === 'Angry Stomp'),
   smoothed,
 ]
 for (const preset of ['standard', 'godot', 'unity']) {
@@ -222,4 +250,4 @@ for (const preset of ['standard', 'godot', 'unity']) {
   assert.equal(loaded.animations.length, exportSet.length)
 }
 
-console.log('Procedural character animations (8 presets), clip tools (reverse/mirror/easing), and GLB exports passed')
+console.log('Procedural character animations (14 presets incl. 6 emotions), clip tools (reverse/mirror/easing), and GLB exports passed')

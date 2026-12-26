@@ -83,8 +83,8 @@ A full walkthrough recording is included at [`assets/demo.mp4`](assets/demo.mp4)
 - **Multi-Format Character Import:** Open **GLB 2.0**, **FBX** (binary/ASCII with multi-material splitting & PBR conversion), and **VRM** (`0.x` and `1.0` with humanoid bone mapping, MToon cutout/transparency handling, metadata inspection, and live **VRM Expressions** sliders).
 - **1-Click 17-Joint Humanoid Rig & Mixamo Bone Naming:** Estimates joint positions and skin weights automatically from proportions, with a 1-click **Auto-name for Mixamo** option (`mixamorigHips`, `mixamorigLeftArm`, …) for both custom and imported skeletons.
 - **Mixamo Animation Import & Retargeting:** Import `.fbx` or `.glb` animations (including skeleton-only Mixamo clips) onto any rigged model with cross-skeleton rest-pose delta retargeting and automatic hip-height root-motion scaling.
-- **Character Pose Library & Custom Poses:** 15 built-in humanoid poses (`Rest`, `T-Pose`, `A-Pose`, `Relaxed Idle`, `Guard`, `Battle Ready`, `Sword Slash`, `Hero Landing`, `Walk Stride`, `Sprint`, `Jump`, `Wave`, `Victory`, `Sit`, `Crouch`) categorized into `Base`, `Combat`, and `Action`, with real-time **Pose Blend (0–100%)**, saved custom poses (`localStorage`), and `.pose.json` export/import.
-- **Built-in Procedural Character Animations:** 1-click seamless-loop character animations (`Idle`, `Walk`, `Run`, `Jump`, `Slash`, `Wave`, `Dance`, `Victory`) with adjustable **Motion Intensity**, crossfade clip switching, and full glTF 2.0 export compatibility across GLBStudio, Mixamo, VRM, Unity, and FBX rigs.
+- **Character Pose Library & Custom Poses:** 25 built-in humanoid poses across `Base`, `Combat`, `Action`, and `Emotion` (`Happy`, `Sad`, `Angry`, `Surprised`, `Shy`, `Laugh`, `Confused`, `Proud`, `Tired`, `Thankful Bow` — automatically syncing VRM facial expressions when loaded), with real-time **Pose Blend (0–100%)**, saved custom poses (`localStorage`), and `.pose.json` export/import.
+- **Built-in Procedural Character Animations:** 14 seamless-loop character animations across **Motion** (`Idle`, `Walk`, `Run`, `Jump`, `Slash`, `Wave`, `Dance`, `Victory`) and **Emotion** (`Happy Cheer`, `Sad Sigh`, `Angry Stomp`, `Surprised Jump`, `Laughing`, `Thankful Bow`) with adjustable **Motion Intensity**, crossfade clip switching, and full glTF 2.0 export compatibility across GLBStudio, Mixamo, VRM, Unity, and FBX rigs.
 - **Interactive Animation Timeline:** Play/pause, loop, playback speed (`0.25×`–`2×`), frame counter & stepping, clip rename/create/duplicate/delete, **Auto-Keyframe** recording, **Reverse**, **Mirror Clip L↔R**, **Easing Curves (`Linear` / `Smooth` / `Step`)**, per-bone diamond keyframe lanes, and live Timeline ↔ Pose slider synchronization.
 - **Bone Mirroring:** Real-time **Live X-Mirror Pose**, 1-click **L → R**, **R → L**, and **Flip L↔R**, plus rest-pose **Mirror position** and **Mirror bone** creation in the skeleton editor.
 - **3D Weight Painting:** Real-time blue-to-red weight heatmap visualization with **Add**, **Subtract**, **Set**, and **Smooth** brushes, adjustable weight/strength/radius, **Mirror X** painting, strict 4-weight glTF normalization, and stroke undo.
@@ -169,8 +169,8 @@ GLBStudio/
 │   ├── mixamo.ts          # Automatic Mixamo bone naming & cross-skeleton animation retargeting
 │   ├── mirror.ts          # Live X-mirror pose, L↔R flip & rest-pose skeleton mirroring
 │   ├── weightPaint.ts     # 3D skin weight brush (Add/Sub/Set/Smooth/Mirror) & heatmap overlay
-│   ├── poses.ts           # 15-pose humanoid library, pose blending & custom pose persistence
-│   ├── characterAnims.ts  # 8 procedural character animations (Idle/Walk/Run/Jump/Slash/Wave/Dance/Victory)
+│   ├── poses.ts           # 25-pose humanoid & emotion library, pose blending & VRM expression sync
+│   ├── characterAnims.ts  # 14 procedural motion & emotion character animations
 │   ├── animation.ts       # Keyframe clip editor, reverse, mirror, easing & track compiler
 │   ├── Timeline.tsx       # Collapsible animation timeline dock & keyframe lane UI
 │   ├── textureEdit.ts     # 2D canvas texture & PBR editing, UV wireframe & HSL adjustments

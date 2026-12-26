@@ -399,5 +399,22 @@
   "Back / Chest": "背中 / 胸",
   "Head": "頭",
   "Waist / Hips": "腰 / ヒップ",
-  "Custom Bone": "任意のボーン"
+  "Custom Bone": "任意のボーン",
+  "Emotion": "感情",
+  "Motion": "動き",
+  "Happy": "嬉しい",
+  "Sad": "悲しい",
+  "Angry": "怒り",
+  "Surprised": "驚き",
+  "Shy": "照れ",
+  "Laugh": "笑い",
+  "Confused": "疑問",
+  "Proud": "誇らしい",
+  "Tired": "疲れ",
+  "Thankful Bow": "お辞儀",
+  "Happy Cheer": "喜びジャンプ",
+  "Sad Sigh": "落ち込み",
+  "Angry Stomp": "怒り地団駄",
+  "Surprised Jump": "びっくり",
+  "Laughing": "大笑い"
 }

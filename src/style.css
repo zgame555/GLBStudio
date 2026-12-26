@@ -1756,56 +1756,76 @@ canvas.view:focus {
 
 /* --- Animation Timeline Dock --- */
 .timelineDock {
+  position: relative;
   flex-direction: column;
   align-items: stretch;
   gap: 0;
   padding: 0;
   border-radius: 11px;
-  max-width: min(820px, 92vw);
+  max-width: min(920px, 96%);
   width: max-content;
 }
 .timelineDock.expanded {
-  width: min(760px, 90vw);
+  width: min(860px, 95%);
 }
 .tlBar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  min-height: 42px;
-  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 8px;
+  min-height: 40px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.tlBar .icon {
+  min-width: 27px;
+  height: 28px;
+}
+.tlBar .icon svg {
+  width: 15px;
+  height: 15px;
 }
 .tlBar input[type='range'] {
-  width: clamp(80px, 12vw, 190px);
-  flex: 1;
+  width: clamp(64px, 9vw, 150px);
+  min-width: 56px;
+  flex: 1 1 70px;
 }
 .tlClipSel select {
-  height: 30px;
-  max-width: 150px;
-  font-size: 12.5px;
-  padding: 0 26px 0 9px;
-}
-.tlSpeed select {
-  height: 30px;
-  width: 64px;
+  height: 28px;
+  max-width: 122px;
   font-size: 12px;
   padding: 0 22px 0 8px;
 }
+.tlSpeed select {
+  height: 28px;
+  width: 54px;
+  font-size: 11.5px;
+  padding: 0 18px 0 6px;
+}
 .tlTime {
   font-variant-numeric: tabular-nums;
-  font-size: 11.5px;
-  min-width: 78px;
+  font-size: 11px;
+  min-width: 68px;
   text-align: center;
+  white-space: nowrap;
 }
 .tlAction {
-  height: 30px;
-  padding: 0 9px;
-  gap: 5px;
-  font-size: 12px;
-  border-radius: 7px;
+  height: 28px;
+  padding: 0 7px;
+  gap: 4px;
+  font-size: 11.5px;
+  border-radius: 6px;
   border: 1px solid #463a68;
   background: #262138;
   color: #c8b8ff;
+  flex-shrink: 0;
+}
+@media (max-width: 900px) {
+  .tlBar {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
 }
 .tlAction svg {
   width: 14px;
@@ -2095,6 +2115,21 @@ canvas.view:focus {
   margin-top: 8px;
   border-radius: 8px;
   background: #101117;
+}
+.poseCats.three {
+  grid-template-columns: repeat(3, 1fr);
+}
+.poseCats.five {
+  display: flex;
+  flex-wrap: wrap;
+}
+.poseCats.five button {
+  flex: 1 1 auto;
+  padding: 0 6px;
+}
+.tlPresetMenu {
+  max-height: 320px;
+  overflow-y: auto;
 }
 .poseCats button {
   height: 27px;

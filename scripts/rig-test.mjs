@@ -160,4 +160,62 @@ for (let j = 0; j < 3; j++) assert.ok(vertex(mesh, j).distanceTo(vertex(bound, j
 assert.ok(vertex(mesh, 4).distanceTo(vertex(bound, 4)) > 0.01)
 for (const keep of [true, false])
   await check(r, keep, keep ? 'Nested transform and morph rig' : 'Nested transform and morph baked')
-console.log('Rig and pose tests passed')
+
+// Regression test: Mixamo-named Knight rig must preserve 100% rigid gear & extremity bindings
+const { autoNameJointsForMixamo } = await import('../src/mixamo.ts')
+const { generateCharacterAnimation } = await import('../src/characterAnims.ts')
+const mixamoJoints = autoNameJointsForMixamo(humanoid(m)).joints
+const mixModel = rigModel(m, mixamoJoints, new Int32Array(m.count).fill(-1), m.parts)
+const mixSkel = mixModel.sources[0].mesh.skeleton
+const mixByName = Object.fromEntries(mixSkel.bones.map((b, i) => [b.name, i]))
+const mixRigid = {
+  Sword: 'mixamorigRightHand',
+  Shield: 'mixamorigLeftHand',
+  Helmet: 'mixamorigHead',
+  Breastplate: 'mixamorigSpine2',
+  Cape: 'mixamorigSpine2',
+  Tassets: 'mixamorigHips',
+  Pauldron_R: 'mixamorigRightArm',
+  Pauldron_L: 'mixamorigLeftArm',
+}
+const mixExtremities = new Set()
+for (const s of mixModel.sources) {
+  const { skinWeight: w, skinIndex: k } = s.mesh.geometry.attributes
+  for (let j = 0; j < w.count; j++) {
+    if (/^(Gauntlet|Greave)_/.test(s.node.name)) mixExtremities.add(mixSkel.bones[k.getX(j)].name)
+    if (mixRigid[s.node.name]) {
+      assert.equal(
+        k.getX(j),
+        mixByName[mixRigid[s.node.name]],
+        `${s.node.name} must bind rigidly to ${mixRigid[s.node.name]}`,
+      )
+      assert.equal(w.getX(j), 1, `${s.node.name} must have 100% rigid weight`)
+    }
+  }
+}
+for (const expected of [
+  'mixamorigRightHand',
+  'mixamorigLeftHand',
+  'mixamorigRightFoot',
+  'mixamorigLeftFoot',
+  'mixamorigRightForeArm',
+  'mixamorigLeftForeArm',
+]) {
+  assert.ok(mixExtremities.has(expected), 'Missing Mixamo extremity binding: ' + expected)
+}
+// Verify Sword stays strictly rigid (zero blade stretching) during Laughing animation at t=0.47s
+const mixSword = mixModel.sources.find((s) => s.node.name === 'Sword').mesh
+const restSpan = vertex(mixSword, 0).distanceTo(vertex(mixSword, mixSword.geometry.index.count - 1))
+const laughClip = generateCharacterAnimation(mixModel, 'laugh')
+const mixMixer = new T.AnimationMixer(mixModel.gltf.scene)
+mixMixer.clipAction(laughClip).play()
+mixMixer.setTime(0.47)
+mixModel.gltf.scene.updateMatrixWorld(true)
+const posedSpan = vertex(mixSword, 0).distanceTo(vertex(mixSword, mixSword.geometry.index.count - 1))
+assert.ok(
+  Math.abs(posedSpan - restSpan) < 1e-4,
+  `Sword must not stretch during Laughing (${restSpan} vs ${posedSpan})`,
+)
+mixMixer.stopAllAction()
+
+console.log('Rig and pose tests passed (including Mixamo rigid gear & extremity bindings)')

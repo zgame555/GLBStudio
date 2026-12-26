@@ -3,7 +3,7 @@ import type { VrmInfo } from './vrm'
 import { mapSkeletonToCanonical, type CanonicalBone } from './mixamo'
 import { computeRestWorldQuaternions, type Angles } from './mirror'
 
-export type PoseCategory = 'base' | 'combat' | 'action'
+export type PoseCategory = 'base' | 'combat' | 'action' | 'emotion'
 
 export interface PosePreset {
   id: string
@@ -16,6 +16,8 @@ export interface PosePreset {
   hipsOffsetY?: number
   /** Optional hips forward/back offset as a fraction of hip height. */
   hipsOffsetZ?: number
+  /** Optional VRM expression preset weights (matched case-insensitively to VRM 0.x/1.0 expressions). */
+  vrmExpressions?: Record<string, number>
 }
 
 export interface CustomPose {
@@ -326,6 +328,240 @@ export const POSE_PRESETS: PosePreset[] = [
     },
     hipsOffsetY: -0.32,
   },
+  // --- Emotion & Feeling Poses ---
+  {
+    id: 'happy',
+    category: 'emotion',
+    labelTh: 'ดีใจ',
+    labelEn: 'Happy',
+    rotations: {
+      hips: [-4, 4, 2],
+      spine: [-6, -2, 0],
+      spine2: [-10, -4, 0],
+      neck: [-6, 0, 4],
+      head: [-10, 4, 8],
+      leftUpperArm: [-24, -10, 128],
+      leftLowerArm: [-24, 0, 18],
+      rightUpperArm: [-24, 10, -128],
+      rightLowerArm: [-24, 0, -18],
+      leftUpperLeg: [-8, 4, 6],
+      leftLowerLeg: [14, 0, 0],
+      rightUpperLeg: [4, -4, -6],
+      rightLowerLeg: [8, 0, 0],
+    },
+    hipsOffsetY: 0.03,
+    vrmExpressions: { happy: 1, joy: 1 },
+  },
+  {
+    id: 'sad',
+    category: 'emotion',
+    labelTh: 'เศร้า',
+    labelEn: 'Sad',
+    rotations: {
+      hips: [6, 0, 0],
+      spine: [12, 0, 0],
+      spine2: [16, 0, 0],
+      neck: [14, 0, 4],
+      head: [22, -4, 8],
+      leftUpperArm: [14, 10, -4],
+      leftLowerArm: [-18, 0, -6],
+      rightUpperArm: [14, -10, 4],
+      rightLowerArm: [-18, 0, 6],
+      leftUpperLeg: [-6, -6, 2],
+      leftLowerLeg: [14, 0, 0],
+      rightUpperLeg: [-4, 6, -2],
+      rightLowerLeg: [12, 0, 0],
+    },
+    hipsOffsetY: -0.05,
+    vrmExpressions: { sad: 1, sorrow: 1 },
+  },
+  {
+    id: 'angry',
+    category: 'emotion',
+    labelTh: 'โกรธ',
+    labelEn: 'Angry',
+    rotations: {
+      hips: [10, -8, 0],
+      spine: [10, 4, 0],
+      spine2: [12, 6, 0],
+      neck: [-8, -4, 0],
+      head: [8, -4, 0],
+      leftUpperArm: [-26, -18, 36],
+      leftLowerArm: [-78, 12, 16],
+      leftHand: [12, 0, -10],
+      rightUpperArm: [-28, 18, -36],
+      rightLowerArm: [-82, -12, -16],
+      rightHand: [12, 0, 10],
+      leftUpperLeg: [-14, 8, 12],
+      leftLowerLeg: [24, 0, 0],
+      rightUpperLeg: [10, -8, -12],
+      rightLowerLeg: [18, 0, 0],
+    },
+    hipsOffsetY: -0.06,
+    vrmExpressions: { angry: 1 },
+  },
+  {
+    id: 'surprised',
+    category: 'emotion',
+    labelTh: 'ตกใจ',
+    labelEn: 'Surprised',
+    rotations: {
+      hips: [-10, 0, 0],
+      spine: [-10, 0, 0],
+      spine2: [-12, 0, 0],
+      neck: [-4, 0, 0],
+      head: [-8, 0, 0],
+      leftUpperArm: [-42, 22, 58],
+      leftLowerArm: [-92, 14, 18],
+      leftHand: [-18, 0, 0],
+      rightUpperArm: [-42, -22, -58],
+      rightLowerArm: [-92, -14, -18],
+      rightHand: [-18, 0, 0],
+      leftUpperLeg: [-16, 6, 10],
+      leftLowerLeg: [28, 0, 0],
+      rightUpperLeg: [12, -6, -10],
+      rightLowerLeg: [22, 0, 0],
+    },
+    hipsOffsetY: -0.04,
+    hipsOffsetZ: -0.1,
+    vrmExpressions: { surprised: 1 },
+  },
+  {
+    id: 'shy',
+    category: 'emotion',
+    labelTh: 'เขินอาย',
+    labelEn: 'Shy',
+    rotations: {
+      hips: [2, -14, 4],
+      spine: [6, 8, -3],
+      spine2: [6, 10, -4],
+      neck: [8, 8, -8],
+      head: [12, 12, -12],
+      leftUpperArm: [-24, 28, 8],
+      leftLowerArm: [-68, 22, -14],
+      rightUpperArm: [-24, -28, -8],
+      rightLowerArm: [-68, -22, 14],
+      leftUpperLeg: [-4, -12, -2],
+      leftLowerLeg: [10, 0, 0],
+      rightUpperLeg: [6, 12, 2],
+      rightLowerLeg: [12, 0, 0],
+    },
+    hipsOffsetY: -0.02,
+    vrmExpressions: { happy: 0.45, relaxed: 0.55 },
+  },
+  {
+    id: 'laugh',
+    category: 'emotion',
+    labelTh: 'หัวเราะ',
+    labelEn: 'Laugh',
+    rotations: {
+      hips: [-6, 6, -3],
+      spine: [-8, -4, 3],
+      spine2: [-12, -6, 4],
+      neck: [-10, 0, 5],
+      head: [-16, 6, 8],
+      leftUpperArm: [-20, 18, 22],
+      leftLowerArm: [-68, 18, 0],
+      rightUpperArm: [-24, -10, -32],
+      rightLowerArm: [-58, 0, 0],
+      leftUpperLeg: [-8, 4, 5],
+      leftLowerLeg: [16, 0, 0],
+      rightUpperLeg: [4, -4, -5],
+      rightLowerLeg: [10, 0, 0],
+    },
+    hipsOffsetY: -0.03,
+    vrmExpressions: { happy: 1, joy: 1, aa: 0.7 },
+  },
+  {
+    id: 'confused',
+    category: 'emotion',
+    labelTh: 'สงสัย',
+    labelEn: 'Confused',
+    rotations: {
+      hips: [0, 8, -3],
+      spine: [2, -4, 4],
+      spine2: [2, -4, 5],
+      neck: [4, -4, 10],
+      head: [6, -8, 18],
+      rightUpperArm: [-46, -12, -112],
+      rightLowerArm: [-96, -24, -26],
+      rightHand: [10, 0, 14],
+      leftUpperArm: [6, -12, 34],
+      leftLowerArm: [-42, -18, 16],
+      leftHand: [18, 0, 18],
+      leftUpperLeg: [-4, 4, 4],
+      rightUpperLeg: [4, -4, -4],
+    },
+    vrmExpressions: { surprised: 0.35 },
+  },
+  {
+    id: 'proud',
+    category: 'emotion',
+    labelTh: 'ภูมิใจ',
+    labelEn: 'Proud',
+    rotations: {
+      hips: [-6, 6, 0],
+      spine: [-8, -3, 0],
+      spine2: [-12, -4, 0],
+      neck: [-6, 0, 0],
+      head: [-10, -6, 4],
+      leftUpperArm: [8, 16, 44],
+      leftLowerArm: [-18, 42, -74],
+      rightUpperArm: [8, -16, -44],
+      rightLowerArm: [-18, -42, 74],
+      leftUpperLeg: [-4, 8, 8],
+      rightUpperLeg: [4, -8, -8],
+    },
+    vrmExpressions: { happy: 0.7, relaxed: 0.35 },
+  },
+  {
+    id: 'tired',
+    category: 'emotion',
+    labelTh: 'เหนื่อยล้า',
+    labelEn: 'Tired',
+    rotations: {
+      hips: [16, 0, 0],
+      spine: [22, 0, 0],
+      spine2: [24, 0, 0],
+      neck: [18, 0, 0],
+      head: [24, 0, 6],
+      leftUpperArm: [-26, 6, 4],
+      leftLowerArm: [-12, 0, 0],
+      rightUpperArm: [-26, -6, -4],
+      rightLowerArm: [-12, 0, 0],
+      leftUpperLeg: [-24, 4, 6],
+      leftLowerLeg: [42, 0, 0],
+      leftFoot: [-14, 0, 0],
+      rightUpperLeg: [-22, -4, -6],
+      rightLowerLeg: [40, 0, 0],
+      rightFoot: [-14, 0, 0],
+    },
+    hipsOffsetY: -0.14,
+    vrmExpressions: { sad: 0.55, blink: 0.65 },
+  },
+  {
+    id: 'bow',
+    category: 'emotion',
+    labelTh: 'โค้งขอบคุณ',
+    labelEn: 'Thankful Bow',
+    rotations: {
+      hips: [28, 0, 0],
+      spine: [24, 0, 0],
+      spine2: [22, 0, 0],
+      neck: [12, 0, 0],
+      head: [14, 0, 0],
+      leftUpperArm: [-24, 8, 4],
+      leftLowerArm: [-10, 0, 0],
+      rightUpperArm: [-24, -8, -4],
+      rightLowerArm: [-10, 0, 0],
+      leftUpperLeg: [-26, 0, 2],
+      leftLowerLeg: [6, 0, 0],
+      rightUpperLeg: [-26, 0, -2],
+      rightLowerLeg: [6, 0, 0],
+    },
+    hipsOffsetY: -0.08,
+    vrmExpressions: { relaxed: 0.7, blink: 0.55 },
+  },
 ]
 
 const CUSTOM_POSES_KEY = 'glb-parts-studio.custom-poses.v1'
@@ -527,4 +763,31 @@ export function applyCustomPose(
     return cur.clone().lerp(dst, b)
   })
   return { rotation, positions }
+}
+
+
+/**
+ * Resolve a PosePreset's suggested VRM expression weights onto the loaded VRM's
+ * actual expression names (supports VRM 0.x and VRM 1.0 case-insensitively).
+ */
+export function resolvePoseVrmWeights(
+  preset: PosePreset,
+  vrm: VrmInfo,
+  blend = 1,
+): Record<string, number> {
+  const out: Record<string, number> = {}
+  const spec = preset.vrmExpressions
+  if (!spec || !vrm.expressions.length) return out
+  const scale = T.MathUtils.clamp(blend, 0, 1)
+  const lowerSpec = new Map<string, number>()
+  for (const [k, val] of Object.entries(spec)) lowerSpec.set(k.toLowerCase(), val)
+  for (const expr of vrm.expressions) {
+    const byName = lowerSpec.get(expr.name.toLowerCase())
+    const byPreset = expr.preset ? lowerSpec.get(expr.preset.toLowerCase()) : undefined
+    const weight = byName ?? byPreset
+    if (weight !== undefined) {
+      out[expr.name] = Number((weight * scale).toFixed(3))
+    }
+  }
+  return out
 }

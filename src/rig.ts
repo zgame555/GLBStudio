@@ -1,5 +1,6 @@
 import * as T from 'three'
 import type { Model, Part } from './model'
+import { detectCanonicalBone, type CanonicalBone } from './mixamo'
 
 export interface Joint {
   name: string
@@ -116,10 +117,54 @@ export function humanoid(m: Model): Joint[] {
   return joints
 }
 
+const ROLE_TO_CANONICAL: Record<string, CanonicalBone> = {
+  Hips: 'hips',
+  Spine: 'spine',
+  Chest: 'spine2',
+  Neck: 'neck',
+  Head: 'head',
+  UpperArm_L: 'leftUpperArm',
+  LowerArm_L: 'leftLowerArm',
+  Hand_L: 'leftHand',
+  UpperArm_R: 'rightUpperArm',
+  LowerArm_R: 'rightLowerArm',
+  Hand_R: 'rightHand',
+  UpperLeg_L: 'leftUpperLeg',
+  LowerLeg_L: 'leftLowerLeg',
+  Foot_L: 'leftFoot',
+  UpperLeg_R: 'rightUpperLeg',
+  LowerLeg_R: 'rightLowerLeg',
+  Foot_R: 'rightFoot',
+}
+
+function buildJointLookup(joints: Joint[]) {
+  const byName = new Map<string, number>()
+  const byCanonical = new Map<CanonicalBone, number>()
+  joints.forEach((j, i) => {
+    byName.set(j.name, i)
+    const canon = detectCanonicalBone(j.name)
+    if (canon && !byCanonical.has(canon)) byCanonical.set(canon, i)
+  })
+  return {
+    byName,
+    resolve(role: string): number | undefined {
+      const exact = byName.get(role)
+      if (exact !== undefined) return exact
+      const canon = ROLE_TO_CANONICAL[role] ?? detectCanonicalBone(role)
+      if (!canon) return undefined
+      return byCanonical.get(canon) ?? (canon === 'spine2' ? byCanonical.get('spine1') ?? byCanonical.get('spine') : undefined)
+    },
+  }
+}
+
 // The sample's gloves share their nodes with the bracers, and boots with
 // shin guards. Classify whole connected shells, including material seams,
 // so each finger or boot plate moves rigidly when posing wrists or ankles.
-function knightExtremities(m: Model, ids: Map<string, number>, labels: Int32Array) {
+function knightExtremities(
+  m: Model,
+  lookup: ReturnType<typeof buildJointLookup>,
+  labels: Int32Array,
+) {
   const points = new Map<string, number>(),
     parents = new Map<number, number>()
   const height = new Map<number, number>()
@@ -149,7 +194,7 @@ function knightExtremities(m: Model, ids: Map<string, number>, labels: Int32Arra
   for (const s of m.sources) {
     if (!/^(Greave|Gauntlet)_[LR]$/.test(s.node.name)) continue
     const boot = s.node.name.startsWith('Greave')
-    const target = ids.get((boot ? 'Foot' : 'Hand') + s.node.name.slice(-2))
+    const target = lookup.resolve((boot ? 'Foot' : 'Hand') + s.node.name.slice(-2))
     if (target === undefined) continue
     for (let f = s.start; f < s.start + s.n; f++) {
       if (labels[f] === -1 && high.get(root(f))! < (boot ? 0.48 : 2.48)) labels[f] = target
@@ -157,7 +202,7 @@ function knightExtremities(m: Model, ids: Map<string, number>, labels: Int32Arra
   }
 }
 
-function attachment(label: string, ids: Map<string, number>): number {
+function attachment(label: string, lookup: ReturnType<typeof buildJointLookup>): number {
   const side = /(?:left|(?:^|[_. -])l(?:$|[_. -])|ซ้าย)/i.test(label)
     ? '_L'
     : /(?:right|(?:^|[_. -])r(?:$|[_. -])|ขวา)/i.test(label)
@@ -178,7 +223,7 @@ function attachment(label: string, ids: Map<string, number>): number {
     else if (/boot|foot|shoe/i.test(label)) target = 'Foot' + side
     else if (/thigh|upperleg/i.test(label)) target = 'UpperLeg' + side
   }
-  return ids.get(target) ?? -1
+  return lookup.resolve(target) ?? -1
 }
 
 // Each joint influences its outgoing segment(s). Terminal joints extend a
@@ -200,8 +245,10 @@ function weightFunction(joints: Joint[]) {
   joints.forEach(({ name, parent }, i) => {
     if (segments[i].length) return
     const v = parent < 0 ? new T.Vector3() : points[i].clone().sub(points[parent]).multiplyScalar(0.35)
-    if (name.startsWith('Foot_')) v.set(0, -0.03 * scale, 0.1 * scale)
-    if (name === 'Head') v.set(0, 0.13 * scale, 0)
+    const canon = detectCanonicalBone(name)
+    if (canon === 'leftFoot' || canon === 'rightFoot' || name.startsWith('Foot_'))
+      v.set(0, -0.03 * scale, 0.1 * scale)
+    if (canon === 'head' || name === 'Head') v.set(0, 0.13 * scale, 0)
     add(i, points[i].clone().add(v))
   })
   const best = new Float64Array(4),
@@ -334,11 +381,12 @@ export function rigModel(m: Model, joints: Joint[], bindings: Int32Array, parts:
       throw Error('Invalid joint: ' + name)
     ids.set(name, i)
   })
+  const lookup = buildJointLookup(joints)
   const labels = bindings.slice()
   for (const i of labels) if (i < -1 || i >= joints.length) throw Error('Invalid joint binding')
-  if (isKnight(m)) knightExtremities(m, ids, labels)
+  if (isKnight(m)) knightExtremities(m, lookup, labels)
   for (const part of parts) {
-    const target = attachment(part.name, ids)
+    const target = attachment(part.name, lookup)
     if (target >= 0) for (const i of part.ids) if (labels[i] === -1) labels[i] = target
   }
   const matrices = worldMatrices(m.gltf.scene)
@@ -356,7 +404,7 @@ export function rigModel(m: Model, joints: Joint[], bindings: Int32Array, parts:
     if (src instanceof T.Mesh) {
       const s = byMesh.get(src)!
       const patch = labels.subarray(s.start, s.start + s.n)
-      const inferred = attachment(s.node.name, ids)
+      const inferred = attachment(s.node.name, lookup)
       if (inferred >= 0) for (let i = 0; i < patch.length; i++) if (patch[i] === -1) patch[i] = inferred
       const mat = matrices.get(src)!
       if (!Number.isFinite(mat.determinant()) || mat.determinant() === 0)

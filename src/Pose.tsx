@@ -64,6 +64,7 @@ import {
   captureCustomPose,
   evaluatePosePreset,
   loadCustomPoses,
+  resolvePoseVrmWeights,
   saveCustomPoses,
   type CustomPose,
   type PoseCategory,
@@ -185,8 +186,9 @@ export function Pose({
   const [poseNameDraft, setPoseNameDraft] = useState('')
   const poseFileInput = useRef<HTMLInputElement>(null)
 
-  // Procedural Character Animations intensity
+  // Procedural Character Animations intensity & category filter
   const [animIntensity, setAnimIntensity] = useState(100)
+  const [animCat, setAnimCat] = useState<'all' | 'motion' | 'emotion'>('all')
 
   // Weight paint controls
   const [wMode, setWMode] = useState<WeightBrushMode>('add')
@@ -618,6 +620,15 @@ export function Pose({
     })
     locations.current = res.positions
     apply(res.rotation, true)
+    if (m.vrm?.expressions.length) {
+      const nextExpr =
+        presetPose.id === 'rest' ? {} : resolvePoseVrmWeights(presetPose, m.vrm, 1)
+      if (presetPose.id === 'rest' || Object.keys(nextExpr).length) {
+        setVrmWeights(nextExpr)
+        applyVrmExpressions(m.vrm, nextExpr, v.refs)
+        v.dirty = true
+      }
+    }
     if (presetPose.id === 'rest' || presetPose.id === 'tpose' || presetPose.id === 'guard') v.fitPose()
   }
 
@@ -634,6 +645,12 @@ export function Pose({
     })
     locations.current = res.positions
     apply(res.rotation, true)
+    if (m.vrm?.expressions.length && chosen.vrmExpressions) {
+      const nextExpr = resolvePoseVrmWeights(chosen, m.vrm, pct / 100)
+      setVrmWeights(nextExpr)
+      applyVrmExpressions(m.vrm, nextExpr, v.refs)
+      v.dirty = true
+    }
   }
 
   function handleSaveCustomPose() {
@@ -712,6 +729,10 @@ export function Pose({
   const visiblePresets = useMemo(
     () => (poseCat === 'all' ? POSE_PRESETS : POSE_PRESETS.filter((p) => p.category === poseCat)),
     [poseCat],
+  )
+  const visibleAnims = useMemo(
+    () => (animCat === 'all' ? CHARACTER_ANIMS : CHARACTER_ANIMS.filter((a) => a.category === animCat)),
+    [animCat],
   )
   const warning = t('แก้โครงหรือผูกผิวใหม่จะคืนท่าเริ่มต้น', 'Rebinding resets the current pose.')
   return (
@@ -1056,13 +1077,14 @@ export function Pose({
                   <PersonStanding />
                   <h3>{t('คลังท่าทางตัวละคร', 'Character poses')}</h3>
                 </div>
-                <div className="poseCats">
+                <div className="poseCats five">
                   {(
                     [
                       ['all', t('ทั้งหมด', 'All')],
                       ['base', t('พื้นฐาน', 'Base')],
                       ['combat', t('ต่อสู้', 'Combat')],
                       ['action', t('เคลื่อนไหว', 'Action')],
+                      ['emotion', t('ความรู้สึก', 'Emotion')],
                     ] as const
                   ).map(([key, label]) => (
                     <button
@@ -1170,8 +1192,25 @@ export function Pose({
                     onChange={(e) => setAnimIntensity(+e.target.value)}
                   />
                 </label>
+                <div className="poseCats three">
+                  {(
+                    [
+                      ['all', t('ทั้งหมด', 'All')],
+                      ['motion', t('การเคลื่อนไหว', 'Motion')],
+                      ['emotion', t('ความรู้สึก', 'Emotion')],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      className={animCat === key ? 'active' : ''}
+                      onClick={() => setAnimCat(key)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
                 <div className="poseGrid animGrid">
-                  {CHARACTER_ANIMS.map((a) => (
+                  {visibleAnims.map((a) => (
                     <button
                       key={a.id}
                       className="secondary"
