@@ -14,6 +14,7 @@ import {
   applyHandContactToLocalQuats,
   applyHandTargetsToLocalQuats,
   groundHipsToFloor,
+  raiseClavicles,
   type GroundMode,
   type HandContactSpec,
   type HandTargetsSpec,
@@ -2099,6 +2100,8 @@ export function generateCharacterAnimation(
       hipsPosBuffer[f * 3 + 1] = framePos[hipsIdx].y
       hipsPosBuffer[f * 3 + 2] = framePos[hipsIdx].z
     }
+
+    raiseClavicles(bones, initial, home, canonMap, frameQuats, framePos)
 
     if (frame.handsTogether) {
       applyHandContactToLocalQuats(

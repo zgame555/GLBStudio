@@ -19,11 +19,17 @@ export function maleRelief(px, y, facing) {
       smooth(0.002, 0.028, x) * (1 - smooth(0.115, 0.15, x))
     const collarbone = 0.0035 * bump(y - (1.431 + 0.1 * x), 0.006) * smooth(0.01, 0.022, x) * (1 - smooth(0.1, 0.13, x))
     const belly = smooth(1.05, 1.09, y) * (1 - smooth(1.235, 1.265, y))
-    const abs = 0.0035 * belly * bump(x - 0.032, 0.024)
+    // Six-pack: two columns crossed by tendon grooves
+    const tendons = [1.112, 1.16, 1.207].reduce((sum, level) => sum + bump(y - level, 0.011), 0)
+    const abs = (0.0048 - 0.0034 * Math.min(1, tendons)) * belly * bump(x - 0.032, 0.023)
+    const obliques = 0.0035 * bump(x - 0.098, 0.022) * bump(y - 1.115, 0.045)
+    // Serratus: finger-like slips on the side of the ribs
+    const serratus = [1.2, 1.228, 1.256].reduce((sum, level) => sum + bump(y - level - 0.25 * (x - 0.105), 0.009), 0)
+    const slips = 0.0016 * serratus * bump(x - 0.108, 0.016)
     const midline = -0.0025 * belly * bump(x, 0.007)
     const ribs = 0.0025 * bump(x - 0.075, 0.03) * bump(y - 1.235, 0.025)
     const notch = -0.004 * bump(x, 0.012) * bump(y - 1.437, 0.011)
-    return (pec + collarbone + abs + midline + ribs + notch) * smooth(0, 0.35, facing)
+    return (pec + collarbone + abs + obliques + slips + midline + ribs + notch) * smooth(0, 0.35, facing)
   }
   const blade = 0.009 * bump(x - 0.078, 0.036) * smooth(1.25, 1.285, y) * (1 - smooth(1.35, 1.41, y))
   const lats = 0.005 * bump(x - 0.098, 0.03) * bump(y - 1.225, 0.05)
@@ -33,7 +39,7 @@ export function maleRelief(px, y, facing) {
 }
 
 /** Approximate signed distance to an elliptical tube given as { p, rx, rz } nodes (rz lies along Z). */
-function tubeDistance(nodes, p) {
+function tubeDistance(nodes, relief, p) {
   let best = Infinity
   for (let i = 0; i < nodes.length - 1; i++) {
     const a = new Vector3(...nodes[i].p)
@@ -47,7 +53,14 @@ function tubeDistance(nodes, p) {
     const rz = lerp(nodes[i].rz, nodes[i + 1].rz, t)
     best = Math.min(best, length - 1 / Math.hypot(cos / rx, sin / rz))
   }
-  return best
+  if (!relief) return best
+  // Relief is aimed from the axis at this height, so it stays continuous across the nodes
+  const next = clamp(nodes.findIndex(({ p: [, y] }) => y <= p.y), 1, nodes.length - 1)
+  const [from, to] = [nodes[next - 1].p, nodes[next].p]
+  const t = clamp((p.y - from[1]) / (to[1] - from[1]), 0, 1)
+  const [x, z] = [p.x - lerp(from[0], to[0], t), p.z - lerp(from[2], to[2], t)]
+  const across = Math.max(1e-6, Math.hypot(x, z))
+  return best - relief(p.y, x / across, z / across)
 }
 
 /** Approximate signed distance to the elliptical torso sections, with muscle relief and flat ends. */
@@ -87,11 +100,11 @@ function gradient(field, p) {
  * Torso, neck and both arms as one continuous skin: the smooth union of the section and tube
  * fields, meshed with surface nets and then snapped onto the exact surface. `keep` limits it to a patch.
  */
-export function sculptUpperBody(bkt, { torso, relief, arm, blend, cell, reach, keep = () => true }) {
+export function sculptUpperBody(bkt, { torso, relief, arm, armRelief, blend, cell, reach, keep = () => true }) {
   const field = (q) => {
     const p = new Vector3(Math.abs(q.x), q.y, q.z)
     const a = torsoDistance(torso, relief, p)
-    const b = tubeDistance(arm, p)
+    const b = tubeDistance(arm, armRelief, p)
     const h = Math.max(0, 1 - Math.abs(a - b) / blend)
     return Math.min(a, b) - (h * h * blend) / 4
   }
@@ -221,7 +234,7 @@ function bakeRim(c, bkt, shade) {
     }
   }
   for (let i = 0; i < amount.length; i++) {
-    if (amount[i] > 0) c.blend(i % SIZE, Math.floor(i / SIZE), ...shade, amount[i] * 0.6)
+    if (amount[i] > 0) c.blend(i % SIZE, Math.floor(i / SIZE), ...shade, amount[i] * 0.4)
   }
 }
 

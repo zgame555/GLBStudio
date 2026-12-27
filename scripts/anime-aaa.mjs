@@ -10,6 +10,7 @@ import fs from 'node:fs'
 import { Matrix4, Euler, Vector3, Vector2, ShapeUtils, Color, IcosahedronGeometry } from 'three'
 import { clamp, encodePng, lerp, makeCanvas, smooth } from './anime-canvas.mjs'
 import { buildSkinTexture, maleRelief, projectSkin, sculptUpperBody } from './anime-body.mjs'
+import { armRelief, denseNodes, legRelief } from './anime-limbs.mjs'
 import { EXPRESSIONS, buildFaceTexture, buildHairTexture, headSpec, sculptFace, sculptHair, sculptHead } from './anime-head.mjs'
 
 const tau = Math.PI * 2
@@ -466,7 +467,7 @@ function generateCharacter(gender) {
    * GUARANTEED OUTWARD-FACING smooth tube along any 3D curve!
    * Verifies face winding & vertex normals against radial outward direction on every quad & cap.
    */
-  function smoothTube(m, nodes, segs = 18, capStart = true, capEnd = true) {
+  function smoothTube(m, nodes, segs = 18, capStart = true, capEnd = true, relief = null) {
     const rings = []
     let prevSide = new Vector3(1, 0, 0)
     for (let k = 0; k < nodes.length; k++) {
@@ -489,11 +490,12 @@ function generateCharacter(gender) {
       const rz = nodes[k].rz ?? rx
       const ring = Array.from({ length: segs }, (_, i) => {
         const a = (i / segs) * tau
-        return cur
-          .clone()
-          .addScaledVector(side, Math.cos(a) * rx)
-          .addScaledVector(fwd, Math.sin(a) * rz)
-          .toArray()
+        const radial = side.clone().multiplyScalar(Math.cos(a) * rx).addScaledVector(fwd, Math.sin(a) * rz)
+        if (relief) {
+          const dir = radial.clone().normalize()
+          radial.addScaledVector(dir, relief(cur.y, dir.x, dir.z))
+        }
+        return radial.add(cur).toArray()
       })
       rings.push({ ring, center: cur, tan })
     }
@@ -864,6 +866,7 @@ function generateCharacter(gender) {
     relief: female ? null : maleRelief,
     // The palm covers the last wrist ring
     arm: armNodes(pad).slice(0, -1),
+    armRelief: armRelief({ shoulderY: D.shY, elbowY: D.elbY, wristY: D.handY, scale: female ? 0.4 : 1 }),
     blend: female ? 0.035 : 0.045,
     cell: female ? 0.0115 : 0.012,
     reach: D.handX + 0.06,
@@ -874,14 +877,21 @@ function generateCharacter(gender) {
     // Seamless Sculpted 5-Finger Hand overlapping wrist cleanly
     sculptHand(skinMat, skinMat, 0, 0, 0)
     // Seamless Leg (starts inside pelvis, goes right down into ankle & heel!)
-    smoothTube(skinMat, legNodes(0), 22, true, true)
+    const legMuscles = legRelief({ hipY: female ? 0.835 : 0.9, kneeY: D.kneeY, ankleY: D.footY, scale: female ? 0.45 : 1 })
+    // The hip dome keeps its few rings: shorts and cuffs are fitted to exactly that shape
+    const legRings = [...legNodes(0).slice(0, 3), ...denseNodes(legNodes(0).slice(3), 0.014)]
+    smoothTube(skinMat, legRings, 28, true, true, legMuscles)
     // Seamless Anime Foot connected solidly to lower ankle (flat sole at y=0)
     const fx = D.footX
     const fs = female ? 0.92 : 1.08
     smoothTube(
       skinMat,
       [
-        { p: [fx, 0.03 * fs, -0.038 * fs], rx: 0.027 * fs, rz: 0.028 * fs },
+        // Rounded heel
+        ...[5, 20, 38, 56, 74, 90].map((deg) => {
+          const [depth, width] = [Math.cos((deg / 180) * Math.PI), Math.sin((deg / 180) * Math.PI)]
+          return { p: [fx, 0.0335 * fs, (-0.03 - 0.021 * depth) * fs], rx: 0.0275 * fs * width, rz: 0.0315 * fs * width }
+        }),
         { p: [fx, 0.034 * fs, 0.014 * fs], rx: 0.03 * fs, rz: 0.031 * fs },
         { p: [fx + 0.002, 0.025 * fs, 0.07 * fs], rx: 0.034 * fs, rz: 0.023 * fs },
         { p: [fx + 0.002, 0.014 * fs, 0.106 * fs], rx: 0.033 * fs, rz: 0.012 * fs },
@@ -1057,6 +1067,7 @@ function generateCharacter(gender) {
   sculptUpperBody(bucket(tunicMat), {
     ...upperBody(0.013),
     relief: null,
+    armRelief: null,
     keep: ({ x, y }) => Math.abs(Math.abs(x) - D.shX) < 0.055 && y > D.shY - 0.11,
   })
 
@@ -1125,6 +1136,8 @@ function generateCharacter(gender) {
     smoothTube(
       leatherMat,
       [
+        { p: [bx, 0.036 * bs, -0.062 * bs], rx: 0.022 * bs, rz: 0.018 * bs },
+        { p: [bx, 0.036 * bs, -0.057 * bs], rx: 0.033 * bs, rz: 0.028 * bs },
         { p: [bx, 0.036 * bs, -0.045 * bs], rx: 0.039 * bs, rz: 0.033 * bs },
         { p: [bx, 0.041 * bs, 0.018 * bs], rx: 0.044 * bs, rz: 0.037 * bs },
         { p: [bx + 0.002, 0.032 * bs, 0.085 * bs], rx: 0.044 * bs, rz: 0.03 * bs },
@@ -1137,6 +1150,8 @@ function generateCharacter(gender) {
     smoothTube(
       leatherDark,
       [
+        { p: [bx, 0.011, -0.063 * bs], rx: 0.024 * bs, rz: 0.011 },
+        { p: [bx, 0.011, -0.057 * bs], rx: 0.034 * bs, rz: 0.011 },
         { p: [bx, 0.011, -0.045 * bs], rx: 0.04 * bs, rz: 0.011 },
         { p: [bx, 0.011, 0.038 * bs], rx: 0.045 * bs, rz: 0.011 },
         { p: [bx + 0.002, 0.011, 0.148 * bs], rx: 0.038 * bs, rz: 0.01 },

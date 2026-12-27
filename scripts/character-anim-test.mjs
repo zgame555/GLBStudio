@@ -407,9 +407,9 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
     ['Body', 'Face_Head', 'Hair'],
   )
 
-  // Rig with exact gender-specific 47-joint landmarks (17 body + 30 articulated finger bones, Standard & Mixamo)
+  // Rig with exact gender-specific 49-joint landmarks (19 body incl. collarbones + 30 articulated finger bones, Standard & Mixamo)
   const animeJoints = humanoid(animeBase)
-  assert.equal(animeJoints.length, 47)
+  assert.equal(animeJoints.length, 49)
   assert.ok(
     animeJoints[0].point[1] >= minHipsY && animeJoints[0].point[1] <= maxHipsY,
     `${gender} hips height ${animeJoints[0].point[1]} out of expected [${minHipsY}, ${maxHipsY}]`,
@@ -539,6 +539,34 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
       }
     }
     assert.ok(ribVertsChecked >= 60 && leftLegChecked >= 60)
+
+    // The whole upper arm, inner side included, must follow the arm: skin left on the ribs becomes a wing when it lifts
+    const shoulder = new T.Vector3(...animeJoints.find((j) => j.name === 'UpperArm_L').point)
+    const elbow = new T.Vector3(...animeJoints.find((j) => j.name === 'LowerArm_L').point)
+    const armAxis = elbow.clone().sub(shoulder).normalize()
+    let innerArmChecked = 0
+    for (let i = 0; i < bPos.count; i++) {
+      const rel = new T.Vector3(Math.abs(bPos.getX(i)), bPos.getY(i), bPos.getZ(i)).sub(shoulder)
+      const along = rel.dot(armAxis)
+      if (along < 0.15 || along > shoulder.distanceTo(elbow) || rel.addScaledVector(armAxis, -along).length() > 0.05) continue
+      innerArmChecked++
+      let armShare = 0
+      for (let k = 0; k < 4; k++) if (armIndices.has(bSi.getComponent(i, k))) armShare += bSw.getComponent(i, k)
+      assert.ok(armShare > 0.9, `${gender} upper arm skin stuck to the ribs: arm weight ${armShare.toFixed(2)} at ${along.toFixed(2)} m`)
+    }
+    assert.ok(innerArmChecked >= 60)
+
+    // The slope between neck and shoulder must stay on the torso, or it caves in when the arm lifts
+    let slopeChecked = 0
+    for (let i = 0; i < bPos.count; i++) {
+      if (Math.abs(bPos.getX(i)) > shoulder.x * 0.7 || bPos.getY(i) < shoulder.y) continue
+      slopeChecked++
+      for (let k = 0; k < 4; k++) {
+        const onArm = armIndices.has(bSi.getComponent(i, k)) && bSw.getComponent(i, k) > 1e-3
+        assert.ok(!onArm, `${gender} shoulder slope follows the arm at x=${bPos.getX(i).toFixed(3)}`)
+      }
+    }
+    assert.ok(slopeChecked >= 60)
 
     // Male trouser legs must follow the leg bones like the skin beneath them, never drape like a skirt
     if (gender === 'male') {

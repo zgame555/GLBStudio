@@ -154,7 +154,8 @@ export function humanoid(m: Model): Joint[] {
       place('Head', 3, 0, 1.402, 0.004)
       for (const s of [-1, 1]) {
         const side = s < 0 ? '_R' : '_L'
-        const upper = place('UpperArm' + side, 2, s * 0.138, 1.29, -0.008)
+        const clavicle = place('Shoulder' + side, 2, s * 0.022, 1.312, 0.006)
+        const upper = place('UpperArm' + side, clavicle, s * 0.138, 1.29, -0.008)
         const lower = place('LowerArm' + side, upper, s * 0.222, 1.072, -0.012)
         const hand = place('Hand' + side, lower, s * handX, handY, handZ)
         addFingers(hand, side, s)
@@ -170,7 +171,8 @@ export function humanoid(m: Model): Joint[] {
       place('Head', 3, 0, 1.515, 0.004)
       for (const s of [-1, 1]) {
         const side = s < 0 ? '_R' : '_L'
-        const upper = place('UpperArm' + side, 2, s * 0.156, 1.388, -0.008)
+        const clavicle = place('Shoulder' + side, 2, s * 0.022, 1.412, 0.006)
+        const upper = place('UpperArm' + side, clavicle, s * 0.156, 1.388, -0.008)
         const lower = place('LowerArm' + side, upper, s * 0.257, 1.145, -0.014)
         const hand = place('Hand' + side, lower, s * handX, handY, handZ)
         addFingers(hand, side, s)
@@ -213,6 +215,8 @@ const ROLE_TO_CANONICAL: Record<string, CanonicalBone> = {
   Chest: 'spine2',
   Neck: 'neck',
   Head: 'head',
+  Shoulder_L: 'leftShoulder',
+  Shoulder_R: 'rightShoulder',
   UpperArm_L: 'leftUpperArm',
   LowerArm_L: 'leftLowerArm',
   Hand_L: 'leftHand',
@@ -479,8 +483,8 @@ function weightFunction(joints: Joint[], lookup: ReturnType<typeof buildJointLoo
 
 type ExplicitSkin = { bones: number[]; weights: number[] }
 type MaskedSkin = { allowed: Set<number>; soft?: number }
-/** Mix of two masked solves: `arm` is the share taken by the arm chain, the rest stays on the spine. */
-type ShoulderSkin = { arm: number; armSet: Set<number>; spineSet: Set<number> }
+/** Mix of two masked solves: `arm` is the share taken by the arm chain, `lift` the clavicle's share of the rest. */
+type ShoulderSkin = { arm: number; armSet: Set<number>; spineSet: Set<number>; clavicle?: number; lift: number }
 type VertexSkinPlan = Set<number> | ExplicitSkin | MaskedSkin | ShoulderSkin | null
 
 function smoothstep(e0: number, e1: number, x: number): number {
@@ -750,16 +754,28 @@ function computeHumanoidVertexMasks(
   // The anime torso and arms are one continuous skin (and the tunic hangs on it), so the shoulder
   // needs a gradient: the armpit stays on the ribcage, the deltoid hands over to the arm gradually.
   const shoulderY = joints[shL].point[1]
+  const clavicleL = lookup.resolve('Shoulder_L')
+  const clavicleR = lookup.resolve('Shoulder_R')
+  const clavicleOf = (i: number) => (worldX[i] > cx ? clavicleL : clavicleR)
+  // The collarbone carries the top of the shoulder, fading out towards the neck and down the ribs
+  const clavicleLift = (i: number) =>
+    clavicleOf(i) === undefined
+      ? 0
+      : smoothstep(shHalf * 0.3, shHalf * 0.95, Math.abs(worldX[i] - cx)) *
+        smoothstep(shoulderY - shHalf * 1.3, shoulderY + shHalf * 0.05, worldY[i])
   const shoulderPlan = (i: number): VertexSkinPlan => {
     const x = Math.abs(worldX[i] - cx)
-    const up = smoothstep(shoulderY - shHalf * 0.64, shoulderY + shHalf * 0.2, worldY[i])
-    const from = shHalf * (1.06 - 0.56 * up)
-    const to = shHalf * (1.32 - 0.12 * up)
+    const up = smoothstep(shoulderY - shHalf, shoulderY + shHalf * 0.2, worldY[i])
+    // Below the armpit the split runs down the gap between ribs and arm, so the inner arm never sticks to the ribs
+    const gap = shHalf * 0.94 + 0.13 * Math.max(0, shoulderY - shHalf * 0.7 - worldY[i])
+    const from = T.MathUtils.lerp(gap - shHalf * 0.09, shHalf * 0.75, up)
+    const to = T.MathUtils.lerp(gap + shHalf * 0.22, shHalf * 1.35, up)
     const arm = smoothstep(from, to, x)
     const armSet = worldX[i] > cx ? ARM_L_SET : ARM_R_SET
-    if (arm <= 1e-3) return SPINE_SET
     if (arm >= 1 - 1e-3) return armSet
-    return { arm, armSet, spineSet: SPINE_SET }
+    const lift = clavicleLift(i)
+    if (arm <= 1e-3 && lift <= 1e-3) return SPINE_SET
+    return { arm: arm <= 1e-3 ? 0 : arm, armSet, spineSet: SPINE_SET, clavicle: clavicleOf(i), lift }
   }
   const isTunic = isAnime && /^tunic/i.test(nodeName)
 
@@ -809,7 +825,10 @@ function computeHumanoidVertexMasks(
       // Keep briefs/waistband securely on Hips+Spine so raising a leg never tears the pelvis centerline.
       plans[i] = PELVIS_C_SET
     } else {
-      plans[i] = k
+      // Clothing on the torso rides on the collarbone together with the skin beneath it
+      const lift = isAnime && k === SPINE_SET ? clavicleLift(i) : 0
+      plans[i] =
+        lift > 1e-3 ? { arm: 0, armSet: SPINE_SET, spineSet: SPINE_SET, clavicle: clavicleOf(i), lift } : k
     }
   }
   return plans
@@ -896,7 +915,10 @@ function bindGeometry(
       } else if (plan && 'arm' in plan) {
         pt.fromBufferAttribute(pos, srcIdx).applyMatrix4(world)
         const mixed = new Map<number, number>()
-        for (const [set, share] of [[plan.armSet, plan.arm], [plan.spineSet, 1 - plan.arm]] as const) {
+        const torso = 1 - plan.arm
+        if (plan.clavicle !== undefined && plan.lift > 0) mixed.set(plan.clavicle, torso * plan.lift)
+        for (const [set, share] of [[plan.armSet, plan.arm], [plan.spineSet, torso * (1 - plan.lift)]] as const) {
+          if (share <= 0) continue
           const ids = new Uint16Array(4),
             part = new Float32Array(4)
           smooth(pt, 0, ids, part, set)

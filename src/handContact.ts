@@ -833,6 +833,63 @@ export function applyHandTargetsToLocalQuats(
   solveSide('right', targets.right, uR, lR, hR)
 }
 
+const CLAVICLE_FREE_DEG = 35
+const CLAVICLE_RATIO = 0.22
+const CLAVICLE_MAX_DEG = 22
+
+/**
+ * Scapulohumeral rhythm: past the first ~35 degrees of arm elevation the collarbone lifts along with the arm.
+ * The upper arm keeps its world orientation, so the authored pose is unchanged. Rigs without a collarbone are skipped.
+ */
+export function raiseClavicles(
+  bones: T.Bone[],
+  initial: T.Quaternion[],
+  home: T.Vector3[],
+  canonMap: Map<T.Bone, CanonicalBone>,
+  localQuats: T.Quaternion[],
+  localPositions: T.Vector3[],
+): void {
+  const boneToIdx = new Map<T.Object3D, number>()
+  const canonToIdx = new Map<CanonicalBone, number>()
+  bones.forEach((b, i) => {
+    boneToIdx.set(b, i)
+    const c = canonMap.get(b)
+    if (c) canonToIdx.set(c, i)
+  })
+  const upperL = canonToIdx.get('leftUpperArm')
+  const upperR = canonToIdx.get('rightUpperArm')
+  if (upperL === undefined || upperR === undefined) return
+  if (!canonToIdx.has('leftShoulder') && !canonToIdx.has('rightShoulder')) return
+
+  const rest = computeBoneWorlds(bones, boneToIdx, initial, home)
+  const world = computeBoneWorlds(bones, boneToIdx, localQuats, localPositions)
+  const up = new T.Vector3(0, 1, 0)
+  const forward = rest.pos[upperL].clone().sub(rest.pos[upperR]).cross(up).normalize()
+
+  for (const side of ['left', 'right'] as const) {
+    const clavicle = canonToIdx.get(`${side}Shoulder`)
+    const upper = side === 'left' ? upperL : upperR
+    const lower = canonToIdx.get(`${side}LowerArm`)
+    if (clavicle === undefined || lower === undefined || boneToIdx.get(bones[upper].parent!) !== clavicle) continue
+    const chest = boneToIdx.get(bones[clavicle].parent!)
+    if (chest === undefined) continue
+
+    const chestTurn = world.quats[chest].clone().multiply(rest.quats[chest].clone().invert())
+    const toChest = chestTurn.clone().invert()
+    const elevation = (pos: T.Vector3[]) => pos[lower].clone().sub(pos[upper])
+    const angleFromDown = (dir: T.Vector3) => T.MathUtils.radToDeg(Math.PI - dir.angleTo(up))
+    const posed = angleFromDown(elevation(world.pos).applyQuaternion(toChest))
+    const free = Math.max(CLAVICLE_FREE_DEG, angleFromDown(elevation(rest.pos)))
+    const lift = Math.min(CLAVICLE_MAX_DEG, Math.max(0, posed - free) * CLAVICLE_RATIO)
+    if (lift < 0.01) continue
+
+    const turn = new T.Quaternion().setFromAxisAngle(forward, T.MathUtils.degToRad(side === 'left' ? lift : -lift))
+    const clavicleW = chestTurn.multiply(turn).multiply(toChest).multiply(world.quats[clavicle]).normalize()
+    localQuats[clavicle].copy(world.quats[chest]).invert().multiply(clavicleW).normalize()
+    localQuats[upper].copy(clavicleW).invert().multiply(world.quats[upper]).normalize()
+  }
+}
+
 /**
  * Adjust Hips local position vertically (in-place) so the character's lowest supporting landmark
  * sits cleanly on the floor plane (no floating, no sinking underground) across ANY humanoid rig!
@@ -940,6 +997,8 @@ export function applyHandContactToPoseAngles(
   if (groundMode !== 'none') {
     groundHipsToFloor(bones, initial, home, canonMap, localQuats, localPositions, hipHeight, groundMode)
   }
+
+  raiseClavicles(bones, initial, home, canonMap, localQuats, localPositions)
 
   if (spec) {
     applyHandContactToLocalQuats(
