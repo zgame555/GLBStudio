@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { localizeError } from '../src/errors.ts'
 
 for (const name of [
+  'anime-body-test',
   'topology-test',
   'topology-test-paint',
   'export-test',

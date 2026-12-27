@@ -1,112 +1,19 @@
 // AAA-quality Anime Fantasy Male & Female Base + Modular Dress-Up Character Generator
 // Generates src/anime-male.glb and src/anime-female.glb with:
 // - Verified outward-facing smooth geometry & seamless shoulder/wrist/ankle/hip joints
-// - Frontal-projected 512x512 painted anime face/eyes (exact alignment, zero stretching)
+// - Frontal-projected 1024x1024 painted anime face/eyes (exact alignment, zero stretching)
 // - Rich anime hair sheets + layered locks parting cleanly above the eyes
 // - 10 baked procedural PBR PNG textures per character (skin, face, hair, fabric, leather, armor, blade)
 // - 17 modular parts: smooth neutral mannequin body + starter underwear + clothes + armor + weapons
 // Run with: node scripts/anime-aaa.mjs
 import fs from 'node:fs'
-import zlib from 'node:zlib'
 import { Matrix4, Euler, Vector3, Vector2, ShapeUtils, Color, IcosahedronGeometry } from 'three'
+import { clamp, encodePng, lerp, makeCanvas, smooth } from './anime-canvas.mjs'
+import { buildSkinTexture, maleRelief, projectSkin, sculptUpperBody } from './anime-body.mjs'
+import { EXPRESSIONS, buildFaceTexture, buildHairTexture, headSpec, sculptFace, sculptHair, sculptHead } from './anime-head.mjs'
 
 const tau = Math.PI * 2
 const v = (p) => new Vector3(...p)
-const clamp = (x, a, b) => Math.max(a, Math.min(b, x))
-const lerp = (a, b, t) => a + (b - a) * t
-const smooth = (a, b, x) => {
-  const t = clamp((x - a) / Math.max(1e-6, b - a), 0, 1)
-  return t * t * (3 - 2 * t)
-}
-
-// =========================================================================
-// 1. PURE-NODE PNG ENCODER
-// =========================================================================
-const CRC_TABLE = new Uint32Array(256)
-for (let n = 0; n < 256; n++) {
-  let c = n
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-  CRC_TABLE[n] = c >>> 0
-}
-function crc32(buf) {
-  let c = 0xffffffff
-  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)
-  return (c ^ 0xffffffff) >>> 0
-}
-function pngChunk(type, data) {
-  const len = Buffer.alloc(4)
-  len.writeUInt32BE(data.length, 0)
-  const tag = Buffer.from(type, 'ascii')
-  const crc = Buffer.alloc(4)
-  crc.writeUInt32BE(crc32(Buffer.concat([tag, data])), 0)
-  return Buffer.concat([len, tag, data, crc])
-}
-function encodePng(width, height, rgba) {
-  const stride = width * 4
-  const raw = Buffer.alloc((stride + 1) * height)
-  for (let y = 0; y < height; y++) {
-    raw[y * (stride + 1)] = 0
-    rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride)
-  }
-  const ihdr = Buffer.alloc(13)
-  ihdr.writeUInt32BE(width, 0)
-  ihdr.writeUInt32BE(height, 4)
-  ihdr[8] = 8
-  ihdr[9] = 6
-  const idat = zlib.deflateSync(raw, { level: 7 })
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    pngChunk('IHDR', ihdr),
-    pngChunk('IDAT', idat),
-    pngChunk('IEND', Buffer.alloc(0)),
-  ])
-}
-
-function makeCanvas(w, h, r, g, b) {
-  const buf = Buffer.alloc(w * h * 4)
-  for (let i = 0; i < w * h; i++) {
-    buf[i * 4] = r
-    buf[i * 4 + 1] = g
-    buf[i * 4 + 2] = b
-    buf[i * 4 + 3] = 255
-  }
-  const blend = (x, y, cr, cg, cb, a) => {
-    if (x < 0 || y < 0 || x >= w || y >= h || a <= 0) return
-    const aa = clamp(a, 0, 1)
-    const idx = (y * w + x) * 4
-    buf[idx] = Math.round(lerp(buf[idx], cr, aa))
-    buf[idx + 1] = Math.round(lerp(buf[idx + 1], cg, aa))
-    buf[idx + 2] = Math.round(lerp(buf[idx + 2], cb, aa))
-  }
-  const fillEllipse = (cx, cy, rx, ry, cr, cg, cb, alpha = 1, feather = 0.12) => {
-    const x0 = Math.max(0, Math.floor(cx - rx - 2))
-    const x1 = Math.min(w - 1, Math.ceil(cx + rx + 2))
-    const y0 = Math.max(0, Math.floor(cy - ry - 2))
-    const y1 = Math.min(h - 1, Math.ceil(cy + ry + 2))
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) {
-        const dx = (x - cx) / Math.max(1e-4, rx)
-        const dy = (y - cy) / Math.max(1e-4, ry)
-        const d = Math.hypot(dx, dy)
-        if (d > 1) continue
-        const edge = 1 - smooth(1 - feather, 1, d)
-        blend(x, y, cr, cg, cb, alpha * edge)
-      }
-    }
-  }
-  const strokeQuadBezier = (p0, p1, p2, widthPx, cr, cg, cb, alpha = 1) => {
-    const steps = 64
-    for (let s = 0; s <= steps; s++) {
-      const t = s / steps
-      const it = 1 - t
-      const x = it * it * p0[0] + 2 * it * t * p1[0] + t * t * p2[0]
-      const y = it * it * p0[1] + 2 * it * t * p1[1] + t * t * p2[1]
-      const taper = 0.45 + 0.55 * Math.sin(t * Math.PI)
-      fillEllipse(x, y, widthPx * taper, widthPx * taper, cr, cg, cb, alpha, 0.35)
-    }
-  }
-  return { buf, w, h, blend, fillEllipse, strokeQuadBezier }
-}
 
 const hexRgb = (hex) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255]
 const hash2 = (x, y) => {
@@ -117,212 +24,6 @@ const hash2 = (x, y) => {
 // =========================================================================
 // 2. PROCEDURAL AAA ANIME TEXTURES (Warm, rich PBR contrast — never washed out!)
 // =========================================================================
-const FACE_PX = 512
-/** Facial feature layout in face-texture pixels, shared by the painter and the sculpted features. */
-function faceLayout(female) {
-  return {
-    eyeY: FACE_PX * (female ? 0.555 : 0.545),
-    eyeOffsetX: FACE_PX * (female ? 0.125 : 0.124),
-    eyeRx: FACE_PX * (female ? 0.068 : 0.062),
-    eyeRy: FACE_PX * (female ? 0.066 : 0.048),
-    mouthY: FACE_PX * (female ? 0.755 : 0.75),
-    mouthW: FACE_PX * (female ? 0.046 : 0.054),
-  }
-}
-// Solid colour swatches in the unused strip above the forehead (v < 0.06), sampled by feature meshes.
-const SWATCH_W = 64
-const SWATCH_H = 28
-const SWATCHES = ['lash', 'brow', 'crease', 'mouth']
-const SCLERA_RX = 1.05
-const SCLERA_RY = 1.25
-const swatchUv = (name, v = 0.5) => [
-  ((SWATCHES.indexOf(name) + 0.5) * SWATCH_W) / FACE_PX,
-  (4 + v * (SWATCH_H - 8)) / FACE_PX,
-]
-
-function buildFaceTexture(female) {
-  const W = FACE_PX
-  const H = FACE_PX
-  // Warm sculpted anime skin tone calibrated for Three.js ACESFilmic lighting
-  const baseSkin = female ? [246, 206, 186] : [235, 190, 165]
-  const c = makeCanvas(W, H, baseSkin[0], baseSkin[1], baseSkin[2])
-
-  for (let y = 0; y < H; y++) {
-    const vn = y / H
-    for (let x = 0; x < W; x++) {
-      const un = (x / W - 0.5) * 2
-      const sideShade = smooth(0.32, 0.92, Math.abs(un)) * 0.16
-      const chinShade = smooth(0.75, 0.98, vn) * 0.13
-      const browGlow = (1 - smooth(0.0, 0.34, Math.hypot(un * 1.1, (vn - 0.34) * 1.6))) * 0.06
-      if (sideShade + chinShade > 0.001) c.blend(x, y, 194, 134, 118, sideShade + chinShade)
-      if (browGlow > 0.001) c.blend(x, y, 255, 236, 224, browGlow)
-    }
-  }
-
-  // Soft anime cheek blush
-  const blushAlpha = female ? 0.36 : 0.15
-  for (const side of [-1, 1]) {
-    const bx = W * (0.5 + side * (female ? 0.165 : 0.165))
-    const by = H * (female ? 0.662 : 0.655)
-    c.fillEllipse(bx, by, W * 0.072, H * 0.036, 236, 118, 128, blushAlpha, 0.88)
-    if (female) {
-      for (let d = -1; d <= 1; d++) {
-        const dx = bx + d * 10
-        c.strokeQuadBezier([dx - 3.5, by + 4.5], [dx, by], [dx + 3.5, by - 4.5], 1.5, 232, 102, 118, 0.34)
-      }
-    }
-  }
-
-  // Delicate nose highlight + drop shadow
-  c.fillEllipse(W * 0.5, H * 0.612, 4.5, 14, 255, 236, 224, 0.32, 0.85)
-  c.fillEllipse(W * 0.506, H * 0.658, 5.5, 3.8, 188, 122, 108, 0.44, 0.72)
-
-  const { eyeY, eyeOffsetX, eyeRx, eyeRy, mouthY: my, mouthW: mw } = faceLayout(female)
-  // Soft tinted lips (the mouth itself is sculpted, see sculptFace)
-  if (female) {
-    c.fillEllipse(W * 0.5, my + 4.5, mw * 0.74, 6.5, 232, 126, 136, 0.58, 0.72)
-    c.fillEllipse(W * 0.5, my + 7, mw * 0.36, 2.4, 255, 220, 224, 0.58, 0.6)
-  } else {
-    c.fillEllipse(W * 0.5, my + 5, mw * 0.62, 4.5, 198, 128, 114, 0.36, 0.75)
-  }
-
-  // HIGH-CRAFT MULTI-TONE ANIME EYES (aligned exactly to frontal UV projection!)
-  const irisTop = female ? [68, 42, 144] : [18, 52, 136]
-  const irisMid = female ? [142, 92, 228] : [38, 132, 236]
-  const irisBot = female ? [246, 182, 242] : [116, 230, 255]
-  const browColor = female ? [96, 74, 152] : [34, 46, 94]
-  const lashColor = female ? [30, 20, 54] : [20, 24, 48]
-
-  for (const side of [-1, 1]) {
-    const ex = W * 0.5 + side * eyeOffsetX
-    // Sclera is painted taller than the neutral eye opening: sculpted lids reveal it when surprised
-    c.fillEllipse(ex, eyeY, eyeRx * SCLERA_RX, eyeRy * SCLERA_RY, 252, 252, 255, 1, 0.1)
-    c.fillEllipse(ex, eyeY - eyeRy * 0.36, eyeRx * 0.96, eyeRy * 0.45, 202, 208, 232, 0.55, 0.7)
-
-    const irx = eyeRx * (female ? 0.66 : 0.62)
-    const iry = eyeRy * (female ? 0.85 : 0.86)
-    for (let y = Math.floor(eyeY - iry - 2); y <= Math.ceil(eyeY + iry + 2); y++) {
-      for (let x = Math.floor(ex - irx - 2); x <= Math.ceil(ex + irx + 2); x++) {
-        const dx = (x - ex) / irx
-        const dy = (y - eyeY) / iry
-        const r = Math.hypot(dx, dy)
-        if (r > 1) continue
-        if (Math.hypot((x - ex) / eyeRx, (y - eyeY) / eyeRy) > 0.98) continue
-        const edge = 1 - smooth(0.86, 1.0, r)
-        const vNorm = clamp(dy * 0.5 + 0.5, 0, 1)
-        const angle = Math.atan2(dy, dx)
-        const ray = 0.5 + 0.5 * Math.sin(angle * 18 + side)
-        let cr, cg, cb
-        if (vNorm < 0.52) {
-          const t = vNorm / 0.52
-          cr = lerp(irisTop[0], irisMid[0], t)
-          cg = lerp(irisTop[1], irisMid[1], t)
-          cb = lerp(irisTop[2], irisMid[2], t)
-        } else {
-          const t = (vNorm - 0.52) / 0.48
-          cr = lerp(irisMid[0], irisBot[0], t * t)
-          cg = lerp(irisMid[1], irisBot[1], t * t)
-          cb = lerp(irisMid[2], irisBot[2], t * t)
-        }
-        const sheen = smooth(0.32, 0.78, vNorm) * ray * 0.24
-        cr = clamp(cr + sheen * 85, 0, 255)
-        cg = clamp(cg + sheen * 85, 0, 255)
-        cb = clamp(cb + sheen * 95, 0, 255)
-        const limbal = smooth(0.76, 0.96, r) * 0.65
-        cr = lerp(cr, lashColor[0], limbal)
-        cg = lerp(cg, lashColor[1], limbal)
-        cb = lerp(cb, lashColor[2], limbal)
-        c.blend(x, y, cr, cg, cb, edge)
-      }
-    }
-
-    c.fillEllipse(ex, eyeY + eyeRy * 0.04, irx * 0.44, iry * 0.46, lashColor[0], lashColor[1], lashColor[2], 0.96, 0.22)
-    c.fillEllipse(ex, eyeY + iry * 0.44, irx * 0.52, iry * 0.22, irisBot[0], irisBot[1], irisBot[2], 0.74, 0.75)
-
-    // Unified directional catchlights
-    c.fillEllipse(ex - irx * 0.34, eyeY - iry * 0.34, irx * 0.27, iry * 0.23, 255, 255, 255, 0.98, 0.25)
-    c.fillEllipse(ex + irx * 0.35, eyeY + iry * 0.28, irx * 0.14, iry * 0.13, 255, 255, 255, 0.92, 0.25)
-    c.fillEllipse(ex + irx * 0.14, eyeY - iry * 0.5, irx * 0.1, iry * 0.08, 255, 255, 255, 0.78, 0.3)
-
-  }
-
-  const mouthLine = female ? [142, 64, 70] : [126, 70, 62]
-  const swatchColors = {
-    lash: () => lashColor,
-    brow: () => browColor,
-    crease: () => (female ? [196, 148, 138] : [190, 142, 126]),
-    // dark lip line -> deep red cavity -> tongue -> lip line
-    mouth: (v) => (v < 0.2 || v > 0.8 ? mouthLine : v < 0.5 ? [112, 34, 44] : [222, 112, 116]),
-  }
-  SWATCHES.forEach((name, i) => {
-    for (let y = 0; y < SWATCH_H; y++) {
-      const col = swatchColors[name](clamp((y - 4) / (SWATCH_H - 8), 0, 1))
-      for (let x = 0; x < SWATCH_W; x++) c.blend(i * SWATCH_W + x, y, ...col, 1)
-    }
-  })
-
-  return encodePng(W, H, c.buf)
-}
-
-function buildSkinTexture(female) {
-  const W = 256
-  const H = 256
-  const base = female ? [246, 206, 186] : [235, 190, 165]
-  const warm = female ? [226, 168, 152] : [206, 148, 126]
-  const c = makeCanvas(W, H, base[0], base[1], base[2])
-  for (let y = 0; y < H; y++) {
-    const vn = y / H
-    const ao = Math.sin(vn * Math.PI * 3) * 0.045 + smooth(0.84, 1, vn) * 0.08
-    for (let x = 0; x < W; x++) {
-      const n = (hash2(x * 0.25, y * 0.25) - 0.5) * 0.018
-      c.blend(x, y, warm[0], warm[1], warm[2], clamp(0.14 + ao + n, 0, 0.36))
-    }
-  }
-  return encodePng(W, H, c.buf)
-}
-
-function buildHairTexture(female) {
-  const W = 256
-  const H = 256
-  const rootCol = female ? [90, 72, 150] : [24, 34, 80]
-  const midCol = female ? [168, 138, 228] : [50, 78, 164]
-  const tipCol = female ? [238, 204, 248] : [108, 158, 246]
-  const haloCol = female ? [255, 244, 255] : [188, 220, 255]
-  const c = makeCanvas(W, H, midCol[0], midCol[1], midCol[2])
-  for (let y = 0; y < H; y++) {
-    const vn = y / H
-    for (let x = 0; x < W; x++) {
-      const un = x / W
-      const strand =
-        Math.sin(un * tau * 12 + Math.sin(vn * 4) * 0.4) * 0.35 +
-        Math.sin(un * tau * 31 + Math.cos(vn * 5) * 0.3) * 0.25 +
-        (hash2(Math.floor(x / 2), 0) - 0.5) * 0.2 +
-        0.5
-      let cr, cg, cb
-      if (vn < 0.5) {
-        const t = vn / 0.5
-        cr = lerp(rootCol[0], midCol[0], t)
-        cg = lerp(rootCol[1], midCol[1], t)
-        cb = lerp(rootCol[2], midCol[2], t)
-      } else {
-        const t = (vn - 0.5) / 0.5
-        cr = lerp(midCol[0], tipCol[0], t)
-        cg = lerp(midCol[1], tipCol[1], t)
-        cb = lerp(midCol[2], tipCol[2], t)
-      }
-      const strandMod = (strand - 0.5) * 24
-      const idx = (y * W + x) * 4
-      c.buf[idx] = Math.round(clamp(cr + strandMod, 0, 255))
-      c.buf[idx + 1] = Math.round(clamp(cg + strandMod, 0, 255))
-      c.buf[idx + 2] = Math.round(clamp(cb + strandMod, 0, 255))
-      const zig = Math.sin(un * tau * 7) * 0.02 + Math.cos(un * tau * 15) * 0.01
-      const halo = 1 - smooth(0.015, 0.085, Math.abs(vn - (0.34 + zig)))
-      if (halo > 0.01) c.blend(x, y, haloCol[0], haloCol[1], haloCol[2], halo * (0.34 + 0.3 * strand))
-    }
-  }
-  return encodePng(W, H, c.buf)
-}
-
 function buildFabricTexture(hexBase, hexShade, hexTrim, withHemTrim = true) {
   const W = 256
   const H = 256
@@ -390,35 +91,6 @@ function buildArmorTexture(hexBase, hexTrim, hexRune) {
 }
 
 // =========================================================================
-// 2b. FACIAL EXPRESSIONS (VRM 1.0 preset names, so pose presets drive them too)
-// =========================================================================
-const EXPRESSIONS = ['blink', 'happy', 'surprised', 'angry', 'sad', 'blinkLeft']
-// upper/lower: lid mid-point in eye radii (down is positive); slant > 0 lowers the inner half;
-// browIn/browOut: inner/outer brow offset in eye radii.
-const EYE_NEUTRAL = { upper: -0.8, lower: 0.94, slant: 0, browIn: 0, browOut: 0 }
-const EYE_CLOSED = { upper: 0.5, lower: 0.46, browIn: 0.1, browOut: 0.1 }
-const EYES = {
-  blink: EYE_CLOSED,
-  happy: { upper: -0.62, lower: 0.5, browIn: -0.18, browOut: -0.12 },
-  surprised: { upper: -1.1, lower: 1.08, browIn: -0.5, browOut: -0.45 },
-  angry: { upper: -0.5, lower: 0.72, slant: 0.42, browIn: 0.62, browOut: -0.22 },
-  sad: { upper: -0.55, lower: 0.86, slant: -0.36, browIn: -0.5, browOut: 0.28 },
-}
-/** `side` +1 is the character's left (+X). */
-function eyeShape(name, side) {
-  const shape = name === 'blinkLeft' ? (side > 0 ? EYE_CLOSED : {}) : EYES[name]
-  return { ...EYE_NEUTRAL, ...shape }
-}
-// Offsets in face-texture pixels (down is positive); width scales the neutral half-width.
-const MOUTH = {
-  neutral: { width: 1, corner: 0, top: 1, bottom: 3.6, round: 2 },
-  happy: { width: 1.3, corner: -5, top: 1, bottom: 13, round: 2 },
-  surprised: { width: 0.55, corner: 5, top: -4, bottom: 15, round: 2.4 },
-  angry: { width: 0.95, corner: 6, top: -1.5, bottom: 1.8, round: 2 },
-  sad: { width: 0.8, corner: 5.5, top: 0, bottom: 2.8, round: 2 },
-}
-
-// =========================================================================
 // 3. CHARACTER BUILDER
 // =========================================================================
 function generateCharacter(gender) {
@@ -446,14 +118,58 @@ function generateCharacter(gender) {
     return mats.push(m) - 1
   }
 
-  const texFace = addTexture(buildFaceTexture(female), female ? 'face_female.png' : 'face_male.png')
-  const texSkin = addTexture(buildSkinTexture(female), female ? 'skin_female.png' : 'skin_male.png')
+  // =========================================================================
+  // ANATOMICAL DIMENSIONS (Distinct AAA Male vs Female Proportions)
+  // =========================================================================
+  const D = female
+    ? {
+        hipsY: 0.87,
+        waistY: 1.02,
+        chestY: 1.18,
+        neckY: 1.345,
+        headMinY: 1.392,
+        headMaxY: 1.617,
+        shX: 0.138,
+        shY: 1.29,
+        elbX: 0.222,
+        elbY: 1.072,
+        handX: 0.288,
+        handY: 0.858,
+        legX: 0.084,
+        kneeX: 0.088,
+        kneeY: 0.46,
+        footX: 0.09,
+        footY: 0.072,
+      }
+    : {
+        hipsY: 0.94,
+        waistY: 1.09,
+        chestY: 1.28,
+        neckY: 1.455,
+        headMinY: 1.5,
+        headMaxY: 1.735,
+        shX: 0.156,
+        shY: 1.388,
+        elbX: 0.257,
+        elbY: 1.145,
+        handX: 0.33,
+        handY: 0.905,
+        legX: 0.092,
+        kneeX: 0.1,
+        kneeY: 0.495,
+        footX: 0.105,
+        footY: 0.078,
+      }
+
+  const head = headSpec(female, D.headMinY, D.headMaxY)
+  const texFace = addTexture(buildFaceTexture(head), female ? 'face_female.png' : 'face_male.png')
+  const texSkin = addTexture(null, female ? 'skin_female.png' : 'skin_male.png')
   const texHair = addTexture(buildHairTexture(female), female ? 'hair_female.png' : 'hair_male.png')
   const texUndie = addTexture(
     buildFabricTexture(
-      female ? 0xf5effc : 0xeef3fb,
-      female ? 0xd2bfe8 : 0xc3d0e6,
-      female ? 0x8e6cd8 : 0x2d4888,
+      female ? 0xf5effc : 0x24262f,
+      female ? 0xd2bfe8 : 0x15161d,
+      female ? 0x8e6cd8 : 0x15161d,
       true,
     ),
     'underwear.png',
@@ -502,12 +218,12 @@ function generateCharacter(gender) {
     'blade.png',
   )
 
-  const faceMat = material('Anime Face', 0xffffff, 0.02, 0.66, { tex: texFace })
-  const skinMat = material('Anime Skin', 0xffffff, 0.02, 0.68, { tex: texSkin })
-  const hairMat = material('Anime Hair', 0xffffff, 0.08, 0.44, { tex: texHair, doubleSided: true })
+  const faceMat = material('Anime Face', 0xffffff, 0, 0.9, { tex: texFace })
+  const skinMat = material('Anime Skin', 0xffffff, 0, 0.9, { tex: texSkin })
+  const hairMat = material('Anime Hair', 0xffffff, 0, 0.92, { tex: texHair, doubleSided: true })
   const hairRibbon = female ? material('Hair Ribbon', 0xd86aa8, 0.08, 0.55) : -1
   const undieMat = material('Starter Innerwear', 0xffffff, 0.03, 0.78, { tex: texUndie, doubleSided: true })
-  const undieTrim = material('Innerwear Trim', female ? 0x8f6cd8 : 0x2e4578, 0.06, 0.65)
+  const undieTrim = material('Innerwear Trim', female ? 0x8f6cd8 : 0x101118, 0.06, 0.65)
   const tunicMat = material('Fantasy Tunic', 0xffffff, 0.04, 0.74, { tex: texTunic, doubleSided: true })
   const tunicAccent = material('Tunic Accent', female ? 0x6f4ea8 : 0x254988, 0.08, 0.64, { doubleSided: true })
   const lowerMat = material(female ? 'Pleated Skirt' : 'Adventurer Trousers', 0xffffff, 0.05, 0.76, {
@@ -923,120 +639,6 @@ function generateCharacter(gender) {
     smoothTube(m, nodes, 10, true, true)
   }
 
-  /**
-   * Smooth broad curved anime hair sheet (back/side curtain with scalloped lower tips,
-   * double-sided with vertical hair UV flow so angel-ring halo gleams seamlessly!).
-   */
-  function hairCurtain(m, rows, cols = 22) {
-    const grid = rows.map((row) =>
-      Array.from({ length: cols }, (_, i) => {
-        const u = i / (cols - 1) // 0..1 across arc
-        const a = lerp(row.a0, row.a1, u)
-        const wave = row.wave ? row.wave * Math.sin(u * Math.PI * (row.freq ?? 6)) : 0
-        const scallop = row.scallop ? row.scallop * Math.abs(Math.sin(u * Math.PI * (row.freq ?? 5))) : 0
-        const r = row.r + wave
-        return [Math.sin(a) * r, row.y - scallop, row.cz + Math.cos(a) * r * (row.zScale ?? 1)]
-      }),
-    )
-    const R = grid.length
-    const norms = Array.from({ length: R }, () => Array.from({ length: cols }, () => new Vector3()))
-    for (let r = 0; r < R - 1; r++) {
-      for (let i = 0; i < cols - 1; i++) {
-        const p00 = v(grid[r][i])
-        const p10 = v(grid[r][i + 1])
-        const p11 = v(grid[r + 1][i + 1])
-        const p01 = v(grid[r + 1][i])
-        const out = p00.clone().setY(0)
-        const n = p10.clone().sub(p00).cross(p11.clone().sub(p00))
-        if (n.dot(out) < 0) n.negate()
-        if (n.lengthSq() > 1e-18) {
-          n.normalize()
-          norms[r][i].add(n)
-          norms[r][i + 1].add(n)
-          norms[r + 1][i + 1].add(n)
-          norms[r + 1][i].add(n)
-        }
-      }
-    }
-    for (let r = 0; r < R; r++) {
-      for (let i = 0; i < cols; i++) {
-        if (norms[r][i].lengthSq() < 1e-12) norms[r][i].set(0, 0, -1)
-        else norms[r][i].normalize()
-      }
-    }
-    for (let r = 0; r < R - 1; r++) {
-      const v0 = r / Math.max(1, R - 1)
-      const v1 = (r + 1) / Math.max(1, R - 1)
-      for (let i = 0; i < cols - 1; i++) {
-        const u0 = i / (cols - 1)
-        const u1 = (i + 1) / (cols - 1)
-        const p00 = grid[r][i]
-        const p10 = grid[r][i + 1]
-        const p11 = grid[r + 1][i + 1]
-        const p01 = grid[r + 1][i]
-        outwardQuad(
-          m,
-          p00,
-          p10,
-          p11,
-          p01,
-          norms[r][i].toArray(),
-          norms[r][i + 1].toArray(),
-          norms[r + 1][i + 1].toArray(),
-          norms[r + 1][i].toArray(),
-          [u0, v0],
-          [u1, v0],
-          [u1, v1],
-          [u0, v1],
-          norms[r][i],
-        )
-      }
-    }
-  }
-
-  // =========================================================================
-  // ANATOMICAL DIMENSIONS (Distinct AAA Male vs Female Proportions)
-  // =========================================================================
-  const D = female
-    ? {
-        hipsY: 0.87,
-        waistY: 1.02,
-        chestY: 1.18,
-        neckY: 1.345,
-        headMinY: 1.378,
-        headMaxY: 1.635,
-        shX: 0.138,
-        shY: 1.29,
-        elbX: 0.222,
-        elbY: 1.072,
-        handX: 0.288,
-        handY: 0.858,
-        legX: 0.084,
-        kneeX: 0.088,
-        kneeY: 0.46,
-        footX: 0.09,
-        footY: 0.072,
-      }
-    : {
-        hipsY: 0.94,
-        waistY: 1.09,
-        chestY: 1.28,
-        neckY: 1.455,
-        headMinY: 1.488,
-        headMaxY: 1.765,
-        shX: 0.174,
-        shY: 1.388,
-        elbX: 0.275,
-        elbY: 1.145,
-        handX: 0.348,
-        handY: 0.905,
-        legX: 0.092,
-        kneeX: 0.1,
-        kneeY: 0.495,
-        footX: 0.105,
-        footY: 0.078,
-      }
-
   const torsoSections = (pad = 0) =>
     female
       ? [
@@ -1053,27 +655,27 @@ function generateCharacter(gender) {
           { y: 1.212, rx: 0.118 + pad, rz: 0.082 + pad, cz: 0.004, bust: 0.03 },
           { y: 1.258, rx: 0.136 + pad, rz: 0.076 + pad, cz: -0.002, bust: 0.01 },
           // Broad smooth clavicle shoulder transition so arms merge seamlessly (NO ball joints!)
-          { y: 1.292, rx: 0.138 + pad, rz: 0.068 + pad, cz: -0.005 },
-          { y: 1.322, rx: 0.108 + pad * 0.75, rz: 0.058 + pad * 0.75, cz: -0.005 },
+          { y: 1.297, rx: 0.142 + pad, rz: 0.068 + pad, cz: -0.005 },
+          { y: 1.324, rx: 0.115 + pad * 0.75, rz: 0.058 + pad * 0.75, cz: -0.005 },
           { y: 1.345, rx: 0.068 + pad * 0.45, rz: 0.048 + pad * 0.45, cz: -0.004 },
           { y: 1.362, rx: 0.042 + pad * 0.25, rz: 0.041 + pad * 0.25, cz: -0.004 },
         ]
       : [
-          { y: 0.835, rx: 0.092 + pad, rz: 0.072 + pad, cz: -0.002 },
-          { y: 0.872, rx: 0.118 + pad, rz: 0.084 + pad, cz: -0.003, spineDip: 0.005 },
-          { y: 0.912, rx: 0.127 + pad, rz: 0.089 + pad, cz: -0.003, spineDip: 0.008 },
-          { y: 0.955, rx: 0.128 + pad, rz: 0.09 + pad, cz: -0.003, spineDip: 0.009 },
-          { y: 1.0, rx: 0.118 + pad, rz: 0.085 + pad, cz: 0.0, spineDip: 0.01 },
-          { y: 1.048, rx: 0.111 + pad, rz: 0.081 + pad, cz: 0.002, spineDip: 0.01 },
-          { y: 1.098, rx: 0.109 + pad, rz: 0.08 + pad, cz: 0.004, spineDip: 0.01 },
-          { y: 1.155, rx: 0.122 + pad, rz: 0.088 + pad, cz: 0.007, pec: 0.01, spineDip: 0.008 },
-          { y: 1.215, rx: 0.14 + pad, rz: 0.097 + pad, cz: 0.009, pec: 0.022, spineDip: 0.007 },
-          { y: 1.28, rx: 0.158 + pad, rz: 0.104 + pad, cz: 0.01, pec: 0.03, spineDip: 0.006 },
-          { y: 1.345, rx: 0.178 + pad, rz: 0.098 + pad, cz: 0.002, pec: 0.02 },
-          { y: 1.385, rx: 0.176 + pad, rz: 0.088 + pad, cz: -0.003, pec: 0.008 },
-          { y: 1.418, rx: 0.144 + pad * 0.75, rz: 0.074 + pad * 0.75, cz: -0.005 },
-          { y: 1.448, rx: 0.086 + pad * 0.45, rz: 0.06 + pad * 0.45, cz: -0.005 },
-          { y: 1.468, rx: 0.052 + pad * 0.25, rz: 0.05 + pad * 0.25, cz: -0.004 },
+          { y: 0.855, rx: 0.088 + pad, rz: 0.052 + pad, cz: -0.004 },
+          { y: 0.872, rx: 0.106 + pad, rz: 0.075 + pad, cz: -0.006, spineDip: 0.006 },
+          { y: 0.912, rx: 0.122 + pad, rz: 0.088 + pad, cz: -0.006, spineDip: 0.009 },
+          { y: 0.955, rx: 0.121 + pad, rz: 0.086 + pad, cz: -0.004, spineDip: 0.01 },
+          { y: 1.0, rx: 0.114 + pad, rz: 0.08 + pad, cz: 0.0, spineDip: 0.011 },
+          { y: 1.048, rx: 0.113 + pad, rz: 0.077 + pad, cz: 0.003, spineDip: 0.012 },
+          { y: 1.098, rx: 0.111 + pad, rz: 0.077 + pad, cz: 0.004, spineDip: 0.012 },
+          { y: 1.155, rx: 0.115 + pad, rz: 0.082 + pad, cz: 0.004, spineDip: 0.011 },
+          { y: 1.215, rx: 0.125 + pad, rz: 0.089 + pad, cz: 0.003, spineDip: 0.01 },
+          { y: 1.28, rx: 0.141 + pad, rz: 0.094 + pad, cz: 0.001, spineDip: 0.01 },
+          { y: 1.345, rx: 0.157 + pad, rz: 0.09 + pad, cz: -0.004, spineDip: 0.006 },
+          { y: 1.395, rx: 0.158 + pad, rz: 0.078 + pad, cz: -0.007 },
+          { y: 1.424, rx: 0.139 + pad * 0.75, rz: 0.068 + pad * 0.75, cz: -0.008 },
+          { y: 1.444, rx: 0.102 + pad * 0.45, rz: 0.059 + pad * 0.45, cz: -0.007 },
+          { y: 1.462, rx: 0.062 + pad * 0.25, rz: 0.052 + pad * 0.25, cz: -0.005 },
         ]
 
   // Dense-joint arm tubes: sleek spherical deltoid cap matching bicep radius centered on UpperArm pivot
@@ -1081,11 +683,11 @@ function generateCharacter(gender) {
   const armNodes = (pad = 0) =>
     female
       ? [
-          // 4-ring sleek spherical deltoid dome centered on S=(0.138, 1.290, -0.008), R=0.0365+pad
-          { p: [0.125, 1.322, -0.007], rx: 0.011 + pad * 0.3, rz: 0.011 + pad * 0.3 },
-          { p: [0.13, 1.312, -0.007], rx: 0.026 + pad * 0.72, rz: 0.026 + pad * 0.72 },
-          { p: [0.135, 1.298, -0.008], rx: 0.0355 + pad * 0.97, rz: 0.0355 + pad * 0.97 },
-          { p: [0.14, 1.285, -0.008], rx: 0.0365 + pad, rz: 0.0365 + pad },
+          // Tapered shoulder cap continuing the trapezius slope
+          { p: [0.127, 1.311, -0.007], rx: 0.008 + pad, rz: 0.01 + pad },
+          { p: [0.132, 1.302, -0.007], rx: 0.017 + pad, rz: 0.022 + pad },
+          { p: [0.138, 1.289, -0.008], rx: 0.026 + pad, rz: 0.03 + pad },
+          { p: [0.146, 1.272, -0.008], rx: 0.0325 + pad, rz: 0.034 + pad },
           { p: [0.165, 1.238, -0.009], rx: 0.0345 + pad, rz: 0.0345 + pad },
           { p: [0.186, 1.192, -0.011], rx: 0.033 + pad, rz: 0.033 + pad },
           { p: [0.205, 1.132, -0.012], rx: 0.031 + pad, rz: 0.031 + pad },
@@ -1100,23 +702,23 @@ function generateCharacter(gender) {
           { p: [0.293, 0.838, 0.016], rx: 0.0135 + pad, rz: 0.023 + pad },
         ]
       : [
-          // 4-ring sleek spherical deltoid dome centered on S=(0.174, 1.388, -0.008), R=0.0455+pad
-          { p: [0.157, 1.428, -0.007], rx: 0.013 + pad * 0.28, rz: 0.013 + pad * 0.28 },
-          { p: [0.162, 1.416, -0.007], rx: 0.033 + pad * 0.73, rz: 0.033 + pad * 0.73 },
-          { p: [0.17, 1.398, -0.008], rx: 0.0445 + pad * 0.97, rz: 0.044 + pad * 0.97 },
-          { p: [0.177, 1.382, -0.008], rx: 0.0455 + pad, rz: 0.045 + pad },
-          { p: [0.204, 1.326, -0.01], rx: 0.0445 + pad, rz: 0.0445 + pad },
-          { p: [0.228, 1.272, -0.012], rx: 0.043 + pad, rz: 0.043 + pad },
-          { p: [0.252, 1.206, -0.014], rx: 0.041 + pad, rz: 0.041 + pad },
-          { p: [0.264, 1.172, -0.014], rx: 0.04 + pad, rz: 0.04 + pad },
-          { p: [0.275, 1.145, -0.014], rx: 0.0395 + pad, rz: 0.0395 + pad },
-          { p: [0.285, 1.116, -0.011], rx: 0.0395 + pad, rz: 0.039 + pad },
-          { p: [0.298, 1.076, -0.006], rx: 0.039 + pad, rz: 0.0385 + pad },
-          { p: [0.314, 1.022, 0.001], rx: 0.036 + pad, rz: 0.0365 + pad },
-          { p: [0.332, 0.96, 0.009], rx: 0.029 + pad, rz: 0.0315 + pad },
-          { p: [0.343, 0.924, 0.014], rx: 0.0235 + pad, rz: 0.0285 + pad },
-          { p: [0.348, 0.904, 0.016], rx: 0.02 + pad, rz: 0.027 + pad },
-          { p: [0.353, 0.882, 0.018], rx: 0.017 + pad, rz: 0.0285 + pad },
+          // Tapered shoulder cap continuing the trapezius slope
+          { p: [0.142, 1.418, -0.007], rx: 0.009 + pad, rz: 0.012 + pad },
+          { p: [0.148, 1.409, -0.007], rx: 0.022 + pad, rz: 0.028 + pad },
+          { p: [0.155, 1.393, -0.008], rx: 0.0335 + pad, rz: 0.038 + pad },
+          { p: [0.163, 1.372, -0.008], rx: 0.0395 + pad, rz: 0.0425 + pad },
+          { p: [0.186, 1.326, -0.01], rx: 0.0395 + pad, rz: 0.0415 + pad },
+          { p: [0.21, 1.272, -0.012], rx: 0.038 + pad, rz: 0.0405 + pad },
+          { p: [0.234, 1.206, -0.014], rx: 0.0355 + pad, rz: 0.0375 + pad },
+          { p: [0.246, 1.172, -0.014], rx: 0.034 + pad, rz: 0.0355 + pad },
+          { p: [0.257, 1.145, -0.014], rx: 0.0335 + pad, rz: 0.035 + pad },
+          { p: [0.267, 1.116, -0.011], rx: 0.0345 + pad, rz: 0.0365 + pad },
+          { p: [0.28, 1.076, -0.006], rx: 0.034 + pad, rz: 0.037 + pad },
+          { p: [0.296, 1.022, 0.001], rx: 0.0305 + pad, rz: 0.0335 + pad },
+          { p: [0.314, 0.96, 0.009], rx: 0.025 + pad, rz: 0.0285 + pad },
+          { p: [0.325, 0.924, 0.014], rx: 0.021 + pad, rz: 0.0265 + pad },
+          { p: [0.33, 0.904, 0.016], rx: 0.0185 + pad, rz: 0.0255 + pad },
+          { p: [0.335, 0.882, 0.018], rx: 0.0165 + pad, rz: 0.0275 + pad },
         ]
 
   // Dense-joint leg tubes: rounded hip dome + 5 tight knee loops + 4 smooth ankle loops (zero straw-pinch!)
@@ -1143,25 +745,42 @@ function generateCharacter(gender) {
           { p: [0.09, 0.028, 0.003], rx: 0.026 + pad, rz: 0.028 + pad },
         ]
       : [
-          { p: [0.06, 0.942, -0.003], rx: 0.048 + pad * 0.5, rz: 0.052 + pad * 0.5 },
-          { p: [0.074, 0.908, -0.003], rx: 0.064 + pad, rz: 0.066 + pad },
-          { p: [0.082, 0.858, -0.002], rx: 0.065 + pad, rz: 0.068 + pad },
-          { p: [0.088, 0.79, 0.0], rx: 0.064 + pad, rz: 0.066 + pad },
-          { p: [0.093, 0.705, 0.003], rx: 0.06 + pad, rz: 0.062 + pad },
-          { p: [0.097, 0.615, 0.007], rx: 0.055 + pad, rz: 0.057 + pad },
-          { p: [0.099, 0.558, 0.011], rx: 0.051 + kneePad, rz: 0.053 + kneePad },
-          { p: [0.1, 0.524, 0.014], rx: 0.049 + kneePad, rz: 0.051 + kneePad },
-          { p: [0.1, 0.495, 0.016], rx: 0.049 + kneePad, rz: 0.052 + kneePad },
-          { p: [0.1, 0.465, 0.012], rx: 0.049 + kneePad, rz: 0.051 + kneePad },
-          { p: [0.101, 0.425, 0.005], rx: 0.051 + pad, rz: 0.054 + pad },
-          { p: [0.102, 0.355, -0.002], rx: 0.052 + pad, rz: 0.056 + pad },
-          { p: [0.103, 0.255, -0.003], rx: 0.043 + pad, rz: 0.045 + pad },
-          { p: [0.104, 0.16, -0.002], rx: 0.036 + pad, rz: 0.038 + pad },
-          { p: [0.105, 0.108, 0.0], rx: 0.033 + pad, rz: 0.035 + pad },
-          { p: [0.105, 0.078, 0.001], rx: 0.032 + pad, rz: 0.035 + pad },
-          { p: [0.105, 0.048, 0.002], rx: 0.033 + pad, rz: 0.036 + pad },
-          { p: [0.105, 0.03, 0.003], rx: 0.032 + pad, rz: 0.035 + pad },
+          { p: [0.06, 0.942, -0.003], rx: 0.046 + pad * 0.5, rz: 0.05 + pad * 0.5 },
+          { p: [0.074, 0.908, -0.003], rx: 0.061 + pad, rz: 0.066 + pad },
+          { p: [0.082, 0.858, -0.002], rx: 0.0625 + pad, rz: 0.068 + pad },
+          { p: [0.088, 0.79, 0.0], rx: 0.061 + pad, rz: 0.066 + pad },
+          { p: [0.093, 0.705, 0.003], rx: 0.056 + pad, rz: 0.065 + pad },
+          { p: [0.097, 0.615, 0.005], rx: 0.0485 + pad, rz: 0.0635 + pad },
+          { p: [0.099, 0.558, 0.008], rx: 0.0465 + kneePad, rz: 0.0625 + kneePad },
+          { p: [0.1, 0.524, 0.01], rx: 0.0465 + kneePad, rz: 0.061 + kneePad },
+          { p: [0.1, 0.495, 0.01], rx: 0.0465 + kneePad, rz: 0.0605 + kneePad },
+          { p: [0.1, 0.465, 0.006], rx: 0.0465 + kneePad, rz: 0.0595 + kneePad },
+          { p: [0.101, 0.425, -0.001], rx: 0.0475 + pad, rz: 0.061 + pad },
+          { p: [0.102, 0.355, -0.009], rx: 0.048 + pad, rz: 0.0615 + pad },
+          { p: [0.103, 0.255, -0.009], rx: 0.041 + pad, rz: 0.0515 + pad },
+          { p: [0.104, 0.16, -0.004], rx: 0.032 + pad, rz: 0.0405 + pad },
+          { p: [0.105, 0.108, -0.001], rx: 0.0285 + pad, rz: 0.0345 + pad },
+          { p: [0.105, 0.078, 0.001], rx: 0.0285 + pad, rz: 0.0335 + pad },
+          { p: [0.105, 0.048, 0.002], rx: 0.03 + pad, rz: 0.0345 + pad },
+          { p: [0.105, 0.03, 0.003], rx: 0.0305 + pad, rz: 0.034 + pad },
         ]
+
+  // Loose straight shorts leg; trousers reuse it with extra clearance
+  const shortsLeg = (pad = 0) =>
+    legNodes(0)
+      .slice(0, 6)
+      .map(({ p, rx, rz }) => ({ p, rx: Math.max(rx + 0.0095, 0.067) + pad, rz: Math.max(rz + 0.0095, 0.074) + pad }))
+
+  const shortsPelvis = (pad = 0) =>
+    [
+      [0.79, 0.12, 0.05],
+      [0.828, 0.146, 0.077],
+      [0.864, 0.152, 0.092],
+      [0.915, 0.146, 0.101],
+      [0.958, 0.134, 0.1, -0.003],
+      [1.004, 0.123, 0.094, 0, 0.006],
+      [1.05, 0.12, 0.085, 0.003, 0.012],
+    ].map(([y, rx, rz, cz = -0.006, spineDip = 0]) => ({ y, rx: rx + pad, rz: rz + pad, cz, spineDip }))
 
   // Shared articulated 5-finger hand sculpt (palm facing inward -X, thumb front +Z,
   // Index->Middle->Ring->Pinky front-to-back along Z) used by BOTH Body (pad=0) and Gloves!
@@ -1236,18 +855,22 @@ function generateCharacter(gender) {
   // PART 1: SCULPTED SEAMLESS ANIME BODY (Mannequin Base)
   // =========================================================================
   part('Body')
-  sculptLathe(
-    skinMat,
-    [
-      ...torsoSections(0),
-      { y: D.neckY + 0.048, rx: female ? 0.036 : 0.046, rz: female ? 0.037 : 0.047, cz: -0.003 },
-      { y: D.neckY + 0.095, rx: female ? 0.035 : 0.044, rz: female ? 0.036 : 0.045, cz: -0.002 },
+  const upperBody = (pad) => ({
+    torso: [
+      ...torsoSections(pad),
+      { y: D.neckY + (female ? 0.04 : 0.027), rx: female ? 0.037 : 0.047, rz: female ? 0.038 : 0.049, cz: -0.003 },
+      { y: D.neckY + 0.1, rx: female ? 0.036 : 0.046, rz: female ? 0.037 : 0.046, cz: -0.002 },
     ],
-    32,
-  )
+    relief: female ? null : maleRelief,
+    // The palm covers the last wrist ring
+    arm: armNodes(pad).slice(0, -1),
+    blend: female ? 0.035 : 0.045,
+    cell: female ? 0.0115 : 0.012,
+    reach: D.handX + 0.06,
+  })
+  // Torso, neck and arms are one seamless skin; hands and legs plug into it
+  sculptUpperBody(bucket(skinMat), upperBody(0))
   sides(() => {
-    // Seamless Arm (starts inside torso shoulder, terminates inside palm!)
-    smoothTube(skinMat, armNodes(0), 20, true, true)
     // Seamless Sculpted 5-Finger Hand overlapping wrist cleanly
     sculptHand(skinMat, skinMat, 0, 0, 0)
     // Seamless Leg (starts inside pelvis, goes right down into ankle & heel!)
@@ -1258,288 +881,48 @@ function generateCharacter(gender) {
     smoothTube(
       skinMat,
       [
-        { p: [fx, 0.03 * fs, -0.038 * fs], rx: 0.029 * fs, rz: 0.028 * fs },
-        { p: [fx, 0.034 * fs, 0.014 * fs], rx: 0.034 * fs, rz: 0.031 * fs },
-        { p: [fx + 0.002, 0.025 * fs, 0.076 * fs], rx: 0.035 * fs, rz: 0.023 * fs },
-        { p: [fx + 0.002, 0.016 * fs, 0.126 * fs], rx: 0.03 * fs, rz: 0.014 * fs },
+        { p: [fx, 0.03 * fs, -0.038 * fs], rx: 0.027 * fs, rz: 0.028 * fs },
+        { p: [fx, 0.034 * fs, 0.014 * fs], rx: 0.03 * fs, rz: 0.031 * fs },
+        { p: [fx + 0.002, 0.025 * fs, 0.07 * fs], rx: 0.034 * fs, rz: 0.023 * fs },
+        { p: [fx + 0.002, 0.014 * fs, 0.106 * fs], rx: 0.033 * fs, rz: 0.012 * fs },
       ],
       16,
       true,
       true,
     )
+    // Five toes, big toe on the inside
+    for (const [x, reach, r] of [[-0.021, 0.134, 0.0105], [-0.006, 0.131, 0.0078], [0.0075, 0.126, 0.0074], [0.0195, 0.12, 0.007], [0.0305, 0.113, 0.0066]]) {
+      smoothTube(
+        skinMat,
+        [
+          { p: [fx + x * fs, 0.0125 * fs, 0.096 * fs], rx: r * fs, rz: r * fs },
+          { p: [fx + x * fs, 0.011 * fs, (reach - 0.008) * fs], rx: r * 1.05 * fs, rz: r * fs },
+          { p: [fx + x * fs, 0.009 * fs, reach * fs], rx: r * 0.55 * fs, rz: r * 0.55 * fs },
+        ],
+        8,
+      )
+    }
   })
 
-  /**
-   * Eyelids, lashes, creases, brows and mouth as thin sheets hugging the painted face.
-   * Every sheet is evaluated once neutral and once per expression, so topology always matches
-   * and the difference becomes a glTF morph target.
-   */
-  function sculptFace(m) {
-    const L = faceLayout(female)
-    const head = bucket(m)
-    const headFloats = head.p.length
-    const toWorld = ([px, py]) => [
-      ((px / FACE_PX - 0.5) / 0.34) * headWidth * 1.1,
-      h0 + ((0.92 - py / FACE_PX) / 0.84) * hH,
-    ]
-    // Frontmost point and smooth normal of the head surface at face pixel `px`
-    const surface = (px) => {
-      const [x, y] = toWorld(px)
-      let best = null
-      for (let i = 0; i < headFloats; i += 9) {
-        const [ax, ay, az, bx, by, bz, cx, cy, cz] = head.p.slice(i, i + 9)
-        const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
-        if (Math.abs(det) < 1e-12) continue
-        const a = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det
-        const b = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det
-        const w = [a, b, 1 - a - b]
-        if (Math.min(...w) < -1e-6) continue
-        const z = a * az + b * bz + w[2] * cz
-        if (best && z <= best.p[2]) continue
-        const n = [0, 1, 2].map((k) => w.reduce((sum, wi, c) => sum + wi * head.n[i + c * 3 + k], 0))
-        best = { p: [x, y, z], n: v(n).normalize().toArray() }
-      }
-      if (!best) throw new Error(`Face feature is off the head surface at ${px}`)
-      return best
-    }
-
-    /** rows(expression) -> grid of { px, lift, uv }; grid shape must not depend on the expression. */
-    const sheet = (rows) => {
-      const solve = (name) =>
-        rows(name).map((row) =>
-          row.map(({ px, lift, uv }) => {
-            const { p, n } = surface(px)
-            return { p: [p[0], p[1], p[2] + lift], n, uv }
-          }),
-        )
-      const base = solve('neutral')
-      const targets = EXPRESSIONS.map(solve)
-      head.d ??= new Map()
-      const emit = (r, i) => {
-        const { p, n, uv } = base[r][i]
-        head.d.set(head.p.length / 3, targets.map((t) => t[r][i].p.map((value, k) => value - p[k])))
-        head.p.push(...p)
-        head.n.push(...n)
-        head.uv.push(...uv)
-      }
-      for (let r = 0; r < base.length - 1; r++) {
-        for (let i = 0; i < base[r].length - 1; i++) {
-          const [a, b, c] = [base[r][i].p, base[r][i + 1].p, base[r + 1][i].p]
-          const front = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0
-          const quadIdx = [[r, i], [r, i + 1], [r + 1, i + 1], [r, i], [r + 1, i + 1], [r + 1, i]]
-          if (!front) quadIdx.reverse()
-          for (const [rr, ii] of quadIdx) emit(rr, ii)
-        }
-      }
-    }
-    const span = (cols, fn) => Array.from({ length: cols + 1 }, (_, i) => fn((i / cols) * 2 - 1))
-
-    for (const side of [1, -1]) {
-      const ex = FACE_PX * 0.5 + side * L.eyeOffsetX
-      const at = (a, b) => [ex + side * L.eyeRx * a, L.eyeY + L.eyeRy * b]
-      const eye = (name) => eyeShape(name, side)
-      const corner = (s) => lerp(0.14, -0.04, (s + 1) / 2)
-      // Eye opening edges: s runs from the inner (-1) to the outer (+1) corner
-      const upper = (e, s) =>
-        corner(s) + (e.upper - 0.05) * (1 - Math.abs(s) ** 2.4) + e.slant * -s * (1 - s * s)
-      const lower = (e, s) => corner(s) + (e.lower - 0.05) * (1 - Math.abs(s) ** 2.2)
-      const rim = (s, sign) => corner(s) + sign * (0.14 + (sign > 0 ? 1.2 : 1.42) * Math.sqrt(Math.max(0, 1 - s * s)))
-      const edgeA = (s) => s * 1.06
-      const rimA = (s) => s * 1.16
-      const skinUv = (s, sign) => at(rimA(s), rim(s, sign)).map((q) => q / FACE_PX)
-
-      const lid = (edge, sign, lift) =>
-        sheet((name) => {
-          const e = eye(name)
-          return [0, 0.2, 0.6, 1].map((t) =>
-            span(12, (s) => ({
-              px: at(lerp(rimA(s), edgeA(s), t), lerp(rim(s, sign), edge(e, s), t)),
-              lift: lerp(0.0002, lift, Math.min(1, t * 5)),
-              uv: skinUv(s, sign),
-            })),
-          )
-        })
-      lid(lower, 1, 0.0009)
-      lid(upper, -1, 0.0013)
-
-      // A ribbon follows a centre line; top/bottom are offsets in eye-radius units
-      const ribbon = (swatch, lift, cols, line) =>
-        sheet((name) => {
-          const pts = span(cols, (s) => line(eye(name), s))
-          return [0, 1].map((t) =>
-            pts.map(({ a, b, up, down }) => ({
-              px: at(a, b + lerp(-up, down, t)),
-              lift,
-              uv: swatchUv(swatch),
-            })),
-          )
-        })
-      const px = 1 / L.eyeRy // one texture pixel in eye-radius units
-      const wing = female ? 0.24 : 0.12
-      ribbon('lash', 0.0017, 14, (e, s) => {
-        const outer = smooth(0.55, 1, s)
-        const thick = (female ? 7.5 : 6) * (0.3 + 0.7 * smooth(-1, 0.1, s)) * (1 - 0.8 * smooth(0.8, 1, s))
-        return {
-          a: edgeA(s) + wing * outer,
-          b: upper(e, s) - outer * wing * 0.9,
-          up: thick * px,
-          down: 1.2 * px,
-        }
-      })
-      ribbon('lash', 0.0013, 10, (e, s) => {
-        const t = lerp(-0.35, 0.92, (s + 1) / 2)
-        return { a: edgeA(t), b: lower(e, t), up: 0.2 * px, down: (female ? 1.7 : 1.3) * (0.35 + 0.65 * smooth(-1, 0.4, s)) * px }
-      })
-      ribbon('crease', 0.0015, 10, (e, s) => {
-        const t = s * 0.8
-        // The double-eyelid fold follows the lid only partly
-        const b = lerp(upper({ ...e, upper: -0.78, slant: 0 }, t), upper(e, t), 0.35) - 0.36
-        return { a: edgeA(t), b, up: 0.9 * px, down: 0.9 * (1 - Math.abs(s) * 0.7) * px }
-      })
-      ribbon('brow', 0.0021, 10, (e, s) => {
-        const arch = (female ? -0.3 : -0.28) * (1 - s * s)
-        const rise = lerp(e.browIn, e.browOut, (s + 1) / 2)
-        const half = (female ? 3 : 4.4) * (0.4 + 0.6 * Math.sin(((1 - s) / 2) ** 0.6 * Math.PI * 0.8 + 0.25))
-        return { a: s * 0.98, b: (female ? -1.58 : -1.66) + arch + rise, up: half * px, down: half * px }
-      })
-    }
-
-    sheet((name) => {
-      const e = { ...MOUTH.neutral, ...MOUTH[name] }
-      const edge = (mid, s, thin) => e.corner + (mid - e.corner) * (1 - Math.abs(s) ** e.round) + thin
-      return [0, 0.25, 0.75, 1].map((t) =>
-        span(12, (s) => ({
-          px: [
-            FACE_PX * 0.5 + s * L.mouthW * e.width,
-            L.mouthY + lerp(edge(e.top, s, -0.5), edge(e.bottom, s, 0.5), t),
-          ],
-          lift: 0.0012,
-          uv: swatchUv('mouth', t),
-        })),
-      )
-    })
-  }
+  const bodySkin = bucket(skinMat)
+  projectSkin(bodySkin)
+  images[textures[texSkin].source].bytes = buildSkinTexture(female, bodySkin)
 
   // =========================================================================
   // PART 2: AAA SCULPTED ANIME HEAD WITH EXACT FRONTAL UV PROJECTION
   // =========================================================================
   part('Face_Head')
-  const h0 = D.headMinY
-  const hH = D.headMaxY - D.headMinY
-  const headWidth = female ? 0.095 : 0.099
-  const headDepth = female ? 0.101 : 0.106
-  // Exact frontal orthographic UV projection for front of face (z > 0), clean skin edge on back!
-  const faceUv = (pt) => {
-    const vv = clamp(0.92 - ((pt[1] - h0) / hH) * 0.84, 0.02, 0.98)
-    if (pt[2] < 0) return [0.04, vv]
-    const u = clamp(0.5 + (pt[0] / (headWidth * 1.1)) * 0.34, 0.04, 0.96)
-    return [u, vv]
-  }
-  sculptLathe(
-    faceMat,
-    [
-      { y: h0, rx: 0.016, rz: 0.018, cz: 0.042 },
-      { y: h0 + hH * 0.07, rx: headWidth * 0.45, rz: headDepth * 0.55, cz: 0.028, pinchFront: female ? 0.18 : 0.14 },
-      { y: h0 + hH * 0.19, rx: headWidth * 0.75, rz: headDepth * 0.8, cz: 0.013, pinchFront: female ? 0.12 : 0.09 },
-      { y: h0 + hH * 0.35, rx: headWidth * 0.93, rz: headDepth * 0.94, cz: 0.006, pinchFront: 0.04 },
-      { y: h0 + hH * 0.54, rx: headWidth * 1.0, rz: headDepth * 1.0, cz: 0.002 },
-      { y: h0 + hH * 0.72, rx: headWidth * 0.98, rz: headDepth * 1.0, cz: -0.003 },
-      { y: h0 + hH * 0.88, rx: headWidth * 0.82, rz: headDepth * 0.86, cz: -0.006 },
-      { y: D.headMaxY, rx: headWidth * 0.46, rz: headDepth * 0.49, cz: -0.006 },
-    ],
-    36,
-    { uvFn: faceUv },
-  )
-  sculptFace(faceMat)
-  // Cute sculpted 3D anime nose
-  smoothOrb(skinMat, 0, h0 + hH * 0.36, headDepth * 0.94, 0.0055, 0.0095, 0.0095, 1)
-  // Anime ears
-  sides(() => {
-    place([headWidth * 0.97, h0 + hH * 0.45, -0.005], [0, -0.25, -0.2], () => {
-      smoothOrb(skinMat, 0.005, 0, 0, 0.01, 0.022, 0.013, 2)
-    })
-  })
+  sculptHead(bucket(faceMat), head)
+  sculptFace(bucket(faceMat), head)
 
   // =========================================================================
-  // PART 3: AAA ANIME HAIR (Full silky hair sheets + parted bangs ABOVE eyes!)
+  // PART 3: ANIME HAIR (layered shell cut into pointed locks)
   // =========================================================================
   part('Hair')
-  const hy = h0 + hH * 0.54
-  const eyeTopY = h0 + hH * 0.54 // keep bangs cleanly above or parted around eyes!
-  // Smooth hair dome cap hugging upper/back skull
-  sculptLathe(
-    hairMat,
-    [
-      { y: hy - 0.005, rx: headWidth * 1.06, rz: headDepth * 1.08, cz: -0.016 },
-      { y: hy + 0.036, rx: headWidth * 1.13, rz: headDepth * 1.15, cz: -0.01 },
-      { y: hy + 0.084, rx: headWidth * 1.06, rz: headDepth * 1.07, cz: -0.006 },
-      { y: D.headMaxY + 0.014, rx: headWidth * 0.74, rz: headDepth * 0.76, cz: -0.005 },
-      { y: D.headMaxY + 0.03, rx: headWidth * 0.28, rz: headDepth * 0.3, cz: -0.005 },
-    ],
-    28,
-  )
-  // Cute anime ahoge crown tuft
-  hairLock(
-    hairMat,
-    [
-      [0.006, D.headMaxY + 0.024, 0.004],
-      [0.018, D.headMaxY + 0.062, 0.02],
-      [0.044, D.headMaxY + 0.068, 0.034],
-    ],
-    0.011,
-    0.008,
-  )
-  // Delicate short wispy center forehead strand (ends ABOVE eyebrows so eyes shine clearly!)
-  hairLock(
-    hairMat,
-    [
-      [0.0, D.headMaxY + 0.018, 0.032],
-      [0.003, hy + 0.072, headDepth * 1.05],
-      [0.0, eyeTopY + 0.014, headDepth * 1.09],
-    ],
-    0.016,
-    0.009,
-  )
-
+  sculptHair(bucket(hairMat), head)
   if (female) {
-    // Broad silky cascading back hair curtain (NO separated spaghetti gaps!)
-    hairCurtain(
-      hairMat,
-      [
-        { y: hy + 0.065, r: headWidth * 1.12, cz: -0.012, a0: Math.PI * 0.56, a1: Math.PI * 1.44, zScale: 1.08 },
-        { y: hy - 0.03, r: headWidth * 1.24, cz: -0.022, a0: Math.PI * 0.58, a1: Math.PI * 1.42, zScale: 1.12, wave: 0.006, freq: 8 },
-        { y: hy - 0.16, r: headWidth * 1.38, cz: -0.034, a0: Math.PI * 0.62, a1: Math.PI * 1.38, zScale: 1.16, wave: 0.009, freq: 8 },
-        { y: hy - 0.32, r: headWidth * 1.52, cz: -0.044, a0: Math.PI * 0.65, a1: Math.PI * 1.35, zScale: 1.14, wave: 0.012, freq: 8 },
-        { y: hy - 0.45, r: headWidth * 1.46, cz: -0.048, a0: Math.PI * 0.68, a1: Math.PI * 1.32, zScale: 1.08, wave: 0.014, freq: 8, scallop: 0.038 },
-      ],
-      26,
-    )
+    const hy = D.headMinY + (D.headMaxY - D.headMinY) * 0.54
     sides(() => {
-      // Swept side-parted forehead bangs curving gracefully AWAY from eyes
-      hairLock(
-        hairMat,
-        [
-          [0.018, D.headMaxY + 0.012, 0.038],
-          [0.044, hy + 0.066, headDepth * 1.02],
-          [0.062, eyeTopY + 0.02, headDepth * 1.0],
-          [0.072, eyeTopY - 0.012, headDepth * 0.88],
-        ],
-        0.02,
-        0.01,
-      )
-      // Framing cheek sidelocks cleanly outside the eyes
-      hairLock(
-        hairMat,
-        [
-          [0.068, hy + 0.065, 0.025],
-          [0.102, hy + 0.01, 0.06],
-          [0.106, hy - 0.095, 0.068],
-          [0.094, hy - 0.21, 0.072],
-          [0.082, hy - 0.29, 0.064],
-        ],
-        0.022,
-        0.012,
-      )
       // Twin sculpted hair ribbons + soft flowing half-twintails swept cleanly BEHIND pauldrons
       smoothOrb(hairRibbon, 0.112, hy + 0.042, -0.058, 0.018, 0.016, 0.014, 1)
       panel(
@@ -1557,7 +940,8 @@ function generateCharacter(gender) {
       hairLock(
         hairMat,
         [
-          [0.11, hy + 0.036, -0.062],
+          [0.084, hy + 0.05, -0.05],
+          [0.112, hy + 0.03, -0.066],
           [0.15, hy - 0.05, -0.115],
           [0.172, hy - 0.195, -0.145],
           [0.156, hy - 0.34, -0.152],
@@ -1565,65 +949,6 @@ function generateCharacter(gender) {
         ],
         0.033,
         0.02,
-      )
-    })
-  } else {
-    // Full layered back hair sheet for Male hero
-    hairCurtain(
-      hairMat,
-      [
-        { y: hy + 0.07, r: headWidth * 1.12, cz: -0.012, a0: Math.PI * 0.56, a1: Math.PI * 1.44, zScale: 1.08 },
-        { y: hy - 0.01, r: headWidth * 1.22, cz: -0.018, a0: Math.PI * 0.6, a1: Math.PI * 1.4, zScale: 1.12, wave: 0.008, freq: 7 },
-        { y: hy - 0.12, r: headWidth * 1.16, cz: -0.024, a0: Math.PI * 0.68, a1: Math.PI * 1.32, zScale: 1.1, wave: 0.01, freq: 7, scallop: 0.028 },
-      ],
-      22,
-    )
-    sides(() => {
-      // Swept heroic side bangs staying cleanly above eyes
-      hairLock(
-        hairMat,
-        [
-          [0.022, D.headMaxY + 0.014, 0.04],
-          [0.052, hy + 0.07, headDepth * 1.01],
-          [0.074, eyeTopY + 0.022, headDepth * 0.94],
-          [0.084, eyeTopY - 0.01, headDepth * 0.78],
-        ],
-        0.022,
-        0.012,
-      )
-      // Crisp anime sideburn
-      hairLock(
-        hairMat,
-        [
-          [0.088, hy + 0.055, 0.014],
-          [0.11, hy - 0.008, 0.045],
-          [0.104, hy - 0.082, 0.044],
-          [0.088, hy - 0.125, 0.034],
-        ],
-        0.02,
-        0.011,
-      )
-      // Stylish downward-swept side hair locks (natural JRPG hero silhouette, no protruding antennae!)
-      hairLock(
-        hairMat,
-        [
-          [0.068, D.headMaxY - 0.008, -0.016],
-          [0.112, hy + 0.055, -0.038],
-          [0.126, hy - 0.025, -0.064],
-          [0.108, hy - 0.092, -0.074],
-        ],
-        0.024,
-        0.014,
-      )
-      hairLock(
-        hairMat,
-        [
-          [0.084, hy + 0.048, -0.048],
-          [0.122, hy - 0.022, -0.082],
-          [0.118, hy - 0.11, -0.095],
-        ],
-        0.025,
-        0.015,
       )
     })
   }
@@ -1672,37 +997,9 @@ function generateCharacter(gender) {
       )
     })
   } else {
-    // Crisp athletic boxer-briefs enclosing Male hips cleanly (32-seg concentric, strictly inside Trousers!)
-    sculptLathe(
-      [undieTrim, undieMat, undieMat, undieMat, undieTrim],
-      [
-        { y: 0.83, rx: 0.138, rz: 0.09, cz: -0.002 },
-        { y: 0.872, rx: 0.146, rz: 0.097, cz: -0.003 },
-        { y: 0.912, rx: 0.146, rz: 0.099, cz: -0.003 },
-        { y: 0.955, rx: 0.138, rz: 0.097, cz: -0.003 },
-        { y: 0.98, rx: 0.13, rz: 0.094, cz: -0.001 },
-        { y: 0.998, rx: 0.125, rz: 0.092, cz: 0.0 },
-      ],
-      32,
-      { capTop: false },
-    )
-    sides(() => {
-      // Concentric 22-seg boxer leg cuffs tucked cleanly inside briefs at hip dome, flaring +6.5mm at blue hem -> ZERO hip crease seam & ZERO skin poke!
-      const mLegIn = legNodes(0.005)
-      const mLegU = legNodes(0.0065)
-      smoothTube(
-        [undieMat, undieMat, undieTrim],
-        [
-          mLegIn[0],
-          mLegIn[1],
-          mLegU[2],
-          { p: [0.0867, 0.805, -0.0004], rx: 0.0707, rz: 0.0729 },
-        ],
-        22,
-        true,
-        true,
-      )
-    })
+    // Black shorts, waist to just above the knee
+    sculptLathe([undieMat, undieMat, undieMat, undieMat, undieMat, undieTrim], shortsPelvis(), 32, { capTop: false })
+    sides(() => smoothTube(undieMat, shortsLeg(), 22))
   }
 
   // =========================================================================
@@ -1756,6 +1053,13 @@ function generateCharacter(gender) {
     })
   }
 
+  // Gusset that follows the seamless shoulder underneath the shirt seam
+  sculptUpperBody(bucket(tunicMat), {
+    ...upperBody(0.013),
+    relief: null,
+    keep: ({ x, y }) => Math.abs(Math.abs(x) - D.shX) < 0.055 && y > D.shY - 0.11,
+  })
+
   part('Trousers')
   if (female) {
     // 9 smooth vertical rings with generous A-line flare so even 96° lifted thighs stay draped inside hem!
@@ -1788,16 +1092,18 @@ function generateCharacter(gender) {
       )
     })
   } else {
-    // Generous outer clearance over Underwear (+0.021, extending down to y=0.822) & Tunic hem -> ZERO peek!
+    // Clearance over the shorts (+0.006) & Tunic hem -> ZERO peek!
     const mPelvisSec = [
-      { y: 0.822, rx: 0.15, rz: 0.102, cz: -0.002 },
-      ...torsoSections(0.021).slice(1, 5),
+      ...shortsPelvis(0.006).slice(0, 6).map((sec, i) => (i < 3 ? sec : { ...sec, rx: sec.rx + 0.004, rz: sec.rz + 0.01 })),
       { y: 1.024, rx: 0.136, rz: 0.106, cz: 0.001, spineDip: 0.01 },
     ]
     sculptLathe(lowerMat, mPelvisSec, 30)
     sides(() => {
       // Dense-joint trouser legs with extra knee clearance (+0.018) so 110° Crane Stance never pokes skin through!
-      smoothTube(lowerMat, legNodes(0.014, 0.018).slice(0, -2), 20, true, true)
+      // The hidden top stays clear of x = 0: legs that share a point there get rigged like a skirt
+      const [top, ...rest] = shortsLeg(0.006)
+      const hip = { ...top, p: [top.p[0] + 0.012, top.p[1], top.p[2]] }
+      smoothTube(lowerMat, [hip, ...rest, ...legNodes(0.014, 0.022).slice(6, -2)], 20, true, true)
     })
   }
 
@@ -1822,7 +1128,7 @@ function generateCharacter(gender) {
         { p: [bx, 0.036 * bs, -0.045 * bs], rx: 0.039 * bs, rz: 0.033 * bs },
         { p: [bx, 0.041 * bs, 0.018 * bs], rx: 0.044 * bs, rz: 0.037 * bs },
         { p: [bx + 0.002, 0.032 * bs, 0.085 * bs], rx: 0.044 * bs, rz: 0.03 * bs },
-        { p: [bx + 0.002, 0.022 * bs, 0.14 * bs], rx: 0.037 * bs, rz: 0.022 * bs },
+        { p: [bx + 0.002, 0.022 * bs, 0.148 * bs], rx: 0.037 * bs, rz: 0.022 * bs },
       ],
       16,
       true,
@@ -1833,7 +1139,7 @@ function generateCharacter(gender) {
       [
         { p: [bx, 0.011, -0.045 * bs], rx: 0.04 * bs, rz: 0.011 },
         { p: [bx, 0.011, 0.038 * bs], rx: 0.045 * bs, rz: 0.011 },
-        { p: [bx + 0.002, 0.011, 0.14 * bs], rx: 0.038 * bs, rz: 0.01 },
+        { p: [bx + 0.002, 0.011, 0.148 * bs], rx: 0.038 * bs, rz: 0.01 },
       ],
       14,
       true,

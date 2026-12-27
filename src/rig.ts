@@ -116,7 +116,7 @@ export function humanoid(m: Model): Joint[] {
       joints.push({ name, parent, point: [x, y, z] }) - 1
     const female = animeGender === 'female'
     const hs = female ? 0.9 : 1.06
-    const handX = female ? 0.288 : 0.348
+    const handX = female ? 0.288 : 0.33
     const handY = female ? 0.858 : 0.905
     const handZ = 0.014
     const handMatL = new T.Matrix4()
@@ -170,8 +170,8 @@ export function humanoid(m: Model): Joint[] {
       place('Head', 3, 0, 1.515, 0.004)
       for (const s of [-1, 1]) {
         const side = s < 0 ? '_R' : '_L'
-        const upper = place('UpperArm' + side, 2, s * 0.174, 1.388, -0.008)
-        const lower = place('LowerArm' + side, upper, s * 0.275, 1.145, -0.014)
+        const upper = place('UpperArm' + side, 2, s * 0.156, 1.388, -0.008)
+        const lower = place('LowerArm' + side, upper, s * 0.257, 1.145, -0.014)
         const hand = place('Hand' + side, lower, s * handX, handY, handZ)
         addFingers(hand, side, s)
         const thigh = place('UpperLeg' + side, 0, s * 0.092, 0.9, 0)
@@ -479,7 +479,9 @@ function weightFunction(joints: Joint[], lookup: ReturnType<typeof buildJointLoo
 
 type ExplicitSkin = { bones: number[]; weights: number[] }
 type MaskedSkin = { allowed: Set<number>; soft?: number }
-type VertexSkinPlan = Set<number> | ExplicitSkin | MaskedSkin | null
+/** Mix of two masked solves: `arm` is the share taken by the arm chain, the rest stays on the spine. */
+type ShoulderSkin = { arm: number; armSet: Set<number>; spineSet: Set<number> }
+type VertexSkinPlan = Set<number> | ExplicitSkin | MaskedSkin | ShoulderSkin | null
 
 function smoothstep(e0: number, e1: number, x: number): number {
   const denom = e1 - e0
@@ -499,6 +501,7 @@ function computeHumanoidVertexMasks(
   lookup: ReturnType<typeof buildJointLookup>,
   joints: Joint[],
   nodeName = '',
+  isAnime = false,
 ): VertexSkinPlan[] | null {
   const hips = lookup.resolve('Hips')
   const chest = lookup.resolve('Chest')
@@ -744,10 +747,31 @@ function computeHumanoidVertexMasks(
     }
   }
 
+  // The anime torso and arms are one continuous skin (and the tunic hangs on it), so the shoulder
+  // needs a gradient: the armpit stays on the ribcage, the deltoid hands over to the arm gradually.
+  const shoulderY = joints[shL].point[1]
+  const shoulderPlan = (i: number): VertexSkinPlan => {
+    const x = Math.abs(worldX[i] - cx)
+    const up = smoothstep(shoulderY - shHalf * 0.64, shoulderY + shHalf * 0.2, worldY[i])
+    const from = shHalf * (1.06 - 0.56 * up)
+    const to = shHalf * (1.32 - 0.12 * up)
+    const arm = smoothstep(from, to, x)
+    const armSet = worldX[i] > cx ? ARM_L_SET : ARM_R_SET
+    if (arm <= 1e-3) return SPINE_SET
+    if (arm >= 1 - 1e-3) return armSet
+    return { arm, armSet, spineSet: SPINE_SET }
+  }
+  const isTunic = isAnime && /^tunic/i.test(nodeName)
+
   const plans = new Array<VertexSkinPlan>(nVerts)
   for (let i = 0; i < nVerts; i++) {
     const rootId = find(i)
     const k = shellKind.get(rootId) ?? null
+    const isSeamlessBody = isAnime && k === null && nodeName === 'Body'
+    if (isSeamlessBody || (isTunic && (k === SPINE_SET || k === ARM_L_SET || k === ARM_R_SET))) {
+      plans[i] = shoulderPlan(i)
+      continue
+    }
     if (k === 'skirt') {
       const b = shellBox.get(rootId)!
       // Analytical continuous skirt drape: waistband above hip pivot stays 100% locked to Hips
@@ -869,6 +893,21 @@ function bindGeometry(
           joints[i * 4 + k] = plan.bones[k]
           weights[i * 4 + k] = plan.weights[k]
         }
+      } else if (plan && 'arm' in plan) {
+        pt.fromBufferAttribute(pos, srcIdx).applyMatrix4(world)
+        const mixed = new Map<number, number>()
+        for (const [set, share] of [[plan.armSet, plan.arm], [plan.spineSet, 1 - plan.arm]] as const) {
+          const ids = new Uint16Array(4),
+            part = new Float32Array(4)
+          smooth(pt, 0, ids, part, set)
+          part.forEach((w, k) => w > 0 && mixed.set(ids[k], (mixed.get(ids[k]) ?? 0) + w * share))
+        }
+        const top = [...mixed].sort((a, b) => b[1] - a[1]).slice(0, 4)
+        const total = top.reduce((sum, [, w]) => sum + w, 0)
+        top.forEach(([id, w], k) => {
+          joints[i * 4 + k] = id
+          weights[i * 4 + k] = w / total
+        })
       } else if (plan && 'allowed' in plan) {
         smooth(
           pt.fromBufferAttribute(pos, srcIdx).applyMatrix4(world),
@@ -944,7 +983,7 @@ export function rigModel(m: Model, joints: Joint[], bindings: Int32Array, parts:
         throw Error('Zero scale is not bindable: ' + src.name)
       const hasSmooth = patch.some((v) => v === -1)
       const vertexMasks = hasSmooth
-        ? computeHumanoidVertexMasks(src.geometry, mat, lookup, joints, s.node.name)
+        ? computeHumanoidVertexMasks(src.geometry, mat, lookup, joints, s.node.name, isAnime)
         : null
       const g = bindGeometry(src.geometry, mat, patch, smooth, joints.length, vertexMasks)
       vertices += g.attributes.position.count

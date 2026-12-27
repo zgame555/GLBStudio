@@ -540,6 +540,20 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
     }
     assert.ok(ribVertsChecked >= 60 && leftLegChecked >= 60)
 
+    // Male trouser legs must follow the leg bones like the skin beneath them, never drape like a skirt
+    if (gender === 'male') {
+      for (const { mesh } of modelTest.sources.filter((s) => s.node.name === 'Trousers')) {
+        const { position, skinIndex, skinWeight } = mesh.geometry.attributes
+        for (let i = 0; i < position.count; i++) {
+          if (position.getY(i) > 0.62) continue
+          for (let k = 0; k < 4; k++) {
+            const isHips = bonesList[skinIndex.getComponent(i, k)].name === 'Hips'
+            assert.ok(!isHips || skinWeight.getComponent(i, k) < 0.1, 'male trouser leg is rigged like a skirt')
+          }
+        }
+      }
+    }
+
     // Verify NO Underwear or Trousers/Skirt or Chest_Armor vertex ever receives Arm/Hand weights!
     const legIndices = new Set(
       bonesList
@@ -873,7 +887,8 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
     const assertMeshIntegrity = (tag) => {
       animeRigged.gltf.scene.updateMatrixWorld(true)
       bodyMesh.skeleton.update()
-      let wMin = 1, aMin = 1
+      let wMin = 1
+      const armpitRatios = []
       for (const [ia, ib, ic, area0] of wristTris) {
         a1.fromBufferAttribute(bPos, ia); bodyMesh.applyBoneTransform(ia, a1)
         b1.fromBufferAttribute(bPos, ib); bodyMesh.applyBoneTransform(ib, b1)
@@ -886,10 +901,17 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
         b1.fromBufferAttribute(bPos, ib); bodyMesh.applyBoneTransform(ib, b1)
         c1.fromBufferAttribute(bPos, ic); bodyMesh.applyBoneTransform(ic, c1)
         const r = e1.subVectors(b1, a1).cross(e2.subVectors(c1, a1)).length() / area0
-        if (r < aMin) aMin = r
+        armpitRatios.push(r)
       }
       assert.ok(wMin >= 0.45, `${gender} ${tag} wrist pinch collapse: min area ratio ${wMin.toFixed(3)}`)
-      assert.ok(aMin >= 0.75, `${gender} ${tag} armpit tear/collapse: min area ratio ${aMin.toFixed(3)}`)
+      // Shoulder and torso are one skin, so it has to fold above a raised arm and stretch below it.
+      // Bound how much of it does so: most triangles keep their size, none is torn open.
+      armpitRatios.sort((x, y) => x - y)
+      const quantile = (q) => armpitRatios[Math.floor(q * (armpitRatios.length - 1))]
+      const [folded, median, torn] = [quantile(0.1), quantile(0.5), quantile(1)]
+      assert.ok(folded >= 0.3, `${gender} ${tag} shoulder collapse: 10th percentile area ratio ${folded.toFixed(3)}`)
+      assert.ok(Math.abs(median - 1) < 0.15, `${gender} ${tag} shoulder distortion: median area ratio ${median.toFixed(3)}`)
+      assert.ok(torn <= 5, `${gender} ${tag} armpit tear: max area ratio ${torn.toFixed(3)}`)
     }
     for (const pid of ['yogaTree', 'stretchUp', 'confused']) {
       applyAndMeasureHands(pid)
