@@ -959,7 +959,51 @@ function generateCharacter(gender) {
   sculptHair(bucket(hairMat), head)
   if (female) {
     const hy = D.headMinY + (D.headMaxY - D.headMinY) * 0.54
-    const tailIdeal = (p) => new Vector3(p[0], 0.15, p[2] - 0.1)
+    for (const s of [1, -1]) {
+      const mx = (pts) => pts.map(([x, y, z]) => [s * x, y, z])
+      const sIdeal = (p) => new Vector3(p[0], 0.15, p[2] - 0.1)
+      // 3-strand layered volumetric subdivided twintails mirrored cleanly onto BOTH sides!
+      sculptVolumetricLock(
+        bucket(hairMat),
+        mx([
+          [0.088, hy + 0.046, -0.054],
+          [0.118, hy + 0.026, -0.074],
+          [0.156, hy - 0.06, -0.125],
+          [0.178, hy - 0.21, -0.156],
+          [0.158, hy - 0.36, -0.16],
+          [0.12, hy - 0.455, -0.146],
+        ]),
+        0.034,
+        0.022,
+        { steps: 9, subdivLevels: 1, flutes: 2, uvOffset: 0.25, ideal: sIdeal },
+      )
+      sculptVolumetricLock(
+        bucket(hairMat),
+        mx([
+          [0.094, hy + 0.04, -0.058],
+          [0.132, hy + 0.01, -0.082],
+          [0.184, hy - 0.085, -0.132],
+          [0.205, hy - 0.225, -0.145],
+          [0.186, hy - 0.335, -0.132],
+        ]),
+        0.018,
+        0.013,
+        { steps: 7, subdivLevels: 1, flutes: 1, uvOffset: 0.55, ideal: sIdeal },
+      )
+      sculptVolumetricLock(
+        bucket(hairMat),
+        mx([
+          [0.08, hy + 0.036, -0.056],
+          [0.104, hy + 0.002, -0.078],
+          [0.134, hy - 0.09, -0.13],
+          [0.148, hy - 0.24, -0.165],
+          [0.13, hy - 0.38, -0.168],
+        ]),
+        0.019,
+        0.014,
+        { steps: 7, subdivLevels: 1, flutes: 1, uvOffset: 0.78, ideal: sIdeal },
+      )
+    }
     sides(() => {
       // Sculpted 3D double-loop bow ribbon with knot & trailing ribbon ends swept behind pauldrons
       smoothOrb(hairRibbon, 0.106, hy + 0.042, -0.058, 0.016, 0.014, 0.013, 2)
@@ -986,47 +1030,6 @@ function generateCharacter(gender) {
         -0.066,
         0.006,
         hairRibbon,
-      )
-      // 3-strand layered volumetric subdivided twintails swept cleanly behind pauldrons & cape
-      sculptVolumetricLock(
-        bucket(hairMat),
-        [
-          [0.088, hy + 0.046, -0.054],
-          [0.118, hy + 0.026, -0.074],
-          [0.156, hy - 0.06, -0.125],
-          [0.178, hy - 0.21, -0.156],
-          [0.158, hy - 0.36, -0.16],
-          [0.12, hy - 0.455, -0.146],
-        ],
-        0.034,
-        0.022,
-        { steps: 9, subdivLevels: 1, flutes: 2, uvOffset: 0.25, ideal: tailIdeal },
-      )
-      sculptVolumetricLock(
-        bucket(hairMat),
-        [
-          [0.094, hy + 0.04, -0.058],
-          [0.132, hy + 0.01, -0.082],
-          [0.184, hy - 0.085, -0.132],
-          [0.205, hy - 0.225, -0.145],
-          [0.186, hy - 0.335, -0.132],
-        ],
-        0.018,
-        0.013,
-        { steps: 7, subdivLevels: 1, flutes: 1, uvOffset: 0.55, ideal: tailIdeal },
-      )
-      sculptVolumetricLock(
-        bucket(hairMat),
-        [
-          [0.08, hy + 0.036, -0.056],
-          [0.104, hy + 0.002, -0.078],
-          [0.134, hy - 0.09, -0.13],
-          [0.148, hy - 0.24, -0.165],
-          [0.13, hy - 0.38, -0.168],
-        ],
-        0.019,
-        0.014,
-        { steps: 7, subdivLevels: 1, flutes: 1, uvOffset: 0.78, ideal: tailIdeal },
       )
     })
   }

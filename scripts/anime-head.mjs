@@ -558,15 +558,15 @@ export function buildHairTexture(female) {
       // Keep the crown root (v = 0..0.16) clean mid-tone so there is ZERO dark spot on top!
       c.blend(x, y, ...dark, smooth(0.58, 1, v) * 0.38)
       // Gentle top dome sheen so the rounded crown catches studio light gracefully
-      c.blend(x, y, ...light, (1 - smooth(0.02, 0.2, v)) * 0.16)
-      // Longitudinal strand micro-shading (fades out cleanly near the crown pole)
-      const strandFade = smooth(0.08, 0.24, v)
-      c.blend(x, y, ...dark, (micro * 0.07 + fine * 0.045) * strandFade)
+      c.blend(x, y, ...light, (1 - smooth(0.02, 0.14, v)) * 0.14)
+      // Longitudinal strand micro-shading reaching close to the parting
+      const strandFade = smooth(0.03, 0.16, v)
+      c.blend(x, y, ...dark, (micro * 0.08 + fine * 0.05) * strandFade)
       // Scalloped anime angel-ring highlight
       const ring = smooth(top - 0.008, top + 0.006, v) * (1 - smooth(bottom - 0.009, bottom + 0.006, v))
       if (seed > 0.18) c.blend(x, y, ...light, ring * (0.4 + 0.46 * jitter))
-      // Soft lock separation grooves fading completely out toward the crown pole
-      c.blend(x, y, ...dark, groove * smooth(0.14, 0.34, v) * (0.44 + 0.28 * seed))
+      // Soft lock separation grooves reaching up into the crown
+      c.blend(x, y, ...dark, groove * smooth(0.05, 0.22, v) * (0.42 + 0.26 * seed))
       // Luminous tip bounce on female hair
       if (female && v > 0.78) c.blend(x, y, ...light, smooth(0.78, 0.98, v) * 0.22)
     }
@@ -691,7 +691,8 @@ function hairDomePoint(hp, deg, t, hemUp, lift = 0) {
     return [partX * sh + s * rx, chinY + cy + ry * Math.cos(phi) + lift * Math.cos(phi), partZ * sh - 0.005 * (1 - sh) + c * rz]
   }
   const u = (t - tEq) / (1 - tEq)
-  const up = lerp(cy, hemUp, u)
+  // Keep `hem` <= cy so the hair never folds back upward over itself
+  const up = lerp(cy, Math.min(cy, hemUp), u)
   const below = Math.max(0, cy - up) / 0.14
   const near = Math.min(1, below)
   const pull = female ? lerp(0.08, 0.12, smooth(-0.2, -1, c)) : lerp(0.22, 0.44, smooth(-0.1, -0.9, c))
@@ -712,14 +713,14 @@ export function sculptHair(bkt, spec) {
   }
   const uvAt = (deg, t) => [clamp(deg / 360 + 0.5, 0.004, 0.996), clamp(t * 0.96, 0.008, 0.992)]
 
-  // Gentle hem curve around the head: high arch in front (hidden cleanly under bangs!), low & full behind
+  // Gentle hem curve around the head: stays cleanly tucked behind bangs in front (never above cy!), full behind
   const baseHem = (deg) => {
     const a = Math.abs(deg)
-    const front = 1 - smooth(25, 82, a)
-    const back = smooth(78, 128, a)
+    const front = 1 - smooth(24, 78, a)
+    const back = smooth(76, 128, a)
     const side = (1 - front) * (1 - back)
     const lockWave = Math.sin(deg * RAD * (female ? 18 : 16)) * 0.014 * (back + side * 0.5)
-    return (front * (female ? 0.165 : 0.168) + side * (female ? 0.032 : 0.055) + back * (female ? -0.26 : 0.015) + lockWave) * scale
+    return Math.min(cy - 0.002, (front * (female ? 0.132 : 0.136) + side * (female ? 0.032 : 0.055) + back * (female ? -0.26 : 0.015) + lockWave) * scale)
   }
 
   // Layer 1: Single seamless polar-parameterized Base Hair Shell with sculpted gentle lock flutes
@@ -727,12 +728,13 @@ export function sculptHair(bkt, spec) {
   const rows = 14
   const shellGrid = Array.from({ length: rows }, (_, r) => {
     const t = lerp(0.035, 1, r / (rows - 1))
-    const fluteAtten = Math.min(1, (t / 0.56)) ** 1.6
+    const fluteAtten = Math.min(1, t / 0.42)
     return Array.from({ length: cols + 1 }, (_, i) => {
       const deg = lerp(-180, 180, i / cols)
-      const flute = Math.cos(deg * RAD * (female ? 18 : 16)) * 0.0032 * fluteAtten
-      const secondary = Math.sin(deg * RAD * 9 + 0.8) * 0.0018 * fluteAtten
-      const p = hairDomePoint(hp, deg, t, baseHem(deg), 0.002 + flute + secondary)
+      const frontTuck = (1 - smooth(28, 72, Math.abs(deg))) * smooth(0.28, 0.72, t) * 0.006
+      const flute = Math.cos(deg * RAD * (female ? 18 : 16)) * 0.0024 * fluteAtten
+      const secondary = Math.sin(deg * RAD * 9 + 0.8) * 0.0014 * fluteAtten
+      const p = hairDomePoint(hp, deg, t, baseHem(deg), 0.002 + flute + secondary - frontTuck)
       return { p, uv: uvAt(deg, t) }
     })
   })
@@ -788,34 +790,34 @@ export function sculptHair(bkt, spec) {
   }
 
   if (female) {
-    // Asymmetric soft layered bangs sweeping gently away from the slight off-center parting (+8°)
+    // Asymmetric soft layered bangs sweeping gently from close to the crown (no shower-cap step!)
     const bangs = [
-      [-52, -62, 0.14, 0.072, 0.009, 0.008, 0.017, 0.0085, -3],
-      [-37, -44, 0.12, 0.106, 0.009, 0.008, 0.018, 0.009, -4],
-      [-22, -26, 0.11, 0.114, 0.009, 0.007, 0.019, 0.009, -3],
-      [-9, -11, 0.12, 0.102, 0.009, 0.007, 0.014, 0.008, -2],
-      [3, 1, 0.11, 0.116, 0.009, 0.007, 0.017, 0.0085, 2],
-      [15, 19, 0.11, 0.108, 0.009, 0.008, 0.016, 0.0085, 3],
-      [27, 34, 0.12, 0.116, 0.009, 0.008, 0.019, 0.009, 4],
-      [41, 50, 0.14, 0.095, 0.009, 0.008, 0.018, 0.0085, 4],
+      [-52, -62, 0.06, 0.072, 0.0065, 0.007, 0.017, 0.0075, -3],
+      [-37, -44, 0.05, 0.106, 0.0065, 0.007, 0.018, 0.008, -4],
+      [-22, -26, 0.05, 0.114, 0.0065, 0.0065, 0.019, 0.008, -3],
+      [-9, -11, 0.05, 0.102, 0.0065, 0.0065, 0.015, 0.0075, -2],
+      [3, 1, 0.05, 0.116, 0.0065, 0.0065, 0.018, 0.008, 2],
+      [15, 19, 0.05, 0.108, 0.0065, 0.007, 0.017, 0.008, 3],
+      [27, 34, 0.05, 0.116, 0.0065, 0.007, 0.019, 0.008, 4],
+      [41, 50, 0.06, 0.095, 0.0065, 0.007, 0.018, 0.0075, 4],
     ]
     for (const [d0, d1, t0, h, lm, le, hw, th, sway] of bangs) {
       placeLock(d0, d1, t0, h, lm, le, hw, th, { flutes: 1, sway })
     }
     // Two delicate wispy center accents curving slightly inward
-    placeLock(-4, 0, 0.22, 0.12, 0.012, 0.009, 0.008, 0.0055, { sway: 3 })
-    placeLock(9, 6, 0.22, 0.122, 0.012, 0.009, 0.008, 0.0055, { sway: -2 })
+    placeLock(-4, 0, 0.14, 0.12, 0.009, 0.008, 0.008, 0.005, { sway: 3 })
+    placeLock(9, 6, 0.14, 0.122, 0.009, 0.008, 0.008, 0.005, { sway: -2 })
     // Graceful S-curved cheek- & jaw-framing side locks
     for (const side of [-1, 1]) {
-      placeLock(side * 56, side * 62, 0.14, -0.025, 0.01, 0.006, 0.019, 0.01, { sway: side * -4 })
-      placeLock(side * 70, side * 76, 0.16, -0.068, 0.009, 0.005, 0.021, 0.01, { sway: side * -3 })
-      placeLock(side * 86, side * 88, 0.18, -0.045, 0.008, 0.004, 0.019, 0.009)
+      placeLock(side * 56, side * 62, 0.06, -0.025, 0.0075, 0.005, 0.019, 0.0085, { sway: side * -4 })
+      placeLock(side * 70, side * 76, 0.06, -0.068, 0.007, 0.004, 0.021, 0.0085, { sway: side * -3 })
+      placeLock(side * 86, side * 88, 0.06, -0.045, 0.0065, 0.004, 0.019, 0.008)
     }
     // Flowing layered long back locks hugging the dome smoothly
     const backLocks = [-166, -142, -118, 118, 142, 166]
     for (let i = 0; i < backLocks.length; i++) {
       const deg = backLocks[i]
-      placeLock(deg, deg, 0.18, -0.32 - (i % 2) * 0.045, 0.01, 0.012, 0.024, 0.01, { steps: 8, flutes: 1 })
+      placeLock(deg, deg, 0.06, -0.32 - (i % 2) * 0.045, 0.0075, 0.01, 0.024, 0.0085, { steps: 8, flutes: 1 })
     }
     // Delicate slender ahoge curving smoothly out of the crown
     sculptVolumetricLock(
@@ -831,40 +833,39 @@ export function sculptHair(bkt, spec) {
       { steps: 6, subdivLevels: 1, ideal: skullCentre },
     )
   } else {
-    // Swept asymmetric shonen male bangs from left-of-center parting (-12°)
+    // Swept asymmetric shonen male bangs flowing seamlessly from near the crown
     const bangs = [
-      [-56, -68, 0.14, 0.088, 0.011, 0.009, 0.019, 0.0095, -5],
-      [-40, -52, 0.12, 0.112, 0.012, 0.01, 0.021, 0.01, -5],
-      [-23, -34, 0.11, 0.104, 0.011, 0.009, 0.019, 0.0095, -4],
-      [-8, -18, 0.12, 0.096, 0.012, 0.01, 0.018, 0.009, -4],
-      [6, -2, 0.12, 0.114, 0.011, 0.009, 0.02, 0.0095, -3],
-      [20, 12, 0.12, 0.122, 0.012, 0.01, 0.02, 0.0095, 2],
-      [34, 28, 0.13, 0.114, 0.011, 0.009, 0.019, 0.0095, 4],
-      [48, 56, 0.14, 0.094, 0.011, 0.009, 0.018, 0.009, 4],
+      [-56, -68, 0.06, 0.088, 0.008, 0.008, 0.019, 0.0085, -5],
+      [-40, -52, 0.05, 0.112, 0.0085, 0.009, 0.021, 0.0085, -5],
+      [-23, -34, 0.05, 0.104, 0.008, 0.008, 0.019, 0.0085, -4],
+      [-8, -18, 0.05, 0.096, 0.0085, 0.0085, 0.018, 0.008, -4],
+      [6, -2, 0.05, 0.114, 0.008, 0.008, 0.02, 0.0085, -3],
+      [20, 12, 0.05, 0.122, 0.0085, 0.0085, 0.02, 0.0085, 2],
+      [34, 28, 0.05, 0.114, 0.008, 0.008, 0.019, 0.0085, 4],
+      [48, 56, 0.06, 0.094, 0.008, 0.008, 0.018, 0.008, 4],
     ]
     for (const [d0, d1, t0, h, lm, le, hw, th, sway] of bangs) {
       placeLock(d0, d1, t0, h, lm, le, hw, th, { flutes: 1, sway })
     }
     // Sharp framing sideburns hugging temples cleanly
     for (const side of [-1, 1]) {
-      placeLock(side * 64, side * 70, 0.16, 0.062, 0.01, 0.008, 0.018, 0.0095, { sway: side * -2 })
-      placeLock(side * 80, side * 86, 0.18, 0.052, 0.009, 0.007, 0.019, 0.0095)
+      placeLock(side * 64, side * 70, 0.06, 0.062, 0.008, 0.007, 0.018, 0.0085, { sway: side * -2 })
+      placeLock(side * 80, side * 86, 0.06, 0.052, 0.0075, 0.006, 0.019, 0.0085)
     }
-    // Layered nape/back locks & subtle swept silhouette accents (NOT radial sea-anemone spikes!)
+    // Layered nape/back locks & subtle swept silhouette accents
     const backLocks = [-168, -142, -116, 116, 142, 168]
     for (let i = 0; i < backLocks.length; i++) {
       const deg = backLocks[i]
-      placeLock(deg, deg, 0.2, 0.006 + (i % 2) * 0.02, 0.01, 0.011, 0.022, 0.01, { steps: 6 })
+      placeLock(deg, deg, 0.06, 0.006 + (i % 2) * 0.02, 0.008, 0.009, 0.022, 0.0085, { steps: 6 })
     }
-    // Subtle swept upper tufts for dynamic shonen profile volume
     const accents = [
-      [-135, -125, 0.26, 0.095, 0.014, 0.016],
-      [-75, -82, 0.24, 0.108, 0.013, 0.015],
-      [78, 86, 0.24, 0.106, 0.013, 0.015],
-      [135, 126, 0.26, 0.092, 0.014, 0.016],
+      [-135, -125, 0.18, 0.095, 0.011, 0.013],
+      [-75, -82, 0.16, 0.108, 0.01, 0.012],
+      [78, 86, 0.16, 0.106, 0.01, 0.012],
+      [135, 126, 0.18, 0.092, 0.011, 0.013],
     ]
     for (const [d0, d1, t0, h, lm, le] of accents) {
-      placeLock(d0, d1, t0, h, lm, le, 0.016, 0.0085, { steps: 5 })
+      placeLock(d0, d1, t0, h, lm, le, 0.016, 0.0075, { steps: 5 })
     }
   }
 }
