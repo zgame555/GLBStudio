@@ -1603,39 +1603,33 @@ function sampleAnimFrame(id: CharacterAnimId, u: number, intensity: number): Fra
     // 0 at top -> 1 at bottom -> 0 at top; both palms stay firmly planted on floor while body lowers cleanly!
     const down = 0.5 - 0.5 * Math.cos(p)
     const depth = Math.min(1.15, s)
+    // The body pivots on the toes: shift it so toes and palms stay where they are while the shoulders travel
+    const bend = down * depth
+    const palm = (side: 1 | -1) => ({
+      ref: 'floor' as const,
+      right: 0.27 * side,
+      up: 0.024,
+      forward: -0.02 - 0.065 * bend,
+      fingerDir: [0.12 * side, -0.12, 1] as [number, number, number],
+      palmDir: [0, -1, -0.12] as [number, number, number],
+      elbowPole: [0.6 * side, -0.7, -0.35] as [number, number, number],
+      poleWeight: 1,
+    })
     return {
-      hipsY: -0.78 - 0.14 * down * depth,
-      handTargets: {
-        left: {
-          ref: 'floor',
-          right: 0.22,
-          up: 0.045,
-          forward: 0.02,
-          fingerDir: [0, 0, 1],
-          palmDir: [0, -1, 0],
-          elbowPole: [0.68, 0.35, -0.62],
-        },
-        right: {
-          ref: 'floor',
-          right: -0.22,
-          up: 0.045,
-          forward: 0.02,
-          fingerDir: [0, 0, 1],
-          palmDir: [0, -1, 0],
-          elbowPole: [-0.68, 0.35, -0.62],
-        },
-      },
+      hipsY: -0.78 - 0.14 * bend,
+      hipsZ: 0.035 * bend,
+      handTargets: { left: palm(1), right: palm(-1) },
       rotations: {
-        hips: [70 + 14 * down * depth, 0, 0],
+        hips: [73 + 10 * bend, 0, 0],
         spine: [-2, 0, 0],
         spine2: [-2, 0, 0],
         neck: [-24, 0, 0],
         head: [-30, 0, 0],
-        leftUpperArm: [-82 + 24 * down * depth, 0, 14 + 44 * down * depth],
-        leftLowerArm: [-12 - 74 * down * depth, 22 * down * depth, 0],
+        leftUpperArm: [-82 + 24 * bend, 0, 14 + 44 * bend],
+        leftLowerArm: [-12 - 74 * bend, 22 * bend, 0],
         leftHand: [-68, 0, 0],
-        rightUpperArm: [-82 + 24 * down * depth, 0, -14 - 44 * down * depth],
-        rightLowerArm: [-12 - 74 * down * depth, -22 * down * depth, 0],
+        rightUpperArm: [-82 + 24 * bend, 0, -14 - 44 * bend],
+        rightLowerArm: [-12 - 74 * bend, -22 * bend, 0],
         rightHand: [-68, 0, 0],
         leftUpperLeg: [2, 0, 4],
         leftLowerLeg: [4, 0, 0],

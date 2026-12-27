@@ -870,6 +870,56 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
     b.position.copy(aRig.home[i])
   })
   animeRigged.gltf.scene.updateMatrixWorld(true)
+  // Push-ups: flat palms and toes planted on the floor, forearms upright, elbows bending as hinges without twisting
+  {
+    const clip = generateCharacterAnimation(animeRigged, 'pushUpAnim', { initialQuaternions: aRig.initial, homePositions: aRig.home })
+    const mixer = new T.AnimationMixer(animeRigged.gltf.scene)
+    mixer.clipAction(clip).play()
+    const skin = animeRigged.sources.find((src) => src.node.name === 'Body').mesh
+    const rest = skin.geometry.getAttribute('position')
+    const boneIndex = (n) => aRig.bones.findIndex((b) => b.name === n)
+    const at = (n) => new T.Vector3().setFromMatrixPosition(aRig.bones[boneIndex(n)].matrixWorld)
+    const planted = []
+    for (let k = 0; k <= 8; k++) {
+      mixer.setTime((clip.duration * k) / 8)
+      animeRigged.gltf.scene.updateMatrixWorld(true)
+      skin.skeleton.update()
+      const tag = `${gender} push-up ${k}/8`
+      let [handY, footY] = [Infinity, Infinity]
+      const v = new T.Vector3()
+      for (let i = 0; i < rest.count; i++) {
+        const isHand = Math.abs(rest.getX(i)) > 0.27 && rest.getY(i) < (gender === 'male' ? 0.9 : 0.855)
+        if (!isHand && rest.getY(i) > 0.1) continue
+        skin.applyBoneTransform(i, v.fromBufferAttribute(rest, i))
+        if (isHand) handY = Math.min(handY, v.y)
+        else footY = Math.min(footY, v.y)
+      }
+      assert.ok(Math.abs(handY) < 0.015 && Math.abs(footY) < 0.025, `${tag} off the floor: hand ${handY.toFixed(3)}, foot ${footY.toFixed(3)}`)
+      for (const side of ['L', 'R']) {
+        const [elbow, wrist] = [at('LowerArm_' + side), at('Hand_' + side)]
+        const fingers = at('Middle2_' + side).sub(wrist).normalize()
+        assert.ok(Math.abs(fingers.y) < 0.2 && fingers.z > 0.9, `${tag} fingers must lie flat and point ahead: ${fingers.toArray()}`)
+        const tilt = T.MathUtils.radToDeg(wrist.clone().sub(elbow).angleTo(new T.Vector3(0, -1, 0)))
+        assert.ok(tilt < 45, `${tag} forearm tilts ${tilt.toFixed(0)}°`)
+        const lower = boneIndex('LowerArm_' + side)
+        const turn = aRig.initial[lower].clone().invert().multiply(aRig.bones[lower].quaternion)
+        const along = new T.Vector3(turn.x, turn.y, turn.z).dot(aRig.home[boneIndex('Hand_' + side)].clone().normalize())
+        const twist = T.MathUtils.radToDeg(2 * Math.atan(Math.abs(along / turn.w)))
+        assert.ok(twist < 60, `${tag} elbow wrung by ${twist.toFixed(0)}°`)
+      }
+      planted.push([at('Hand_L'), at('Foot_L')])
+    }
+    for (const [hand, foot] of planted) {
+      const slide = Math.max(Math.abs(hand.z - planted[0][0].z), Math.abs(foot.z - planted[0][1].z))
+      assert.ok(slide < 0.03, `${gender} push-up slides ${slide.toFixed(3)} m along the floor`)
+    }
+    mixer.stopAllAction()
+    aRig.bones.forEach((b, i) => {
+      b.quaternion.copy(aRig.initial[i])
+      b.position.copy(aRig.home[i])
+    })
+    animeRigged.gltf.scene.updateMatrixWorld(true)
+  }
   const airAnimIds = new Set(['jump', 'run', 'walk', 'warmUpJog', 'jumpingJacks', 'cheer', 'victory', 'muayThai', 'kickCombo', 'kungFu', 'idolDance', 'auditionGroove', 'angry', 'surprised'])
   const floorAnimIds = new Set(['fall', 'sleep', 'sleepSide', 'meditate', 'pushUpAnim', 'sitUpAnim'])
   for (const spec of CHARACTER_ANIMS) {

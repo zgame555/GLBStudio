@@ -41,7 +41,7 @@ export interface SingleHandTarget {
   forward?: number
   /** Blend weight in [0..1] (defaults to 1). */
   weight?: number
-  /** Optional desired finger pointing direction in ref frame [left, up, forward]. */
+  /** Optional desired finger pointing direction in ref frame [left, up, forward] ('floor': up is world up, forward is the level heading). */
   fingerDir?: [number, number, number]
   /** Optional desired outward palm normal in ref frame [left, up, forward]. */
   palmDir?: [number, number, number]
@@ -383,6 +383,41 @@ function solveTwoBoneArm(
   world.quats[hIdx].copy(newLowerW).multiply(localQuats[hIdx]).normalize()
   // Also preserve local position consistency via localPositions (no-op for pure rotations)
   void localPositions
+}
+
+/**
+ * Make the elbow a pure hinge: roll the upper arm in its socket until the crook of the elbow faces the bend, and drop
+ * any roll the forearm had. The elbow and wrist stay where they are. Nearly straight arms have no bend plane: skipped.
+ */
+function alignElbowHinge(
+  uIdx: number,
+  lIdx: number,
+  hIdx: number,
+  restFwd: T.Vector3,
+  restWorld: { quats: T.Quaternion[]; pos: T.Vector3[] },
+  bones: T.Bone[],
+  boneToIdx: Map<T.Object3D, number>,
+  localQuats: T.Quaternion[],
+  world: { quats: T.Quaternion[]; pos: T.Vector3[] },
+): void {
+  const parent = boneToIdx.get(bones[uIdx].parent!)
+  if (parent === undefined) return
+  const between = (pos: T.Vector3[], from: number, to: number) => pos[to].clone().sub(pos[from]).normalize()
+  const upper = between(world.pos, uIdx, lIdx)
+  const fore = between(world.pos, lIdx, hIdx)
+  const hinge = upper.clone().cross(fore)
+  if (hinge.length() < 0.2) return
+  hinge.normalize()
+  const restUpper = between(restWorld.pos, uIdx, lIdx)
+  const restHinge = restUpper.clone().cross(restFwd).normalize()
+  const frame = (dir: T.Vector3, axis: T.Vector3) => basisQuaternion(dir, axis, dir.clone().cross(axis))
+  const turn = frame(upper, hinge).multiply(frame(restUpper, restHinge).invert())
+
+  const restFore = between(restWorld.pos, lIdx, hIdx).applyQuaternion(turn)
+  world.quats[uIdx].copy(turn).multiply(restWorld.quats[uIdx]).normalize()
+  world.quats[lIdx].setFromUnitVectors(restFore, fore).multiply(turn).multiply(restWorld.quats[lIdx]).normalize()
+  localQuats[uIdx].copy(world.quats[parent]).invert().multiply(world.quats[uIdx]).normalize()
+  localQuats[lIdx].copy(world.quats[uIdx]).invert().multiply(world.quats[lIdx]).normalize()
 }
 
 /**
@@ -754,18 +789,23 @@ export function applyHandTargetsToLocalQuats(
     if (weight <= 1e-4) return
 
     const useHead = spec.ref === 'head'
-    const axL = useHead ? headLeft : charLeft
-    const axU = useHead ? headUp : charUp
-    const axF = useHead ? headFwd : charFwd
+    let axL = useHead ? headLeft : charLeft
+    let axU = useHead ? headUp : charUp
+    let axF = useHead ? headFwd : charFwd
     let goal: T.Vector3
     if (spec.ref === 'floor') {
       // Anchor X/Z relative to shoulder midpoint projected horizontally, and Y directly on the floor plane!
-      const horizFwd = charFwd.clone().setY(0)
+      // Face down (or up) the chest points at the floor, so the heading comes from the spine instead
+      const isLevel = Math.abs(charFwd.y) > 0.8
+      const horizFwd = (isLevel ? charUp.clone().multiplyScalar(-Math.sign(charFwd.y)) : charFwd.clone()).setY(0)
       if (horizFwd.lengthSq() < 1e-5) horizFwd.set(0, 0, 1)
       horizFwd.normalize()
       const horizLeft = new T.Vector3().crossVectors(new T.Vector3(0, 1, 0), horizFwd).normalize()
       // Match left/right polarity with charLeft
       if (horizLeft.dot(charLeft) < 0) horizLeft.negate()
+      axL = horizLeft
+      axU = new T.Vector3(0, 1, 0)
+      axF = horizFwd
       goal = new T.Vector3(shoulderMid.x, floorPlaneY, shoulderMid.z)
         .addScaledVector(horizLeft, (spec.right ?? 0) * hipHeight)
         .addScaledVector(new T.Vector3(0, 1, 0), (spec.up ?? 0.065) * hipHeight)
@@ -825,13 +865,20 @@ export function applyHandTargetsToLocalQuats(
         .addScaledVector(axF, spec.palmDir[2])
         .normalize()
       const qTargetW = alignHandWorldQuaternion(side, basis, fW, pW)
-      applyHandOrientationWithForearmTwist(uIdx, lIdx, hIdx, qTargetW, weight, initial, bones, boneToIdx, localQuats, world)
+      // A planted hand carries weight on a bent elbow, so keep the elbow a hinge and share the palm's turn with the wrist
+      const isPlanted = spec.ref === 'floor' && weight === 1
+      if (isPlanted) alignElbowHinge(uIdx, lIdx, hIdx, restFwd, restWorld, bones, boneToIdx, localQuats, world)
+      const forearmShare = isPlanted ? 0.55 : undefined
+      applyHandOrientationWithForearmTwist(uIdx, lIdx, hIdx, qTargetW, weight, initial, bones, boneToIdx, localQuats, world, forearmShare)
     }
   }
 
   solveSide('left', targets.left, uL, lL, hL)
   solveSide('right', targets.right, uR, lR, hR)
 }
+
+/** Ankle to toe tip, as a fraction of hip height. */
+const TOE_REACH = 0.175
 
 const CLAVICLE_FREE_DEG = 35
 const CLAVICLE_RATIO = 0.22
@@ -935,9 +982,21 @@ export function groundHipsToFloor(
     }
   } else if (mode === 'floor') {
     // Find lowest body contact surface relative to floorY: feet soles, knees, hands, hips, head
+    // A tilted foot stands on its toes, so measure the sole at the toe tip as well as under the ankle
+    const uL = canonToIdx.get('leftUpperLeg')
+    const uR = canonToIdx.get('rightUpperLeg')
+    const toeReach = new T.Vector3(0, 0, 0)
+    if (uL !== undefined && uR !== undefined) {
+      toeReach.subVectors(restWorld.pos[uL], restWorld.pos[uR]).cross(new T.Vector3(0, 1, 0)).setLength(TOE_REACH * hipHeight)
+    }
+    const soleClearance = (foot: number) => {
+      const turn = world.quats[foot].clone().multiply(restWorld.quats[foot].clone().invert())
+      const toe = toeReach.clone().setY(floorY - restWorld.pos[foot].y).applyQuaternion(turn)
+      return world.pos[foot].y + Math.min(toe.y, floorY - restAnkleY) - floorY
+    }
     const clearances: number[] = [
-      world.pos[fL].y - restAnkleY,
-      world.pos[fR].y - restAnkleY,
+      soleClearance(fL),
+      soleClearance(fR),
       world.pos[hipsIdx].y - (floorY + 0.115 * hipHeight),
     ]
     const kL = canonToIdx.get('leftLowerLeg')
