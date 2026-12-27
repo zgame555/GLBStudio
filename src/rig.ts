@@ -778,13 +778,29 @@ function computeHumanoidVertexMasks(
     return { arm: arm <= 1e-3 ? 0 : arm, armSet, spineSet: SPINE_SET, clavicle: clavicleOf(i), lift }
   }
   const isTunic = isAnime && /^tunic/i.test(nodeName)
+  const hipPlan = (i: number): VertexSkinPlan => {
+    const dx = worldX[i] - cx
+    const sideLeg = dx >= 0 ? LEG_L_SET : LEG_R_SET
+    // Match the smooth LEG_L/R_SET weighting of shorts/leggings directly so Body & Underwear deform in lockstep
+    const legShare = smoothstep(hipsY + shHalf * 0.12, hipsY - shHalf * 0.12, worldY[i])
+    if (legShare >= 1 - 1e-3) return sideLeg
+    if (legShare <= 1e-3) return PELVIS_C_SET
+    return { arm: legShare, armSet: sideLeg, spineSet: PELVIS_C_SET, lift: 0 }
+  }
 
   const plans = new Array<VertexSkinPlan>(nVerts)
   for (let i = 0; i < nVerts; i++) {
     const rootId = find(i)
     const k = shellKind.get(rootId) ?? null
     const isSeamlessBody = isAnime && k === null && nodeName === 'Body'
-    if (isSeamlessBody || (isTunic && (k === SPINE_SET || k === ARM_L_SET || k === ARM_R_SET))) {
+    if (isSeamlessBody) {
+      plans[i] =
+        worldY[i] <= hipsY + shHalf * 0.15 && Math.abs(worldX[i] - cx) < shHalf * 1.1
+          ? hipPlan(i)
+          : shoulderPlan(i)
+      continue
+    }
+    if (isTunic && (k === SPINE_SET || k === ARM_L_SET || k === ARM_R_SET)) {
       plans[i] = shoulderPlan(i)
       continue
     }

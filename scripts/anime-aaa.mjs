@@ -9,9 +9,10 @@
 import fs from 'node:fs'
 import { Matrix4, Euler, Vector3, Vector2, ShapeUtils, Color, IcosahedronGeometry } from 'three'
 import { clamp, encodePng, lerp, makeCanvas, smooth } from './anime-canvas.mjs'
-import { buildSkinTexture, maleRelief, projectSkin, sculptUpperBody } from './anime-body.mjs'
+import { buildSkinTexture, femaleRelief, maleRelief, projectSkin, sculptUpperBody } from './anime-body.mjs'
 import { armRelief, denseNodes, legRelief } from './anime-limbs.mjs'
-import { EXPRESSIONS, buildFaceTexture, buildHairTexture, headSpec, sculptFace, sculptHair, sculptHead } from './anime-head.mjs'
+import { EXPRESSIONS, buildFaceTexture, buildHairTexture, headSpec, sculptFace, sculptHair, sculptHead, sculptVolumetricLock } from './anime-head.mjs'
+import { emitSubdivided, gridToQuadMesh } from './anime-subdiv.mjs'
 
 const tau = Math.PI * 2
 const v = (p) => new Vector3(...p)
@@ -26,22 +27,30 @@ const hash2 = (x, y) => {
 // 2. PROCEDURAL AAA ANIME TEXTURES (Warm, rich PBR contrast — never washed out!)
 // =========================================================================
 function buildFabricTexture(hexBase, hexShade, hexTrim, withHemTrim = true) {
-  const W = 256
-  const H = 256
+  const W = 512
+  const H = 512
   const base = hexRgb(hexBase)
   const shade = hexRgb(hexShade)
   const trim = hexRgb(hexTrim)
   const c = makeCanvas(W, H, base[0], base[1], base[2])
   for (let y = 0; y < H; y++) {
     const vn = y / H
+    const rowWeave = (y & 3) === 0 ? 0.048 : 0
+    const hemFade = smooth(0.62, 1, vn) * 0.16
+    const topLight = vn < 0.08 ? (1 - vn / 0.08) * 0.06 : 0
     for (let x = 0; x < W; x++) {
-      const weave = ((x & 3) === 0 || (y & 3) === 0 ? 0.06 : 0) + (hash2(x, y) - 0.5) * 0.04
-      const pleat = Math.sin((x / W) * tau * 12) * 0.05 + smooth(0.65, 1, vn) * 0.14
-      c.blend(x, y, shade[0], shade[1], shade[2], clamp(weave + pleat, 0, 0.42))
-      if (withHemTrim && vn > 0.84 && vn < 0.94) {
-        const border = vn < 0.86 || vn > 0.92
-        const motif = Math.abs(Math.sin((x / W) * tau * 16)) > 0.68 && vn > 0.87 && vn < 0.91
-        if (border || motif) c.blend(x, y, trim[0], trim[1], trim[2], 0.9)
+      const un = x / W
+      const weave = rowWeave + ((x & 3) === 0 ? 0.048 : 0) + (((x + y) & 7) === 0 ? 0.022 : 0)
+      const pleat = Math.sin(un * tau * 14) * 0.055 + Math.cos(un * tau * 28) * 0.02 + hemFade
+      c.blend(x, y, shade[0], shade[1], shade[2], clamp(weave + pleat, 0, 0.44))
+      if (topLight > 0) c.blend(x, y, 255, 255, 255, topLight)
+      if (withHemTrim && vn > 0.82 && vn < 0.96) {
+        const outer = vn < 0.838 || vn > 0.942
+        const inner = (vn > 0.855 && vn < 0.865) || (vn > 0.915 && vn < 0.925)
+        const px = (un * 20) % 1 - 0.5
+        const py = (vn - 0.89) * 32
+        const filigree = Math.abs(Math.abs(px * 2) + Math.abs(py) - 0.65) < 0.14 || Math.hypot(px * 2, py) < 0.18
+        if (outer || inner || (vn > 0.866 && vn < 0.914 && filigree)) c.blend(x, y, trim[0], trim[1], trim[2], 0.92)
       }
     }
   }
@@ -49,43 +58,56 @@ function buildFabricTexture(hexBase, hexShade, hexTrim, withHemTrim = true) {
 }
 
 function buildLeatherTexture(hexBase, hexDark, hexStitch = 0xd9b06c) {
-  const W = 256
-  const H = 256
+  const W = 512
+  const H = 512
   const base = hexRgb(hexBase)
   const dark = hexRgb(hexDark)
   const stitch = hexRgb(hexStitch)
   const c = makeCanvas(W, H, base[0], base[1], base[2])
   for (let y = 0; y < H; y++) {
     const vn = y / H
+    const gy = Math.floor(y / 8)
+    const bandShade = smooth(0.72, 1, vn) * 0.24 + (1 - smooth(0, 0.14, vn)) * 0.14
+    const isSeamEdge = y === 22 || y === 34 || y === H - 23 || y === H - 35
+    const isStitchRow = y === 27 || y === 28 || y === H - 28 || y === H - 29
     for (let x = 0; x < W; x++) {
-      const grain = hash2(Math.floor(x / 2), Math.floor(y / 2)) * 0.18
-      const bandShade = smooth(0.75, 1, vn) * 0.22
-      c.blend(x, y, dark[0], dark[1], dark[2], clamp(grain + bandShade, 0, 0.5))
-      if ((y === 14 || y === H - 15) && x % 8 < 4) c.blend(x, y, stitch[0], stitch[1], stitch[2], 0.85)
+      const gx = Math.floor(x / 8)
+      // Clean stylized anime leather pebble (8px coherent cells -> crisp & PNG-friendly!)
+      const pebble = (hash2(gx, gy) * 0.1 + ((Math.sin(x * 0.25 + gy) * Math.cos(y * 0.25 + gx) + 1) * 0.035))
+      const sheen = Math.pow(0.5 + 0.5 * Math.sin((x / W) * tau * 3 + vn * 2), 4) * 0.08
+      c.blend(x, y, dark[0], dark[1], dark[2], clamp(pebble + bandShade, 0, 0.48))
+      c.blend(x, y, 255, 240, 224, sheen)
+      if (isSeamEdge) c.blend(x, y, dark[0], dark[1], dark[2], 0.45)
+      if (isStitchRow && x % 14 < 8) c.blend(x, y, stitch[0], stitch[1], stitch[2], 0.9)
     }
   }
   return encodePng(W, H, c.buf)
 }
 
 function buildArmorTexture(hexBase, hexTrim, hexRune) {
-  const W = 256
-  const H = 256
+  const W = 512
+  const H = 512
   const base = hexRgb(hexBase)
   const trim = hexRgb(hexTrim)
   const rune = hexRgb(hexRune)
   const c = makeCanvas(W, H, base[0], base[1], base[2])
   for (let y = 0; y < H; y++) {
     const vn = y / H
+    const brushRow = (Math.sin(y * 0.9) * 0.5 + Math.cos(y * 2.3) * 0.5) * 0.035
+    const isTrim = vn < 0.075 || vn > 0.925 || (vn > 0.095 && vn < 0.108) || (vn > 0.892 && vn < 0.905)
     for (let x = 0; x < W; x++) {
-      const brush = (hash2(x * 0.08, y * 1.4) - 0.5) * 0.1
-      const sheen = Math.pow(0.5 + 0.5 * Math.sin((x / W) * tau * 2), 3) * 0.16
-      if (brush > 0) c.blend(x, y, 255, 255, 255, brush)
-      else c.blend(x, y, 60, 72, 102, -brush)
+      const un = x / W
+      const sheen = Math.pow(0.5 + 0.5 * Math.sin(un * tau * 2 + vn * 1.1), 3.5) * 0.22
+      const streak = Math.sin(un * tau * 6 + vn * 1.5) * 0.025 + brushRow
+      if (streak > 0) c.blend(x, y, 255, 255, 255, streak)
+      else c.blend(x, y, 52, 64, 96, -streak)
       c.blend(x, y, 255, 255, 255, sheen)
-      if (vn < 0.09 || vn > 0.91) c.blend(x, y, trim[0], trim[1], trim[2], 0.88)
-      const dx = (((x / W) * 12) % 1) - 0.5
-      const dy = (vn - 0.5) * 8
-      if (Math.abs(Math.abs(dx) + Math.abs(dy) - 0.36) < 0.045) c.blend(x, y, rune[0], rune[1], rune[2], 0.72)
+      if (isTrim) c.blend(x, y, trim[0], trim[1], trim[2], 0.92)
+      const dx = (((un * 16) % 1) - 0.5) * 2
+      const dy = (vn - 0.5) * 9
+      const diamond = Math.abs(Math.abs(dx) + Math.abs(dy) - 0.72)
+      if (diamond < 0.075) c.blend(x, y, rune[0], rune[1], rune[2], 0.78)
+      if (Math.hypot(dx, dy) < 0.14) c.blend(x, y, rune[0], rune[1], rune[2], 0.55)
     }
   }
   return encodePng(W, H, c.buf)
@@ -773,17 +795,17 @@ function generateCharacter(gender) {
   const shortsLeg = (pad = 0) =>
     legNodes(0)
       .slice(0, 6)
-      .map(({ p, rx, rz }) => ({ p, rx: Math.max(rx + 0.0095, 0.067) + pad, rz: Math.max(rz + 0.0095, 0.074) + pad }))
+      .map(({ p, rx, rz }) => ({ p, rx: Math.max(rx + 0.012, 0.081) + pad, rz: Math.max(rz + 0.012, 0.088) + pad }))
 
   const shortsPelvis = (pad = 0) =>
     [
-      [0.79, 0.12, 0.05],
-      [0.828, 0.146, 0.077],
-      [0.864, 0.152, 0.092],
-      [0.915, 0.146, 0.101],
-      [0.958, 0.134, 0.1, -0.003],
-      [1.004, 0.123, 0.094, 0, 0.006],
-      [1.05, 0.12, 0.085, 0.003, 0.012],
+      [0.79, 0.124, 0.068],
+      [0.828, 0.148, 0.086],
+      [0.864, 0.154, 0.098],
+      [0.915, 0.148, 0.105],
+      [0.958, 0.136, 0.102, -0.003],
+      [1.004, 0.125, 0.096, 0, 0.006],
+      [1.05, 0.122, 0.087, 0.003, 0.012],
     ].map(([y, rx, rz, cz = -0.006, spineDip = 0]) => ({ y, rx: rx + pad, rz: rz + pad, cz, spineDip }))
 
   // Shared articulated 5-finger hand sculpt (palm facing inward -X, thumb front +Z,
@@ -856,32 +878,36 @@ function generateCharacter(gender) {
   }
 
   // =========================================================================
-  // PART 1: SCULPTED SEAMLESS ANIME BODY (Mannequin Base)
+  // PART 1: SCULPTED SEAMLESS ANIME BODY (Unified torso + neck + arms + pelvis + glutes + legs)
   // =========================================================================
   part('Body')
+  const legRings = [...legNodes(0).slice(0, 3), ...denseNodes(legNodes(0).slice(3), 0.014)]
   const upperBody = (pad) => ({
     torso: [
       ...torsoSections(pad),
       { y: D.neckY + (female ? 0.04 : 0.027), rx: female ? 0.037 : 0.047, rz: female ? 0.038 : 0.049, cz: -0.003 },
       { y: D.neckY + 0.1, rx: female ? 0.036 : 0.046, rz: female ? 0.037 : 0.046, cz: -0.002 },
     ],
-    relief: female ? null : maleRelief,
+    relief: female ? femaleRelief : maleRelief,
     // The palm covers the last wrist ring
     arm: armNodes(pad).slice(0, -1),
     armRelief: armRelief({ shoulderY: D.shY, elbowY: D.elbY, wristY: D.handY, scale: female ? 0.4 : 1 }),
-    blend: female ? 0.035 : 0.045,
+    blend: female ? 0.036 : 0.045,
+    shoulderY: D.shY,
+    smoothSteps: 4,
     cell: female ? 0.0115 : 0.012,
     reach: D.handX + 0.06,
   })
-  // Torso, neck and arms are one seamless skin; hands and legs plug into it
-  sculptUpperBody(bucket(skinMat), upperBody(0))
+  // One continuous watertight skin from neck & shoulders through pelvis, glutes and legs; hands & feet plug into it
+  sculptUpperBody(bucket(skinMat), {
+    ...upperBody(0),
+    leg: legRings,
+    legRelief: legMuscles(female ? 0.45 : 1),
+    legBlend: female ? 0.022 : 0.024,
+  })
   sides(() => {
     // Seamless Sculpted 5-Finger Hand overlapping wrist cleanly
     sculptHand(skinMat, skinMat, 0, 0, 0)
-    // Seamless Leg (starts inside pelvis, goes right down into ankle & heel!)
-    // The hip dome keeps its few rings: shorts and cuffs are fitted to exactly that shape
-    const legRings = [...legNodes(0).slice(0, 3), ...denseNodes(legNodes(0).slice(3), 0.014)]
-    smoothTube(skinMat, legRings, 28, true, true, legMuscles(female ? 0.45 : 1))
     // Seamless Anime Foot connected solidly to lower ankle (flat sole at y=0)
     const fx = D.footX
     const fs = female ? 0.92 : 1.08
@@ -933,33 +959,74 @@ function generateCharacter(gender) {
   sculptHair(bucket(hairMat), head)
   if (female) {
     const hy = D.headMinY + (D.headMaxY - D.headMinY) * 0.54
+    const tailIdeal = (p) => new Vector3(p[0], 0.15, p[2] - 0.1)
     sides(() => {
-      // Twin sculpted hair ribbons + soft flowing half-twintails swept cleanly BEHIND pauldrons
-      smoothOrb(hairRibbon, 0.112, hy + 0.042, -0.058, 0.018, 0.016, 0.014, 1)
+      // Sculpted 3D double-loop bow ribbon with knot & trailing ribbon ends swept behind pauldrons
+      smoothOrb(hairRibbon, 0.106, hy + 0.042, -0.058, 0.016, 0.014, 0.013, 2)
       panel(
         hairRibbon,
         [
-          [0.112, hy + 0.042],
-          [0.156, hy + 0.072],
-          [0.162, hy + 0.024],
-          [0.118, hy + 0.028],
+          [0.106, hy + 0.044],
+          [0.16, hy + 0.078],
+          [0.168, hy + 0.028],
+          [0.112, hy + 0.03],
         ],
         -0.062,
-        0.009,
+        0.01,
         hairRibbon,
       )
-      hairLock(
-        hairMat,
+      panel(
+        hairRibbon,
         [
-          [0.084, hy + 0.05, -0.05],
-          [0.112, hy + 0.03, -0.066],
-          [0.15, hy - 0.05, -0.115],
-          [0.172, hy - 0.195, -0.145],
-          [0.156, hy - 0.34, -0.152],
-          [0.12, hy - 0.44, -0.142],
+          [0.102, hy + 0.034],
+          [0.132, hy - 0.055],
+          [0.146, hy - 0.048],
+          [0.112, hy + 0.03],
         ],
-        0.033,
-        0.02,
+        -0.066,
+        0.006,
+        hairRibbon,
+      )
+      // 3-strand layered volumetric subdivided twintails swept cleanly behind pauldrons & cape
+      sculptVolumetricLock(
+        bucket(hairMat),
+        [
+          [0.088, hy + 0.046, -0.054],
+          [0.118, hy + 0.026, -0.074],
+          [0.156, hy - 0.06, -0.125],
+          [0.178, hy - 0.21, -0.156],
+          [0.158, hy - 0.36, -0.16],
+          [0.12, hy - 0.455, -0.146],
+        ],
+        0.034,
+        0.022,
+        { steps: 9, subdivLevels: 1, flutes: 2, uvOffset: 0.25, ideal: tailIdeal },
+      )
+      sculptVolumetricLock(
+        bucket(hairMat),
+        [
+          [0.094, hy + 0.04, -0.058],
+          [0.132, hy + 0.01, -0.082],
+          [0.184, hy - 0.085, -0.132],
+          [0.205, hy - 0.225, -0.145],
+          [0.186, hy - 0.335, -0.132],
+        ],
+        0.018,
+        0.013,
+        { steps: 7, subdivLevels: 1, flutes: 1, uvOffset: 0.55, ideal: tailIdeal },
+      )
+      sculptVolumetricLock(
+        bucket(hairMat),
+        [
+          [0.08, hy + 0.036, -0.056],
+          [0.104, hy + 0.002, -0.078],
+          [0.134, hy - 0.09, -0.13],
+          [0.148, hy - 0.24, -0.165],
+          [0.13, hy - 0.38, -0.168],
+        ],
+        0.019,
+        0.014,
+        { steps: 7, subdivLevels: 1, flutes: 1, uvOffset: 0.78, ideal: tailIdeal },
       )
     })
   }
@@ -977,30 +1044,30 @@ function generateCharacter(gender) {
     })
     // Subtle flush cleavage bow strictly inside Tunic_Shirt front clearance
     smoothOrb(undieTrim, 0, 1.158, 0.086, 0.0065, 0.0055, 0.005, 1)
-    // Snug clean briefs completely enclosing upper hips & leg-junction (32-seg concentric over Body, strictly inside Trousers!)
+    // Snug clean briefs completely enclosing upper hips, sculpted glutes & leg-junction (strictly inside Trousers!)
     sculptLathe(
       [undieTrim, undieMat, undieMat, undieMat, undieTrim],
       [
-        { y: 0.77, rx: 0.132, rz: 0.088, cz: -0.004 },
-        { y: 0.808, rx: 0.14, rz: 0.097, cz: -0.005 },
-        { y: 0.848, rx: 0.14, rz: 0.1, cz: -0.006 },
-        { y: 0.888, rx: 0.138, rz: 0.099, cz: -0.006 },
-        { y: 0.918, rx: 0.123, rz: 0.09, cz: -0.004 },
-        { y: 0.936, rx: 0.114, rz: 0.084, cz: -0.002 },
+        { y: 0.768, rx: 0.144, rz: 0.098, cz: -0.006 },
+        { y: 0.808, rx: 0.151, rz: 0.109, cz: -0.009 },
+        { y: 0.848, rx: 0.151, rz: 0.111, cz: -0.009 },
+        { y: 0.888, rx: 0.147, rz: 0.108, cz: -0.008 },
+        { y: 0.918, rx: 0.129, rz: 0.095, cz: -0.005 },
+        { y: 0.936, rx: 0.117, rz: 0.086, cz: -0.002 },
       ],
-      32,
+      40,
       { capTop: false },
     )
     sides(() => {
-      // Concentric 22-seg leg cuffs derived directly from legNodes(+0.006) up over hip dome -> ZERO skin poke on wide leg spread!
-      const fLegU = legNodes(0.006)
+      // Concentric 22-seg leg cuffs tucked smoothly inside briefs with zero hip-side poke-through!
+      const fLegU = legNodes(0.011)
       smoothTube(
         [undieMat, undieMat, undieTrim],
         [
           fLegU[0],
           fLegU[1],
           fLegU[2],
-          { p: [0.077, 0.774, -0.003], rx: 0.0655, rz: 0.068 },
+          { p: [0.077, 0.774, -0.003], rx: 0.069, rz: 0.072 },
         ],
         22,
         true,
@@ -1008,9 +1075,9 @@ function generateCharacter(gender) {
       )
     })
   } else {
-    // Black shorts, waist to just above the knee
-    sculptLathe([undieMat, undieMat, undieMat, undieMat, undieMat, undieTrim], shortsPelvis(), 32, { capTop: false })
-    sides(() => smoothTube(undieMat, shortsLeg(), 22))
+    // Black shorts, waist to just above the knee (64 segments keeps pelvis coverage continuous across midline)
+    sculptLathe([undieMat, undieMat, undieMat, undieMat, undieMat, undieTrim], shortsPelvis(), 64, { capTop: false })
+    sides(() => smoothTube(undieMat, denseNodes(shortsLeg(), 0.022), 24))
   }
 
   // =========================================================================
@@ -1025,16 +1092,43 @@ function generateCharacter(gender) {
         idx === 0 || idx === arr.length - 1 ? tunicAccent : tunicMat,
       ),
       fTunicSec,
-      30,
+      36,
       { capBottom: false, capTop: false },
     )
-    diamond(hairRibbon, 0, 1.258, 0.104, 0.02, 0.017, 0.011)
+    // Tailored collar/lapel rim with gold trim + vertical corset placket piping & metallic buttons
+    sculptLathe(
+      [goldMat, tunicAccent],
+      [
+        { y: 1.334, rx: 0.072, rz: 0.06, cz: -0.004 },
+        { y: 1.348, rx: 0.062, rz: 0.054, cz: -0.004 },
+        { y: 1.366, rx: 0.054, rz: 0.05, cz: -0.004 },
+      ],
+      28,
+      { capBottom: false, capTop: false },
+    )
+    panel(goldMat, [[-0.009, 1.29], [0.009, 1.29], [0.007, 1.015], [-0.007, 1.015]], 0.105, 0.008, bronzeMat)
+    for (const [by, bz] of [[1.23, 0.125], [1.18, 0.14], [1.13, 0.132], [1.08, 0.106], [1.03, 0.088]]) {
+      smoothOrb(goldMat, 0, by, bz, 0.0065, 0.0065, 0.0045, 1)
+    }
+    diamond(hairRibbon, 0, 1.264, 0.118, 0.021, 0.018, 0.011)
     sides(() => {
-      // Smooth rounded puff-sleeve cap flowing seamlessly out of shoulder slope (NO boxy square corners!)
+      // Smooth rounded puff-sleeve cap flowing seamlessly out of shoulder slope + gold-trimmed folded cuff
       const sArm = armNodes(0.014).slice(0, 8)
       smoothTube(
         [tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicAccent],
         sArm,
+        22,
+        true,
+        true,
+      )
+      const cuff = sArm.at(-1)
+      smoothTube(
+        [goldMat, tunicAccent],
+        [
+          { p: cuff.p, rx: cuff.rx + 0.004, rz: cuff.rz + 0.004 },
+          { p: [cuff.p[0] + 0.006, cuff.p[1] - 0.018, cuff.p[2]], rx: cuff.rx + 0.002, rz: cuff.rz + 0.002 },
+          { p: [cuff.p[0] + 0.009, cuff.p[1] - 0.026, cuff.p[2]], rx: cuff.rx + 0.004, rz: cuff.rz + 0.004 },
+        ],
         20,
         true,
         true,
@@ -1048,15 +1142,42 @@ function generateCharacter(gender) {
         idx === 0 || idx === arr.length - 1 ? tunicAccent : tunicMat,
       ),
       mTunicSec,
-      30,
+      36,
       { capBottom: false, capTop: false },
     )
+    // Tailored standing collar with gold trim + vertical front placket & metallic buttons
+    sculptLathe(
+      [goldMat, tunicAccent],
+      [
+        { y: 1.434, rx: 0.104, rz: 0.072, cz: -0.006 },
+        { y: 1.454, rx: 0.08, rz: 0.066, cz: -0.005 },
+        { y: 1.474, rx: 0.068, rz: 0.06, cz: -0.004 },
+      ],
+      28,
+      { capBottom: false, capTop: false },
+    )
+    panel(goldMat, [[-0.011, 1.43], [0.011, 1.43], [0.01, 1.04], [-0.01, 1.04]], 0.105, 0.008, bronzeMat)
+    for (const [by, bz] of [[1.38, 0.108], [1.31, 0.115], [1.24, 0.11], [1.16, 0.102], [1.09, 0.098]]) {
+      smoothOrb(goldMat, 0, by, bz, 0.007, 0.007, 0.005, 1)
+    }
     sides(() => {
-      // Smooth rounded deltoid sleeve following armNodes(+0.014) -> ZERO pointy shoulder ears!
+      // Smooth rounded deltoid sleeve following armNodes(+0.014) + gold-trimmed folded cuff
       const sArm = armNodes(0.014).slice(0, 8)
       smoothTube(
         [tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicMat, tunicAccent],
         sArm,
+        22,
+        true,
+        true,
+      )
+      const cuff = sArm.at(-1)
+      smoothTube(
+        [goldMat, tunicAccent],
+        [
+          { p: cuff.p, rx: cuff.rx + 0.004, rz: cuff.rz + 0.004 },
+          { p: [cuff.p[0] + 0.007, cuff.p[1] - 0.02, cuff.p[2]], rx: cuff.rx + 0.002, rz: cuff.rz + 0.002 },
+          { p: [cuff.p[0] + 0.01, cuff.p[1] - 0.028, cuff.p[2]], rx: cuff.rx + 0.004, rz: cuff.rz + 0.004 },
+        ],
         20,
         true,
         true,
@@ -1074,23 +1195,51 @@ function generateCharacter(gender) {
 
   part('Trousers')
   if (female) {
-    // 9 smooth vertical rings with generous A-line flare so even 96° lifted thighs stay draped inside hem!
-    sculptLathe(
-      [lowerMat, lowerMat, lowerMat, lowerMat, lowerMat, lowerMat, lowerMat, goldMat],
-      [
-        { y: 0.57, rx: 0.274, rz: 0.26, cz: -0.004, pleatAmp: 0.055, pleatFreq: 18 },
-        { y: 0.618, rx: 0.252, rz: 0.238, cz: -0.004, pleatAmp: 0.052, pleatFreq: 18 },
-        { y: 0.668, rx: 0.23, rz: 0.214, cz: -0.004, pleatAmp: 0.046, pleatFreq: 18 },
-        { y: 0.722, rx: 0.208, rz: 0.188, cz: -0.004, pleatAmp: 0.038, pleatFreq: 18 },
-        { y: 0.78, rx: 0.186, rz: 0.16, cz: -0.004, pleatAmp: 0.028, pleatFreq: 18 },
-        { y: 0.838, rx: 0.168, rz: 0.136, cz: -0.005, pleatAmp: 0.016, pleatFreq: 18 },
-        { y: 0.892, rx: 0.155, rz: 0.12, cz: -0.005, pleatAmp: 0.008, pleatFreq: 18 },
-        { y: 0.935, rx: 0.141, rz: 0.109, cz: -0.003 },
-        { y: 0.968, rx: 0.126, rz: 0.099, cz: -0.001 },
-      ],
-      36,
-      { capBottom: false, capTop: false },
+    // 56-segment crisp knife-pleated anime skirt with tailored high waistband & double gold hem stripes
+    const skirtSegs = 56
+    const skirtSecs = [
+      { y: 0.568, rx: 0.278, rz: 0.264, cz: -0.005, pleat: 0.068 },
+      { y: 0.592, rx: 0.268, rz: 0.254, cz: -0.005, pleat: 0.065 },
+      { y: 0.618, rx: 0.255, rz: 0.24, cz: -0.005, pleat: 0.06 },
+      { y: 0.668, rx: 0.232, rz: 0.216, cz: -0.005, pleat: 0.052 },
+      { y: 0.722, rx: 0.21, rz: 0.19, cz: -0.005, pleat: 0.042 },
+      { y: 0.78, rx: 0.188, rz: 0.162, cz: -0.005, pleat: 0.03 },
+      { y: 0.838, rx: 0.17, rz: 0.138, cz: -0.005, pleat: 0.016 },
+      { y: 0.892, rx: 0.156, rz: 0.122, cz: -0.005, pleat: 0.006 },
+      { y: 0.935, rx: 0.142, rz: 0.11, cz: -0.003, pleat: 0 },
+      { y: 0.968, rx: 0.128, rz: 0.1, cz: -0.001, pleat: 0 },
+    ]
+    const pleatCount = 14
+    const sawtooth = (a) => {
+      const f = ((a * pleatCount) / tau) % 1
+      const p = f < 0 ? f + 1 : f
+      return p < 0.22 ? lerp(-1, 1, p / 0.22) : lerp(1, -1, (p - 0.22) / 0.78)
+    }
+    const skirtRings = skirtSecs.map((sec) =>
+      Array.from({ length: skirtSegs }, (_, i) => {
+        const a = (i / skirtSegs) * tau
+        const mod = 1 + sec.pleat * sawtooth(a)
+        return [Math.sin(a) * sec.rx * mod, sec.y, sec.cz + Math.cos(a) * sec.rz * mod]
+      }),
     )
+    const skirtMats = [goldMat, lowerMat, goldMat, lowerMat, lowerMat, lowerMat, lowerMat, lowerMat, goldMat]
+    for (let r = 0; r < skirtRings.length - 1; r++) {
+      const mat = skirtMats[r]
+      const v0 = 1 - r / (skirtRings.length - 1)
+      const v1 = 1 - (r + 1) / (skirtRings.length - 1)
+      for (let i = 0; i < skirtSegs; i++) {
+        const j = (i + 1) % skirtSegs
+        const p00 = skirtRings[r][i], p10 = skirtRings[r][j], p11 = skirtRings[r + 1][j], p01 = skirtRings[r + 1][i]
+        const n0 = v(p00).setY(0).normalize().toArray()
+        const n1 = v(p10).setY(0).normalize().toArray()
+        const out = v(p00).add(v(p10)).setY(0)
+        outwardQuad(
+          mat, p00, p10, p11, p01, n0, n1, n1, n0,
+          [i / skirtSegs, v0], [(i + 1) / skirtSegs, v0], [(i + 1) / skirtSegs, v1], [i / skirtSegs, v1],
+          out,
+        )
+      }
+    }
     sides(() => {
       smoothTube(
         leatherDark,
@@ -1109,17 +1258,16 @@ function generateCharacter(gender) {
       ...shortsPelvis(0.006).slice(0, 6).map((sec, i) => (i < 3 ? sec : { ...sec, rx: sec.rx + 0.004, rz: sec.rz + 0.01 })),
       { y: 1.024, rx: 0.136, rz: 0.106, cz: 0.001, spineDip: 0.01 },
     ]
-    sculptLathe(lowerMat, mPelvisSec, 30)
+    sculptLathe([lowerMat, lowerMat, lowerMat, lowerMat, lowerMat, leatherDark], mPelvisSec, 32)
     sides(() => {
-      // Dense-joint trouser legs with extra knee clearance (+0.018) so 110° Crane Stance never pokes skin through!
+      // Dense-joint trouser legs with extra knee clearance (+0.022) so 110° Crane Stance never pokes skin through!
       // The hidden top stays clear of x = 0: legs that share a point there get rigged like a skirt
       const [top, ...rest] = shortsLeg(0.006)
       const hip = { ...top, p: [top.p[0] + 0.012, top.p[1], top.p[2]] }
-      // The cloth follows part of the calf, staying between the skin and the boots
       const shin = denseNodes(legNodes(0.014, 0.022).slice(6, -2), 0.02)
       const calf = legMuscles(0.4)
       const relief = (y, ...dir) => calf(y, ...dir) * (1 - smooth(D.kneeY - 0.04, D.kneeY + 0.02, y))
-      smoothTube(lowerMat, [hip, ...rest, ...shin], 20, true, true, relief)
+      smoothTube(lowerMat, [hip, ...rest, ...shin], 22, true, true, relief)
     })
   }
 
@@ -1134,10 +1282,36 @@ function generateCharacter(gender) {
         idx === 0 ? goldMat : idx === arr.length - 1 ? leatherDark : leatherMat,
       ),
       bootShaft,
+      22,
+      true,
+      true,
+    )
+    // Folded top boot cuff collar with gold trim
+    const topB = bootShaft[0]
+    smoothTube(
+      [goldMat, leatherDark],
+      [
+        { p: [topB.p[0], topB.p[1] + 0.014, topB.p[2]], rx: topB.rx + 0.006, rz: topB.rz + 0.006 },
+        { p: [topB.p[0], topB.p[1] - 0.002, topB.p[2]], rx: topB.rx + 0.009, rz: topB.rz + 0.009 },
+        { p: [topB.p[0], topB.p[1] - 0.028, topB.p[2]], rx: topB.rx + 0.005, rz: topB.rz + 0.005 },
+      ],
+      22,
+      true,
+      true,
+    )
+    // Ankle strap & metallic buckle
+    const ank = bootShaft.at(-3)
+    smoothTube(
+      leatherDark,
+      [
+        { p: [ank.p[0], ank.p[1] + 0.01, ank.p[2]], rx: ank.rx + 0.004, rz: ank.rz + 0.004 },
+        { p: [ank.p[0], ank.p[1] - 0.008, ank.p[2]], rx: ank.rx + 0.004, rz: ank.rz + 0.004 },
+      ],
       20,
       true,
       true,
     )
+    smoothOrb(goldMat, ank.p[0] + ank.rx + 0.005, ank.p[1] + 0.001, ank.p[2], 0.005, 0.01, 0.01, 1)
     smoothTube(
       leatherMat,
       [
@@ -1148,7 +1322,7 @@ function generateCharacter(gender) {
         { p: [bx + 0.002, 0.032 * bs, 0.085 * bs], rx: 0.044 * bs, rz: 0.03 * bs },
         { p: [bx + 0.002, 0.022 * bs, 0.148 * bs], rx: 0.037 * bs, rz: 0.022 * bs },
       ],
-      16,
+      18,
       true,
       true,
     )
@@ -1161,7 +1335,7 @@ function generateCharacter(gender) {
         { p: [bx, 0.011, 0.038 * bs], rx: 0.045 * bs, rz: 0.011 },
         { p: [bx + 0.002, 0.011, 0.148 * bs], rx: 0.038 * bs, rz: 0.01 },
       ],
-      14,
+      16,
       true,
       true,
     )
@@ -1174,7 +1348,19 @@ function generateCharacter(gender) {
     smoothTube(
       gloveCuff.slice(0, -1).map((_, idx) => (idx === 0 ? goldMat : leatherMat)),
       gloveCuff,
-      18,
+      20,
+      true,
+      true,
+    )
+    // Flared cuffed rim with gold trim piping
+    const gTop = gloveCuff[0]
+    smoothTube(
+      [goldMat, leatherDark],
+      [
+        { p: [gTop.p[0] - 0.005, gTop.p[1] + 0.018, gTop.p[2]], rx: gTop.rx + 0.007, rz: gTop.rz + 0.007 },
+        { p: gTop.p, rx: gTop.rx + 0.004, rz: gTop.rz + 0.004 },
+      ],
+      20,
       true,
       true,
     )
@@ -1187,6 +1373,7 @@ function generateCharacter(gender) {
     const by = female ? 0.945 : 1.008
     const brx = female ? 0.146 : 0.156
     const brz = female ? 0.116 : 0.12
+    // Primary waist belt
     sculptLathe(
       [leatherDark, leatherMat, leatherDark],
       [
@@ -1195,46 +1382,70 @@ function generateCharacter(gender) {
         { y: by + 0.02, rx: brx + 0.003, rz: brz + 0.004, cz: 0.0 },
         { y: by + 0.038, rx: brx - 0.003, rz: brz - 0.001, cz: 0.001 },
       ],
-      30,
+      34,
     )
-    panel(goldMat, [[-0.034, by + 0.03], [0.034, by + 0.03], [0.034, by - 0.03], [-0.034, by - 0.03]], brz + 0.022, 0.016, bronzeMat)
-    diamond(manaGem, 0, by, brz + 0.03, 0.015, 0.017, 0.011)
-    smoothOrb(leatherMat, brx + 0.008, by - 0.052, 0.022, 0.028, 0.042, 0.034, 2)
-    smoothOrb(goldMat, brx + 0.03, by - 0.042, 0.032, 0.009, 0.009, 0.007, 1)
+    // Crossed angled adventurer hip strap
+    const segs = 32
+    const strapRings = [-0.012, 0.012].map((dy) =>
+      Array.from({ length: segs }, (_, i) => {
+        const a = (i / segs) * tau
+        const tilt = Math.sin(a) * 0.028
+        return [Math.sin(a) * (brx + 0.016), by - 0.024 + dy + tilt, Math.cos(a) * (brz + 0.013) - 0.003]
+      }),
+    )
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % segs
+      const p00 = strapRings[0][i], p10 = strapRings[0][j], p11 = strapRings[1][j], p01 = strapRings[1][i]
+      const n0 = v(p00).setY(0).normalize().toArray()
+      const n1 = v(p10).setY(0).normalize().toArray()
+      outwardQuad(leatherDark, p00, p10, p11, p01, n0, n1, n1, n0, [i / segs, 0], [(i + 1) / segs, 0], [(i + 1) / segs, 1], [i / segs, 1], v(p00).add(v(p10)).setY(0))
+    }
+    // Bevelled framed metallic buckle + faceted mana gem
+    panel(goldMat, [[-0.038, by + 0.034], [0.038, by + 0.034], [0.038, by - 0.034], [-0.038, by - 0.034]], brz + 0.023, 0.018, bronzeMat)
+    panel(leatherDark, [[-0.026, by + 0.022], [0.026, by + 0.022], [0.026, by - 0.022], [-0.026, by - 0.022]], brz + 0.027, 0.008, bronzeMat)
+    diamond(manaGem, 0, by, brz + 0.032, 0.016, 0.018, 0.012)
+    // Sculpted leather hip pouch with folded flap & gold clasp
+    smoothOrb(leatherMat, brx + 0.012, by - 0.056, 0.024, 0.03, 0.044, 0.036, 2)
+    smoothOrb(leatherDark, brx + 0.016, by - 0.028, 0.026, 0.031, 0.018, 0.037, 2)
+    smoothOrb(goldMat, brx + 0.038, by - 0.044, 0.034, 0.009, 0.009, 0.007, 1)
   }
 
   part('Cape_Cloak')
   {
-    // Swept cleanly behind Female back hair & Male shoulders so neither hair nor collarbone clips!
+    // Swept cleanly behind Female back hair & Male shoulders, Catmull-Clark subdivided for silky folds
     const topY = female ? 1.312 : 1.412
     const botY = female ? 0.36 : 0.34
     const rows = [
-      { y: topY, w: female ? 0.145 : 0.185, z: female ? -0.115 : -0.104, wave: 0.006 },
-      { y: lerp(topY, botY, 0.14), w: female ? 0.21 : 0.245, z: female ? -0.205 : -0.165, wave: 0.014 },
-      { y: lerp(topY, botY, 0.38), w: female ? 0.275 : 0.305, z: female ? -0.272 : -0.215, wave: 0.022 },
-      { y: lerp(topY, botY, 0.68), w: female ? 0.345 : 0.375, z: female ? -0.324 : -0.268, wave: 0.032 },
-      { y: lerp(topY, botY, 0.94), w: female ? 0.415 : 0.445, z: female ? -0.365 : -0.315, wave: 0.04 },
-      { y: botY, w: female ? 0.43 : 0.46, z: female ? -0.375 : -0.325, wave: 0.042 },
+      { y: topY, w: female ? 0.145 : 0.185, z: female ? -0.118 : -0.122, wave: 0.006 },
+      { y: lerp(topY, botY, 0.14), w: female ? 0.21 : 0.245, z: female ? -0.208 : -0.175, wave: 0.015 },
+      { y: lerp(topY, botY, 0.38), w: female ? 0.275 : 0.305, z: female ? -0.275 : -0.218, wave: 0.024 },
+      { y: lerp(topY, botY, 0.68), w: female ? 0.345 : 0.375, z: female ? -0.326 : -0.27, wave: 0.034 },
+      { y: lerp(topY, botY, 0.92), w: female ? 0.41 : 0.44, z: female ? -0.362 : -0.312, wave: 0.042 },
+      { y: botY, w: female ? 0.43 : 0.46, z: female ? -0.375 : -0.325, wave: 0.044 },
     ]
     const cols = 17
-    let prev = null
-    for (let r = 0; r < rows.length; r++) {
-      const { y, w, z, wave } = rows[r]
-      const ring = Array.from({ length: cols }, (_, i) => {
+    const bodyGrid = rows.slice(0, -1).map(({ y, w, z, wave }, r) =>
+      Array.from({ length: cols }, (_, i) => {
         const u = (i / (cols - 1)) * 2 - 1
-        const curveZ = z + 0.028 * u * u + wave * Math.cos(u * Math.PI * 2.5)
-        const tailMod = r === rows.length - 1 ? (female ? 0.065 * (1 - Math.abs(u)) : 0.026 * Math.abs(u)) : 0
-        return [w * u, y + tailMod, curveZ]
-      })
-      if (prev) {
-        const mat = r === rows.length - 1 ? goldMat : capeMat
-        for (let i = 0; i < cols - 1; i++) quad(mat, prev[i], prev[i + 1], ring[i + 1], ring[i])
-      }
-      prev = ring
-    }
+        const curveZ = z + 0.03 * u * u + wave * Math.cos(u * Math.PI * 2.5)
+        return { p: [w * u, y, curveZ], uv: [i / (cols - 1), r / (rows.length - 1)] }
+      }),
+    )
+    emitSubdivided(bucket(capeMat), gridToQuadMesh(bodyGrid, { closed: false }), { levels: 1, pinBoundary: true })
+    // Gold-trimmed hem border
+    const hemGrid = [rows.at(-2), rows.at(-1)].map(({ y, w, z, wave }, r) =>
+      Array.from({ length: cols }, (_, i) => {
+        const u = (i / (cols - 1)) * 2 - 1
+        const curveZ = z + 0.03 * u * u + wave * Math.cos(u * Math.PI * 2.5)
+        const tailMod = r === 1 ? (female ? 0.065 * (1 - Math.abs(u)) : 0.026 * Math.abs(u)) : 0
+        return { p: [w * u, y + tailMod, curveZ], uv: [i / (cols - 1), r] }
+      }),
+    )
+    emitSubdivided(bucket(goldMat), gridToQuadMesh(hemGrid, { closed: false }), { levels: 1, pinBoundary: true })
     sides(() => {
-      smoothOrb(goldMat, female ? 0.085 : 0.108, topY - 0.008, female ? 0.072 : 0.078, 0.018, 0.016, 0.012, 1)
-      diamond(manaGem, female ? 0.085 : 0.108, topY - 0.008, female ? 0.084 : 0.09, 0.009, 0.011, 0.007)
+      smoothOrb(goldMat, female ? 0.085 : 0.108, topY - 0.008, female ? 0.072 : 0.078, 0.02, 0.017, 0.013, 2)
+      smoothOrb(bronzeMat, female ? 0.085 : 0.108, topY - 0.008, female ? 0.075 : 0.081, 0.014, 0.012, 0.01, 1)
+      diamond(manaGem, female ? 0.085 : 0.108, topY - 0.008, female ? 0.086 : 0.092, 0.009, 0.011, 0.007)
     })
   }
 
@@ -1250,11 +1461,13 @@ function generateCharacter(gender) {
         idx === 0 || idx === arr.length - 1 ? goldMat : armorMat,
       ),
       fArmorSec,
-      30,
+      36,
       { capBottom: false, capTop: false },
     )
-    panel(goldMat, [[0, 1.275], [-0.068, 1.22], [-0.042, 1.09], [0, 1.035], [0.042, 1.09], [0.068, 1.22]], 0.168, 0.062, bronzeMat, [0, 1.17, 0.186])
-    diamond(manaGem, 0, 1.175, 0.185, 0.024, 0.034, 0.016)
+    // Raised bevelled center crest + gold filigree trim piping
+    panel(goldMat, [[0, 1.275], [-0.072, 1.22], [-0.044, 1.09], [0, 1.032], [0.044, 1.09], [0.072, 1.22]], 0.168, 0.062, bronzeMat, [0, 1.17, 0.19])
+    panel(armorMat, [[0, 1.258], [-0.056, 1.21], [-0.032, 1.1], [0, 1.052], [0.032, 1.1], [0.056, 1.21]], 0.172, 0.022, goldMat, [0, 1.172, 0.195])
+    diamond(manaGem, 0, 1.175, 0.191, 0.024, 0.034, 0.016)
   } else {
     // Derived strictly from torsoSections(+0.028) -> +13mm outside Tunic_Shirt(+0.015), ZERO Z-fighting!
     const mArmorSec = torsoSections(0.028).slice(6, 13)
@@ -1263,38 +1476,43 @@ function generateCharacter(gender) {
         idx === 0 || idx === arr.length - 1 ? goldMat : armorMat,
       ),
       mArmorSec,
-      30,
+      36,
       { capBottom: false, capTop: false },
     )
-    panel(goldMat, [[0, 1.38], [-0.092, 1.315], [-0.058, 1.165], [0, 1.115], [0.058, 1.165], [0.092, 1.315]], 0.168, 0.055, bronzeMat, [0, 1.27, 0.19])
-    diamond(manaGem, 0, 1.275, 0.188, 0.028, 0.038, 0.018)
+    // Raised bevelled sternum plate + layered gold trim ridge
+    panel(goldMat, [[0, 1.384], [-0.095, 1.318], [-0.06, 1.164], [0, 1.112], [0.06, 1.164], [0.095, 1.318]], 0.168, 0.055, bronzeMat, [0, 1.27, 0.194])
+    panel(armorMat, [[0, 1.362], [-0.076, 1.304], [-0.046, 1.178], [0, 1.132], [0.046, 1.178], [0.076, 1.304]], 0.172, 0.022, goldMat, [0, 1.272, 0.199])
+    diamond(manaGem, 0, 1.275, 0.194, 0.028, 0.038, 0.018)
   }
 
   part('Pauldrons')
   sides(() => {
-    // Sleek layered outer-deltoid dome seated cleanly outboard of shoulder (no sharp inward neck-stab wing!)
+    // Sleek 4-lame layered outer-deltoid dome seated cleanly outboard of shoulder (55/45 split preserved)
     const ps = female ? 0.86 : 1.08
     place([D.shX + 0.03, D.shY - 0.002, -0.008], [0, 0, -0.46], () => {
-      smoothOrb(armorMat, 0.022 * ps, 0.006 * ps, 0, 0.074 * ps, 0.05 * ps, 0.074 * ps, 2)
-      smoothOrb(goldMat, 0.042 * ps, -0.016 * ps, 0, 0.062 * ps, 0.034 * ps, 0.068 * ps, 2)
-      smoothOrb(bronzeMat, 0.056 * ps, -0.034 * ps, 0, 0.05 * ps, 0.024 * ps, 0.058 * ps, 1)
-      diamond(manaGem, 0.03 * ps, 0.032 * ps, 0.052 * ps, 0.013 * ps, 0.016 * ps, 0.01 * ps)
+      smoothOrb(armorMat, 0.02 * ps, 0.008 * ps, 0, 0.076 * ps, 0.052 * ps, 0.076 * ps, 2)
+      smoothOrb(goldMat, 0.032 * ps, -0.004 * ps, 0, 0.07 * ps, 0.04 * ps, 0.074 * ps, 2)
+      smoothOrb(armorMat, 0.045 * ps, -0.02 * ps, 0, 0.061 * ps, 0.031 * ps, 0.067 * ps, 2)
+      smoothOrb(bronzeMat, 0.058 * ps, -0.036 * ps, 0, 0.05 * ps, 0.024 * ps, 0.058 * ps, 1)
+      diamond(manaGem, 0.03 * ps, 0.034 * ps, 0.054 * ps, 0.013 * ps, 0.016 * ps, 0.01 * ps)
     })
   })
 
   part('Gauntlets')
   sides(() => {
-    // Follow exact armNodes forearm centerline at pad=+0.019 (+10mm outside Gloves!)
+    // Follow exact armNodes forearm centerline at pad=+0.019 (+10mm outside Gloves!) + raised ridge trim
     const gNodes = armNodes(0.019).slice(9, 14)
     smoothTube(
       gNodes.slice(0, -1).map((_, idx, arr) =>
         idx === 0 || idx === arr.length - 1 ? goldMat : armorMat,
       ),
       gNodes,
-      18,
+      20,
       true,
       true,
     )
+    const gMid = gNodes[2]
+    smoothOrb(goldMat, gMid.p[0] + gMid.rx + 0.003, gMid.p[1], gMid.p[2], 0.007, 0.024, 0.011, 1)
   })
 
   part('Greaves')
@@ -1302,20 +1520,23 @@ function generateCharacter(gender) {
     const kx = D.kneeX
     const ky = D.kneeY
     const gs = female ? 0.9 : 1.12
-    // Follow exact legNodes shin centerline at pad=+0.036 (+13mm outside Boots!), ending cleanly above
-    // the ankle flex zone (y=0.16/0.145) so pointing toes downward NEVER pokes Boots through Greaves!
+    // Follow exact legNodes shin centerline at pad=+0.036 (+13mm outside Boots!), ending above ankle flex zone
     const grNodes = legNodes(0.036).slice(8, 14)
     smoothTube(
       grNodes.slice(0, -1).map((_, idx, arr) =>
         idx === 0 || idx === arr.length - 1 ? goldMat : armorMat,
       ),
       grNodes,
-      20,
+      22,
       true,
       true,
     )
-    diamond(goldMat, kx, ky - 0.006, 0.092 * gs, 0.034 * gs, 0.044 * gs, 0.02 * gs, bronzeMat)
-    diamond(manaGem, kx, ky - 0.006, 0.11 * gs, 0.013 * gs, 0.018 * gs, 0.008 * gs)
+    // Raised bevelled shin ridge + layered knee cop
+    const gMid = grNodes[2]
+    smoothOrb(goldMat, kx, gMid.p[1], gMid.p[2] + gMid.rz + 0.002, 0.01, 0.072 * gs, 0.01, 1)
+    diamond(goldMat, kx, ky - 0.004, 0.092 * gs, 0.036 * gs, 0.046 * gs, 0.022 * gs, bronzeMat)
+    diamond(armorMat, kx, ky - 0.004, 0.098 * gs, 0.024 * gs, 0.032 * gs, 0.014 * gs, goldMat)
+    diamond(manaGem, kx, ky - 0.004, 0.112 * gs, 0.013 * gs, 0.018 * gs, 0.008 * gs)
   })
 
   // =========================================================================

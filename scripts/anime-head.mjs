@@ -1,8 +1,10 @@
-// Anime head for scripts/anime-aaa.mjs: sculpted skull and profile, painted eyes, morphing
-// eyelids/brows/mouth, and a hair shell cut into pointed locks.
+// Anime head for scripts/anime-aaa.mjs: Catmull-Clark subdivided skull and profile, rich painted
+// anime eyes with dual catchlights, morphing 3D eyelids/lashes/brows/mouth, and volumetric layered
+// 3D hair locks with strand grooves.
 // Lengths are metres. Face features are placed by (x, up), where `up` is the height above the chin.
 import { Vector3 } from 'three'
 import { clamp, encodePng, lerp, makeCanvas, smooth } from './anime-canvas.mjs'
+import { emitSubdivided, gridToQuadMesh } from './anime-subdiv.mjs'
 
 const RAD = Math.PI / 180
 const FACE_PX = 1024
@@ -16,11 +18,11 @@ export function headSpec(female, chinY, crownY) {
     chinY,
     height: crownY - chinY,
     scale: (crownY - chinY) / 0.235,
-    width: female ? 1.05 : 1.12,
+    width: female ? 1.06 : 1.12,
     eye: female
-      ? { x: 0.041, up: 0.0985, rx: 0.0222, ry: 0.0155, inner: 0.16, outer: -0.3, iris: 0.6 }
-      : { x: 0.0445, up: 0.1115, rx: 0.0238, ry: 0.0118, inner: 0.2, outer: -0.42, iris: 0.53 },
-    mouth: female ? { up: 0.0355, half: 0.0125 } : { up: 0.0395, half: 0.0165 },
+      ? { x: 0.041, up: 0.0985, rx: 0.0226, ry: 0.0158, inner: 0.16, outer: -0.3, iris: 0.61 }
+      : { x: 0.0445, up: 0.1115, rx: 0.0238, ry: 0.012, inner: 0.2, outer: -0.42, iris: 0.54 },
+    mouth: female ? { up: 0.0355, half: 0.0128 } : { up: 0.0395, half: 0.0165 },
     noseUp: female ? 0.061 : 0.067,
   }
 }
@@ -51,40 +53,71 @@ const SCLERA_RY = 1.3
 
 const PALETTE = {
   male: {
-    iris: [[44, 42, 104], [46, 84, 190], [66, 156, 228], [126, 230, 238]],
-    lash: [18, 20, 34],
-    brow: [30, 40, 66],
+    iris: [[28, 30, 86], [38, 78, 188], [64, 164, 232], [156, 240, 248]],
+    lash: [16, 18, 32],
+    brow: [28, 38, 64],
     crease: [176, 122, 100],
     mouthLine: [126, 72, 62],
   },
   female: {
-    iris: [[66, 40, 132], [120, 74, 208], [184, 126, 240], [250, 196, 244]],
-    lash: [34, 22, 52],
-    brow: [104, 80, 156],
-    crease: [196, 136, 128],
-    mouthLine: [150, 72, 78],
+    iris: [[52, 28, 118], [112, 66, 204], [184, 122, 242], [254, 208, 250]],
+    lash: [32, 20, 48],
+    brow: [98, 74, 148],
+    crease: [196, 134, 126],
+    mouthLine: [152, 70, 78],
   },
 }
 
-function paintIris(c, cx, cy, r, ry, colors, lash) {
+function paintIris(c, cx, cy, r, ry, colors, lash, side) {
   for (let y = Math.floor(cy - ry - 1); y <= cy + ry + 1; y++) {
     for (let x = Math.floor(cx - r - 1); x <= cx + r + 1; x++) {
       const dx = (x - cx) / r
       const dy = (y - cy) / ry
       const d = Math.hypot(dx, dy)
       if (d > 1) continue
-      // Banded top-to-bottom gradient with a scalloped edge under the dark upper band
-      const t = clamp((dy + 1) / 2 + Math.abs(Math.sin(dx * 5)) * 0.05, 0, 1) * 3
+      // Banded top-to-bottom anime gradient with delicate radial iris striations
+      const angle = Math.atan2(dy, dx)
+      const striation = Math.sin(angle * 22) * 0.03 + Math.sin(angle * 37 + 1.1) * 0.018
+      const t = clamp((dy + 1) / 2 + Math.abs(Math.sin(dx * 5)) * 0.045 + striation, 0, 1) * 3
       const k = Math.min(2, Math.floor(t))
-      const f = smooth(0.25, 0.75, t - k)
+      const f = smooth(0.22, 0.78, t - k)
       const rgb = [0, 1, 2].map((ch) => lerp(colors[k][ch], colors[k + 1][ch], f))
-      const ring = smooth(0.84, 0.93, d)
-      c.blend(x, y, ...rgb.map((value, ch) => lerp(value, lash[ch], ring)), 1 - smooth(0.96, 1, d))
-      const pupil = Math.hypot(dx / 0.36, (dy + 0.08) / 0.4)
-      c.blend(x, y, colors[0][0] * 0.45, colors[0][1] * 0.45, colors[0][2] * 0.75, 1 - smooth(0.75, 1, pupil))
-      // Four-point sparkle
-      const star = Math.sqrt(Math.abs(dx)) + Math.sqrt(Math.abs(dy + 0.08))
-      c.blend(x, y, 255, 255, 255, 1 - smooth(0.42, 0.56, star))
+
+      // Luminous lower crescent glow
+      const crescent = Math.exp(-(((dy - 0.56) / 0.24) ** 2)) * (1 - smooth(0.55, 0.92, Math.abs(dx)))
+      rgb[0] = lerp(rgb[0], colors[3][0], crescent * 0.55)
+      rgb[1] = lerp(rgb[1], colors[3][1], crescent * 0.55)
+      rgb[2] = lerp(rgb[2], colors[3][2], crescent * 0.55)
+
+      // Crisp dark limbal ring around iris edge
+      const ring = smooth(0.81, 0.93, d)
+      // Curved upper-lid shadow darkening top 35% of iris
+      const topShadow = (1 - smooth(-0.78, -0.18, dy)) * 0.42
+      const shaded = rgb.map((value, ch) => lerp(lerp(value, colors[0][ch] * 0.55, topShadow), lash[ch], ring))
+      c.blend(x, y, ...shaded, 1 - smooth(0.955, 1, d))
+
+      // Deep elliptical pupil with soft inner halo
+      const pupil = Math.hypot(dx / 0.34, (dy + 0.08) / 0.42)
+      c.blend(x, y, colors[0][0] * 0.32, colors[0][1] * 0.32, colors[0][2] * 0.56, 1 - smooth(0.68, 1, pupil))
+
+      // Subtle dark inner ring hugging upper pupil
+      const innerArc = Math.exp(-(((d - 0.58) / 0.06) ** 2)) * smooth(0.0, 0.35, -dy)
+      c.blend(x, y, colors[0][0] * 0.7, colors[0][1] * 0.7, colors[0][2], innerArc * 0.28)
+
+      // Primary large tilted upper-outer specular catchlight
+      const hx1 = dx + side * 0.28
+      const hy1 = dy + 0.32
+      const r1x = (hx1 * 0.92 + hy1 * 0.38) / 0.27
+      const r1y = (-hx1 * 0.38 + hy1 * 0.92) / 0.31
+      c.blend(x, y, 255, 255, 255, (1 - smooth(0.76, 1.02, Math.hypot(r1x, r1y))) * 0.96)
+
+      // Secondary small lower-inner sparkle dot
+      const d2 = Math.hypot((dx - side * 0.32) / 0.13, (dy - 0.34) / 0.13)
+      c.blend(x, y, 255, 255, 255, (1 - smooth(0.68, 1.0, d2)) * 0.9)
+
+      // Tiny crisp star glint
+      const star = Math.sqrt(Math.abs(dx - side * 0.1)) + Math.sqrt(Math.abs(dy + 0.45))
+      c.blend(x, y, 255, 255, 255, (1 - smooth(0.32, 0.46, star)) * 0.65)
     }
   }
 }
@@ -97,45 +130,54 @@ export function buildFaceTexture(spec) {
   const m = PX_PER_M
 
   for (const side of [-1, 1]) {
-    const [bx, by] = facePx(side * (eye.x + 0.004), noseUp + 0.004)
-    c.fillEllipse(bx, by, 0.015 * m, 0.0075 * m, 246, 150, 146, female ? 0.34 : 0.1, 0.95)
+    // Warmer airbrushed cheek blush
+    const [bx, by] = facePx(side * (eye.x + 0.005), noseUp + 0.005)
+    c.fillEllipse(bx, by, 0.0175 * m, 0.0085 * m, 248, 146, 144, female ? 0.36 : 0.12, 0.96)
+    c.fillEllipse(bx, by, 0.0105 * m, 0.005 * m, 250, 128, 134, female ? 0.18 : 0.05, 0.94)
     if (female) {
       for (const d of [-14, 0, 14]) {
-        c.strokeQuadBezier([bx + d - 5, by + 9], [bx + d, by], [bx + d + 5, by - 9], 2.2, 232, 110, 122, 0.4)
+        c.strokeQuadBezier([bx + d - 5, by + 8], [bx + d, by], [bx + d + 5, by - 8], 1.8, 232, 108, 122, 0.34)
       }
     }
     const [ex, ey] = facePx(side * eye.x, eye.up)
     const rx = eye.rx * m
     const ry = eye.ry * m
     // Painted taller than the neutral opening: the sculpted lids reveal it when surprised
-    c.fillEllipse(ex, ey, rx * SCLERA_RX, ry * SCLERA_RY, 250, 251, 255, 1, 0.03)
-    // Lid shadow across the top of the white, clipped to the white itself
-    for (let y = Math.floor(ey - ry * SCLERA_RY); y < ey; y++) {
-      for (let x = Math.floor(ex - rx); x <= ex + rx; x++) {
-        if (Math.hypot((x - ex) / (rx * SCLERA_RX), (y - ey) / (ry * SCLERA_RY)) > 0.97) continue
-        c.blend(x, y, 186, 192, 220, 0.75 * (1 - smooth(-0.6, -0.3, (y - ey) / ry)))
+    c.fillEllipse(ex, ey, rx * SCLERA_RX, ry * SCLERA_RY, 251, 251, 255, 1, 0.03)
+    // Curved upper-lid cast shadow across the top of the sclera
+    for (let y = Math.floor(ey - ry * SCLERA_RY); y < ey + ry * 0.2; y++) {
+      for (let x = Math.floor(ex - rx * SCLERA_RX); x <= ex + rx * SCLERA_RX; x++) {
+        const nx = (x - ex) / (rx * SCLERA_RX)
+        const ny = (y - ey) / (ry * SCLERA_RY)
+        if (Math.hypot(nx, ny) > 0.97) continue
+        const curveY = (y - ey) / ry + 0.18 * nx * nx
+        c.blend(x, y, 178, 184, 218, 0.78 * (1 - smooth(-0.62, -0.22, curveY)))
       }
     }
-    const irisX = ex - side * rx * 0.1
-    paintIris(c, irisX, ey - ry * 0.02, rx * eye.iris, ry * (female ? 1.02 : 1.08), pal.iris, pal.lash)
+    const irisX = ex - side * rx * 0.09
+    paintIris(c, irisX, ey - ry * 0.02, rx * eye.iris, ry * (female ? 1.04 : 1.1), pal.iris, pal.lash, side)
   }
 
-  // A tiny nose accent; the profile itself is sculpted
-  const [nx, ny] = facePx(0.0012, noseUp)
-  c.strokeQuadBezier([nx, ny - 9], [nx + 2, ny], [nx, ny + 6], 1.8, ...shade, 0.8)
+  // Subtle nose bridge highlight + tiny anime tip shadow
+  const [nx, ny] = facePx(0.0, noseUp)
+  c.fillEllipse(nx, ny - 10, 2.8, 14, 255, 240, 230, female ? 0.36 : 0.22, 0.95)
+  c.strokeQuadBezier([nx + 4, ny - 8], [nx + 6, ny], [nx + 3, ny + 6], 1.7, ...shade, 0.72)
+
+  // Soft lower-lip tint & tiny chin glow
+  const [mx, my] = facePx(0, mouth.up - 0.004)
+  c.fillEllipse(mx, my, 0.0075 * m, 0.0024 * m, 242, 140, 144, female ? 0.48 : 0.14, 0.85)
   if (female) {
-    const [mx, my] = facePx(0, mouth.up - 0.0035)
-    c.fillEllipse(mx, my, 0.007 * m, 0.0022 * m, 240, 146, 146, 0.45, 0.8)
+    c.fillEllipse(mx, my + 2, 0.0036 * m, 0.0012 * m, 255, 224, 224, 0.32, 0.85)
   }
 
   const swatches = {
     lash: () => pal.lash,
-    brow: (v) => (v < 0.22 || v > 0.86 ? pal.lash : pal.brow),
+    brow: (v) => (v < 0.2 || v > 0.86 ? pal.lash : pal.brow),
     crease: () => pal.crease,
     // lip line -> cavity -> tongue -> lip line
-    mouth: (v) => (v < 0.2 || v > 0.8 ? pal.mouthLine : v < 0.55 ? [124, 48, 50] : [206, 104, 100]),
+    mouth: (v) => (v < 0.18 || v > 0.82 ? pal.mouthLine : v < 0.55 ? [120, 44, 48] : [212, 106, 104]),
     shade: () => shade,
-    ear: () => base.map((value, i) => lerp(value, shade[i], 0.55)),
+    ear: () => base.map((value, i) => lerp(value, shade[i], 0.58)),
   }
   SWATCHES.forEach((name, i) => {
     for (let y = 0; y < SWATCH_H; y++) {
@@ -173,51 +215,22 @@ function emitGrid(bkt, grid, { closed = false, onVertex = null } = {}) {
   }
 }
 
-/** Smooth normals of a point grid, pulled towards `ideal(p)` by `soften` for clean toon shading. */
-function gridNormals(points, closed, ideal, soften) {
-  const R = points.length
-  const C = points[0].length
-  const at = (r, i) => new Vector3(...points[r][closed ? (i + C) % C : clamp(i, 0, C - 1)])
-  return points.map((row, r) =>
-    row.map((p, i) => {
-      const du = at(r, i + 1).sub(at(r, i - 1))
-      const dv = at(Math.min(R - 1, r + 1), i).sub(at(Math.max(0, r - 1), i))
-      const goal = ideal(p).normalize()
-      const n = du.cross(dv)
-      if (n.lengthSq() < 1e-16) return goal.toArray()
-      n.normalize()
-      if (n.dot(goal) < 0) n.negate()
-      return n.lerp(goal, soften).normalize().toArray()
-    }),
-  )
-}
-
-/** Piecewise-linear lookup in [[key, value], ...] sorted by key. */
-function lookup(table, key) {
-  const i = table.findIndex(([k]) => k >= key)
-  if (i < 0) return table.at(-1)[1]
-  if (i === 0) return table[0][1]
-  const [k0, v0] = table[i - 1]
-  const [k1, v1] = table[i]
-  return lerp(v0, v1, (key - k0) / (k1 - k0))
-}
-
 // =========================================================================
-// SKULL
+// SKULL (Catmull-Clark subdivided + sculpted anime side profile)
 // =========================================================================
 // up, half width, front z, back z, z of the widest point
-const SKULL = [
-  [0.0, 0.007, 0.081, 0.056, 0.07],
-  [0.004, 0.0155, 0.0868, 0.04, 0.062],
-  [0.011, 0.0245, 0.0893, 0.02, 0.05],
-  [0.02, 0.0345, 0.0885, 0.0, 0.036],
-  [0.029, 0.0425, 0.0885, -0.02, 0.022],
-  [0.0385, 0.0492, 0.0905, -0.036, 0.011],
-  [0.047, 0.053, 0.0912, -0.048, 0.004],
-  [0.0555, 0.0572, 0.0903, -0.06, 0.0],
-  [0.061, 0.0601, 0.09, -0.066, -0.002],
-  [0.0665, 0.0617, 0.0902, -0.072, -0.003],
-  [0.074, 0.0635, 0.0906, -0.078, -0.004],
+const SKULL_BASE = [
+  [0.0, 0.0055, 0.0815, 0.056, 0.07],
+  [0.004, 0.014, 0.0872, 0.04, 0.062],
+  [0.011, 0.023, 0.0894, 0.02, 0.05],
+  [0.02, 0.0332, 0.0884, 0.0, 0.036],
+  [0.029, 0.0415, 0.0884, -0.02, 0.022],
+  [0.0385, 0.0485, 0.0906, -0.036, 0.011],
+  [0.047, 0.0528, 0.0912, -0.048, 0.004],
+  [0.0555, 0.057, 0.0903, -0.06, 0.0],
+  [0.061, 0.06, 0.09, -0.066, -0.002],
+  [0.0665, 0.0616, 0.0902, -0.072, -0.003],
+  [0.074, 0.0634, 0.0906, -0.078, -0.004],
   [0.084, 0.0655, 0.091, -0.084, -0.005],
   [0.096, 0.0675, 0.0914, -0.088, -0.005],
   [0.108, 0.069, 0.0916, -0.09, -0.005],
@@ -231,72 +244,107 @@ const SKULL = [
   [0.232, 0.02, 0.027, -0.03, -0.005],
   [0.235, 0.002, 0.0, -0.006, -0.004],
 ]
-const HALF_COLUMNS = [0, 2.5, 5.5, 10, 16, 23, 31, 40, 50, 61, 74, 90, 108, 126, 144, 162]
+const HALF_COLUMNS = [0, 3.5, 8, 14, 21, 29, 39, 50, 62, 76, 92, 110, 128, 146, 163]
 const COLUMNS = [...HALF_COLUMNS, 180, ...HALF_COLUMNS.slice(1).reverse().map((a) => -a)]
 
-/** Nose relief: long soft bridge, small upturned tip, quick return to the lip. */
-function noseRelief(x, up, tipUp) {
-  const rise = up >= tipUp ? 1 - smooth(tipUp, tipUp + 0.044, up) : smooth(tipUp - 0.0085, tipUp, up)
-  const width = up >= tipUp ? lerp(0.0062, 0.0045, clamp((up - tipUp) / 0.03, 0, 1)) : 0.0062
-  return 0.0135 * rise * Math.exp(-((x / width) ** 2))
+/** Sculpted anime side-profile relief: nose bridge/tip, philtrum hollow, lip mounds & mentolabial dip. */
+function faceProfileRelief(x, up, spec) {
+  const { noseUp, mouth, female } = spec
+  const rise = up >= noseUp ? 1 - smooth(noseUp, noseUp + 0.044, up) : smooth(noseUp - 0.0085, noseUp, up)
+  const width = up >= noseUp ? lerp(0.006, 0.0044, clamp((up - noseUp) / 0.03, 0, 1)) : 0.006
+  const nose = 0.0138 * rise * Math.exp(-((x / width) ** 2)) * (female ? 0.84 : 1.0)
+
+  // Gentle philtrum dip between nose base and upper lip
+  const philtrum = -0.0014 * Math.exp(-((x / 0.006) ** 2)) * Math.exp(-(((up - (mouth.up + 0.011)) / 0.0065) ** 2))
+  // Soft upper & lower lip mound
+  const upperLip = 0.0019 * Math.exp(-((x / 0.012) ** 2)) * Math.exp(-(((up - (mouth.up + 0.0038)) / 0.0042) ** 2))
+  const lowerLip = 0.0021 * Math.exp(-((x / 0.0105) ** 2)) * Math.exp(-(((up - (mouth.up - 0.0048)) / 0.0048) ** 2))
+  // Soft mentolabial dip above chin point
+  const chinDip = -0.002 * Math.exp(-((x / 0.013) ** 2)) * Math.exp(-(((up - (mouth.up - 0.014)) / 0.0052) ** 2))
+  // Subtle forehead/brow contour
+  const browBone = 0.0015 * Math.exp(-(((Math.abs(x) - spec.eye.x * 0.9) / 0.024) ** 2)) * Math.exp(-(((up - (spec.eye.up + 0.026)) / 0.01) ** 2))
+  return nose + philtrum + upperLip + lowerLip + chinDip + browBone
 }
 
-/** Thin C-shaped ear with a shaded inner bowl. */
+/** Subdivided C-shaped ear with sculpted helix rim, antihelix, and shaded inner concha bowl. */
 function sculptEar(bkt, side, { chinY, scale, width }) {
   const at = (a, r, out) => {
-    const up = 0.096 * scale + Math.sin(a) * r * (Math.sin(a) > 0 ? 0.027 : 0.023)
-    const back = Math.cos(a) * r * 0.0135 * (1 + 0.25 * Math.sin(a))
-    return [side * (0.059 * width + out + back * 0.25), chinY + up, -0.004 - back * 0.9 - Math.sin(a) * r * 0.003]
+    const up = 0.096 * scale + Math.sin(a) * r * (Math.sin(a) > 0 ? 0.0275 : 0.0225)
+    const back = Math.cos(a) * r * 0.014 * (1 + 0.25 * Math.sin(a))
+    return [side * (0.0615 * width + out + back * 0.25), chinY + up, -0.004 - back * 0.9 - Math.sin(a) * r * 0.003]
   }
-  // radius, distance off the skull, inner bowl
-  const rings = [[0.8, -0.006, false], [1, 0.002, false], [1, 0.0055, false], [0.84, 0.0068, false], [0.58, 0.0045, true], [0.02, 0.003, true]]
-  const steps = 14
-  emitGrid(
-    bkt,
-    rings.map(([r, out, inner], k) =>
-      Array.from({ length: steps }, (_, i) => {
-        const a = (i / steps) * Math.PI * 2
-        const n = new Vector3(side * [0, 0.3, 1, 1.5, 1, 1][k], Math.sin(a), -Math.cos(a)).normalize().toArray()
-        return { p: at(a, r, out), n, uv: inner ? swatchUv('ear') : [0.01, 0.6] }
-      }),
-    ),
-    { closed: true },
+  const rings = [
+    [0.8, -0.006, false],
+    [1.0, 0.0022, false],
+    [1.02, 0.006, false],
+    [0.88, 0.0074, false],
+    [0.72, 0.0056, true],
+    [0.48, 0.0034, true],
+    [0.12, 0.0028, true],
+  ]
+  const steps = 12
+  const grid = rings.map(([r, out, inner]) =>
+    Array.from({ length: steps }, (_, i) => {
+      const a = (i / steps) * Math.PI * 2
+      return { p: at(a, r, out), uv: inner ? swatchUv('ear') : [0.5, 0.92] }
+    }),
   )
+  const earMesh = gridToQuadMesh(grid, { closed: true })
+  const centre = new Vector3(side * 0.0615 * width, chinY + 0.096 * scale, -0.004)
+  emitSubdivided(bkt, earMesh, {
+    levels: 1,
+    ideal: (p) => new Vector3(side * 0.85, (p[1] - centre.y) * 0.4, (p[2] - centre.z) * 0.4),
+    soften: 0.45,
+    pinBoundary: true,
+  })
 }
 
 export function sculptHead(bkt, spec) {
-  const { scale, width, eye, noseUp, chinY, female } = spec
-  const points = SKULL.map(([h, w, front, back, mid]) => {
+  const { scale, width, eye, chinY, female } = spec
+  const grid = SKULL_BASE.map(([h, w, front, back, mid]) => {
     const up = h * scale
+    const chinTaper = female && h < 0.03 ? 0.9 + 0.1 * (h / 0.03) : 1
     return COLUMNS.map((deg) => {
       const s = Math.sin(deg * RAD)
       const c = Math.cos(deg * RAD)
       // Exponent < 1 squares the front off into a flat anime face with a clear cheek turn
-      const x = Math.sign(s) * Math.abs(s) ** (c > 0 ? 0.92 : 1) * w * width
+      const x = Math.sign(s) * Math.abs(s) ** (c > 0 ? 0.92 : 1) * w * width * chinTaper
       const reach = Math.abs(c) ** (c > 0 ? 0.82 : 0.9)
       let z = c > 0 ? mid + (front - mid) * reach : mid + (back - mid) * reach
       if (c > 0) {
-        z += noseRelief(x, up, noseUp) * (female ? 0.82 : 1)
+        z += faceProfileRelief(x, up, spec)
         const socket = ((Math.abs(x) - eye.x * 0.92) / 0.02) ** 2 + ((up - eye.up) / 0.014) ** 2
-        z -= 0.0022 * Math.exp(-socket)
+        z -= 0.0024 * Math.exp(-socket)
       }
-      return [x, chinY + up, z]
+      const isBack = Math.abs(deg) >= 108
+      return { p: [x, chinY + up, z], uv: isBack ? [0.01, faceUv(0, up)[1]] : faceUv(x, up) }
     })
   })
   const centre = new Vector3(0, chinY + 0.12 * scale, -0.002)
-  const normals = gridNormals(points, true, (p) => new Vector3(...p).sub(centre).multiply(new Vector3(1, 0.75, 1)), 0.6)
-  const grid = points.map((row, r) =>
-    row.map((p, i) => {
-      const up = p[1] - chinY
-      const isBack = Math.abs(COLUMNS[i]) >= 108
-      return { p, n: normals[r][i], uv: isBack ? [0.01, faceUv(0, up)[1]] : faceUv(p[0], up) }
-    }),
-  )
-  emitGrid(bkt, grid, { closed: true })
-  // Close the underside of the jaw in the shadow tone
-  const rim = grid[0].map(({ p }) => ({ p, n: [0, -1, 0], uv: swatchUv('shade') }))
-  const hub = grid[0].map(() => ({ p: [0, chinY + 0.001, 0.062], n: [0, -1, 0], uv: swatchUv('shade') }))
-  emitGrid(bkt, [rim, hub], { closed: true })
+  const skullMesh = gridToQuadMesh(grid, { closed: true })
+  emitSubdivided(bkt, skullMesh, {
+    levels: 1,
+    ideal: (p) => new Vector3(...p).sub(centre).multiply(new Vector3(1, 0.75, 1)),
+    soften: 0.58,
+    pinBoundary: true,
+  })
+
+  // Close the underside of the jaw in the shadow tone and seal the crown pole cleanly
+  const rim = grid[0].map(({ p }) => ({ p, uv: swatchUv('shade') }))
+  const hub = grid[0].map(() => ({ p: [0, chinY + 0.001, 0.062], uv: swatchUv('shade') }))
+  emitSubdivided(bkt, gridToQuadMesh([rim, hub], { closed: true }), {
+    levels: 0,
+    ideal: () => new Vector3(0, -1, 0),
+    soften: 1,
+  })
+  const crownRim = grid.at(-1).map(({ p }) => ({ p, uv: [0.5, 0.12] }))
+  const crownHub = grid.at(-1).map(() => ({ p: [0, chinY + 0.235 * scale, -0.003], uv: [0.5, 0.12] }))
+  emitSubdivided(bkt, gridToQuadMesh([crownHub, crownRim], { closed: true }), {
+    levels: 0,
+    ideal: () => new Vector3(0, 1, 0),
+    soften: 1,
+  })
+
   for (const side of [-1, 1]) sculptEar(bkt, side, spec)
 }
 
@@ -323,10 +371,10 @@ function eyeShape(name, side) {
 // Millimetres (down is positive); width scales the neutral half-width.
 const MOUTH = {
   neutral: { width: 1, corner: 0, top: -0.1, bottom: 0.75, round: 2 },
-  happy: { width: 1.2, corner: -3, top: 0.4, bottom: 3.8, round: 2 },
-  surprised: { width: 0.72, corner: 1.5, top: -2.4, bottom: 9, round: 2.6 },
-  angry: { width: 0.95, corner: 3.4, top: -0.7, bottom: 0.7, round: 2 },
-  sad: { width: 0.85, corner: 3, top: -0.2, bottom: 0.9, round: 2 },
+  happy: { width: 1.24, corner: -3.4, top: 0.35, bottom: 4.1, round: 2 },
+  surprised: { width: 0.74, corner: 1.5, top: -2.4, bottom: 9.2, round: 2.6 },
+  angry: { width: 0.96, corner: 3.5, top: -0.7, bottom: 0.75, round: 2 },
+  sad: { width: 0.88, corner: 3.1, top: -0.2, bottom: 0.9, round: 2 },
 }
 
 const span = (cols, fn) => Array.from({ length: cols + 1 }, (_, i) => fn((i / cols) * 2 - 1))
@@ -336,20 +384,32 @@ function surfaceSampler(bkt) {
   const tris = []
   for (let i = 0; i < bkt.p.length; i += 9) {
     const [ax, ay, az, bx, by, bz, cx, cy, cz] = bkt.p.slice(i, i + 9)
+    if (Math.max(az, bz, cz) <= 0) continue
     const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
-    if (Math.abs(det) > 1e-12 && Math.max(az, bz, cz) > 0) tris.push({ i, ax, ay, az, bx, by, bz, cx, cy, cz, det })
+    if (Math.abs(det) <= 1e-12) continue
+    tris.push({
+      i, ax, ay, az, bx, by, bz, cx, cy, cz, det,
+      minX: Math.min(ax, bx, cx) - 1e-5,
+      maxX: Math.max(ax, bx, cx) + 1e-5,
+      minY: Math.min(ay, by, cy) - 1e-5,
+      maxY: Math.max(ay, by, cy) + 1e-5,
+    })
   }
   return (x, y) => {
     let best = null
-    for (const t of tris) {
+    for (let k = 0; k < tris.length; k++) {
+      const t = tris[k]
+      if (x < t.minX || x > t.maxX || y < t.minY || y > t.maxY) continue
       const a = ((t.by - t.cy) * (x - t.cx) + (t.cx - t.bx) * (y - t.cy)) / t.det
       const b = ((t.cy - t.ay) * (x - t.cx) + (t.ax - t.cx) * (y - t.cy)) / t.det
-      const w = [a, b, 1 - a - b]
-      if (Math.min(...w) < -1e-6) continue
-      const z = a * t.az + b * t.bz + w[2] * t.cz
+      const c = 1 - a - b
+      if (a < -1e-6 || b < -1e-6 || c < -1e-6) continue
+      const z = a * t.az + b * t.bz + c * t.cz
       if (best && z <= best.p[2]) continue
-      const n = [0, 1, 2].map((k) => w.reduce((sum, wi, c) => sum + wi * bkt.n[t.i + c * 3 + k], 0))
-      best = { p: [x, y, z], n: new Vector3(...n).normalize().toArray() }
+      const nx = a * bkt.n[t.i] + b * bkt.n[t.i + 3] + c * bkt.n[t.i + 6]
+      const ny = a * bkt.n[t.i + 1] + b * bkt.n[t.i + 4] + c * bkt.n[t.i + 7]
+      const nz = a * bkt.n[t.i + 2] + b * bkt.n[t.i + 5] + c * bkt.n[t.i + 8]
+      best = { p: [x, y, z], n: new Vector3(nx, ny, nz).normalize().toArray() }
     }
     if (!best) throw new Error(`Face feature is off the head surface at ${x}, ${y}`)
     return best
@@ -357,7 +417,7 @@ function surfaceSampler(bkt) {
 }
 
 /**
- * Eyelids, lashes, creases, brows and mouth as thin sheets hugging the painted face.
+ * Eyelids, 3D bevelled lashes, creases, brows and mouth as thin sheets hugging the painted face.
  * Every sheet is evaluated once neutral and once per expression, so topology always matches
  * and the difference becomes a glTF morph target.
  */
@@ -366,7 +426,6 @@ export function sculptFace(bkt, spec) {
   const surface = surfaceSampler(bkt)
   bkt.d ??= new Map()
 
-  /** rows(expression) -> grid of { at: [x, up], lift, uv }; its shape must not depend on the expression. */
   const sheet = (rows) => {
     const solve = (name) =>
       rows(name).map((row) =>
@@ -386,7 +445,6 @@ export function sculptFace(bkt, spec) {
   for (const side of [1, -1]) {
     const at = (a, b) => [side * (eye.x + eye.rx * a), eye.up - eye.ry * b]
     const shape = (name) => eyeShape(name, side)
-    // Eye opening edges: s runs from the inner (-1) to the outer (+1) corner
     const corner = (s) => lerp(eye.inner, eye.outer, (s + 1) / 2)
     const mid = corner(0)
     const upper = (e, s) =>
@@ -403,7 +461,6 @@ export function sculptFace(bkt, spec) {
           span(14, (s) => ({
             at: at(lerp(rimA(s), edgeA(s), t), lerp(rim(s, sign), edge(e, s), t)),
             lift: lerp(0.0002, lift, Math.min(1, t * 5)),
-            // Skin colour comes from just outside the painted eye
             uv: faceUv(...at(rimA(s), rim(s, sign))),
           })),
         )
@@ -411,7 +468,25 @@ export function sculptFace(bkt, spec) {
     lid(lower, 1, 0.0009)
     lid(upper, -1, 0.0013)
 
-    // A ribbon follows a centre line; `up`/`down` are its half-thicknesses in eye radii
+    // 3-row 3D bevelled upper eyelash arch with graceful outer anime wing
+    const unit = 0.0108 / eye.ry
+    const wing = 0.29
+    sheet((name) => {
+      const pts = span(18, (s) => {
+        const e = shape(name)
+        const outer = smooth(0.45, 1, s)
+        const thick = (female ? 0.44 : 0.4) * (0.42 + 0.58 * smooth(-1, -0.2, s)) * (1 - 0.8 * smooth(0.76, 1, s))
+        return { a: edgeA(s) + wing * outer, b: upper(e, s) - outer * wing * 0.8, up: thick * unit, down: 0.06 * unit }
+      })
+      return [
+        [0, 0.0015],
+        [0.45, 0.0028], // raised ridge gives crisp 3D depth in 3/4 & side profile
+        [1, 0.0017],
+      ].map(([t, lift]) =>
+        pts.map(({ a, b, up, down }) => ({ at: at(a, b + lerp(-up, down, t)), lift, uv: swatchUv('lash', t) })),
+      )
+    })
+
     const ribbon = (swatch, lift, cols, line) =>
       sheet((name) => {
         const pts = span(cols, (s) => line(shape(name), s))
@@ -419,28 +494,20 @@ export function sculptFace(bkt, spec) {
           pts.map(({ a, b, up, down }) => ({ at: at(a, b + lerp(-up, down, t)), lift, uv: swatchUv(swatch, t) })),
         )
       })
-    const unit = 0.0108 / eye.ry // keeps line weights equal in millimetres across eye sizes
-    const wing = female ? 0.28 : 0.3
-    ribbon('lash', 0.0017, 18, (e, s) => {
-      const outer = smooth(0.5, 1, s)
-      const thick = (female ? 0.42 : 0.38) * (0.4 + 0.6 * smooth(-1, -0.2, s)) * (1 - 0.85 * smooth(0.75, 1, s))
-      return { a: edgeA(s) + wing * outer, b: upper(e, s) - outer * wing * 0.75, up: thick * unit, down: 0.05 * unit }
-    })
-    ribbon('lash', 0.0013, 14, (e, s) => {
-      const t = lerp(-0.75, 1, (s + 1) / 2)
-      return { a: edgeA(t), b: lower(e, t), up: 0.01 * unit, down: 0.1 * unit * (0.3 + 0.7 * smooth(-1, 0.4, s)) }
+    ribbon('lash', 0.0014, 14, (e, s) => {
+      const t = lerp(-0.78, 1, (s + 1) / 2)
+      return { a: edgeA(t), b: lower(e, t), up: 0.01 * unit, down: 0.11 * unit * (0.3 + 0.7 * smooth(-1, 0.4, s)) }
     })
     ribbon('crease', 0.0015, 12, (e, s) => {
       const t = s * 0.84
-      // The double-eyelid fold follows the lid only partly
       const b = lerp(upper({ ...e, upper: EYE_NEUTRAL.upper, slant: 0 }, t), upper(e, t), 0.35) - 0.5 * unit
       return { a: edgeA(t) + 0.06, b, up: 0.045 * unit, down: 0.045 * (1 - Math.abs(s) * 0.7) * unit }
     })
-    ribbon('brow', 0.0021, 12, (e, s) => {
+    ribbon('brow', 0.0022, 12, (e, s) => {
       const rise = lerp(e.browIn, e.browOut, (s + 1) / 2) * unit
       const arch = -0.62 * (1 - s * s)
       const half = female
-        ? 0.13 * (1 - 0.75 * smooth(0, 1, s))
+        ? 0.125 * (1 - 0.72 * smooth(0, 1, s))
         : 0.13 + 0.09 * (1 - (s + 0.1) ** 2) - 0.14 * smooth(0.55, 1, s)
       const b = (lerp(-1.62, -2.3, (s + 1) / 2) + arch) * unit - (female ? 0.45 : 0) + rise
       return { a: lerp(female ? -1.05 : -1.4, 1.22, (s + 1) / 2), b, up: half * unit, down: half * unit }
@@ -453,7 +520,7 @@ export function sculptFace(bkt, spec) {
     return [0, 0.25, 0.75, 1].map((t) =>
       span(14, (s) => ({
         at: [s * mouth.half * e.width, mouth.up - lerp(edge(e.top, s, -0.12), edge(e.bottom, s, 0.12), t) / 1000],
-        lift: 0.0011,
+        lift: 0.0012,
         uv: swatchUv('mouth', t),
       })),
     )
@@ -461,60 +528,141 @@ export function sculptFace(bkt, spec) {
 }
 
 // =========================================================================
-// HAIR
+// HAIR (rich angel-ring texture + layered volumetric Catmull-Clark 3D locks)
 // =========================================================================
 export function buildHairTexture(female) {
   const W = 1024
   const H = 512
-  const base = female ? [176, 148, 226] : [34, 46, 78]
-  const dark = female ? [118, 92, 178] : [20, 28, 56]
-  const light = female ? [238, 222, 252] : [78, 100, 158]
+  const base = female ? [178, 148, 232] : [34, 46, 80]
+  const dark = female ? [108, 82, 168] : [18, 24, 50]
+  const light = female ? [246, 232, 255] : [92, 118, 180]
   const c = makeCanvas(W, H, ...base)
-  const strands = 46
+  const strands = 64
   for (let x = 0; x < W; x++) {
     const u = (x / W) * strands
     const lock = Math.floor(u)
     const f = u - lock
     const seed = Math.abs(Math.sin(lock * 12.9898) * 43758.5453) % 1
-    // Angel ring: each lock carries its own rounded, pointed-down slab of light
     const jitter = Math.abs(Math.sin(lock * 78.233) * 12543.123) % 1
-    const top = 0.2 + 0.055 * jitter
-    const bottom = top + (0.05 + 0.055 * seed) * (1 - Math.abs(f - 0.5) * 1.7)
-    const groove = seed > 0.45 ? 1 - smooth(0.03, 0.12, Math.min(f, 1 - f)) : 0
+    // Multi-frequency fine strand lines along each lock
+    const micro = Math.sin(f * Math.PI * 6 + seed * 12) * 0.5 + 0.5
+    const fine = Math.sin(f * Math.PI * 12 + jitter * 7) * 0.5 + 0.5
+    // Crisp scalloped anime angel-ring halo band
+    const top = 0.21 + 0.048 * jitter
+    const bottom = top + (0.045 + 0.055 * seed) * (1 - Math.abs(f - 0.5) * 1.55)
+    const groove = 1 - smooth(0.02, 0.14, Math.min(f, 1 - f))
     for (let y = 0; y < H; y++) {
       const v = y / H
-      c.blend(x, y, ...dark, smooth(0.42, 1, v) * 0.45 + (1 - smooth(0, 0.12, v)) * 0.25)
-      const ring = smooth(top - 0.006, top + 0.006, v) * (1 - smooth(bottom - 0.008, bottom + 0.004, v))
-      if (seed > 0.22) c.blend(x, y, ...light, ring * (0.35 + 0.5 * jitter))
-      c.blend(x, y, ...dark, groove * smooth(0.1, 0.3, v) * 0.85)
+      // Darkened roots & subtle tip depth
+      c.blend(x, y, ...dark, smooth(0.55, 1, v) * 0.42 + (1 - smooth(0, 0.14, v)) * 0.34)
+      // Subtle longitudinal strand micro-shading
+      c.blend(x, y, ...dark, micro * 0.08 + fine * 0.05)
+      // Angel-ring halo
+      const ring = smooth(top - 0.005, top + 0.005, v) * (1 - smooth(bottom - 0.007, bottom + 0.004, v))
+      if (seed > 0.16) c.blend(x, y, ...light, ring * (0.42 + 0.48 * jitter))
+      // Crisp lock separation grooves
+      c.blend(x, y, ...dark, groove * smooth(0.08, 0.25, v) * (0.55 + 0.35 * seed))
+      // Luminous tip bounce on female hair
+      if (female && v > 0.78) c.blend(x, y, ...light, smooth(0.78, 0.98, v) * 0.22)
     }
   }
   return encodePng(W, H, c.buf)
 }
 
-// Hem heights above the chin by angle (0 = face, + = character's left). Low values are lock tips.
-const MALE_FRONT = [
-  [-96, 0.082], [-89, 0.052], [-82, 0.09], [-75, 0.058], [-67, 0.1], [-59, 0.074], [-50, 0.118],
-  [-41, 0.095], [-33, 0.143], [-28, 0.15], [-17, 0.128], [-2, 0.107], [3, 0.138], [9, 0.172],
-  [13, 0.184], [17, 0.174], [20, 0.185], [25, 0.17], [30, 0.188], [35, 0.177], [40, 0.19],
-  [45, 0.158], [51, 0.12], [57, 0.136], [63, 0.092], [69, 0.118], [75, 0.066], [82, 0.096], [89, 0.054], [96, 0.082],
-]
-const FEMALE_FRONT = [
-  [-96, 0.0], [-88, -0.05], [-80, 0.05], [-72, 0.045], [-64, 0.1], [-54, 0.104], [-46, 0.128],
-  [-37, 0.122], [-29, 0.138], [-20, 0.12], [-13, 0.14], [-5, 0.108], [3, 0.142], [11, 0.118],
-  [19, 0.142], [27, 0.121], [35, 0.138], [44, 0.121], [52, 0.132], [60, 0.094], [68, 0.1], [76, 0.042], [84, 0.05], [90, -0.05], [96, 0.0],
-]
-const MALE_NAPE = [[103, 0.034], [110, 0.066], [118, 0.018], [126, 0.05], [134, 0.004], [142, 0.036], [150, -0.004], [158, 0.03], [166, -0.008], [173, 0.026], [180, -0.004]]
-
-// Long straight back hair
-const FEMALE_NAPE = [[103, -0.12], [109, -0.2], [115, -0.28], [122, -0.25], [129, -0.33], [137, -0.29], [145, -0.36], [154, -0.31], [163, -0.38], [172, -0.32], [180, -0.37]]
-
-function hemTable(front, nape) {
-  const left = nape.map(([a, h]) => [-a, h]).reverse()
-  return [...left, ...front, ...nape]
+function catmullVec(pts, t) {
+  const n = pts.length
+  const scaled = clamp(t, 0, 1) * (n - 1)
+  const i = Math.min(n - 2, Math.floor(scaled))
+  const u = scaled - i
+  const at = (k) => pts[clamp(k, 0, n - 1)]
+  const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2)
+  const u2 = u * u, u3 = u2 * u
+  return [0, 1, 2].map(
+    (k) => 0.5 * (2 * p1[k] + (p2[k] - p0[k]) * u + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * u2 + (3 * p1[k] - p0[k] - 3 * p2[k] + p3[k]) * u3),
+  )
 }
 
-/** Hair volume: point at angle `deg`, `up` metres above the chin, pushed out by `lift`. */
+/**
+ * Sweep a 6-point bevelled diamond/ridge cross-section (flat inner back hugging the skull,
+ * raised sculpted outer ridge with bevelled flanks) along a smooth Catmull-Rom spine,
+ * tapering to a sharp anime tip and optionally Catmull-Clark subdivided.
+ */
+export function sculptVolumetricLock(
+  bkt,
+  controlPts,
+  halfWidth,
+  thickness,
+  { steps = 5, subdivLevels = 1, flutes = 0, uvOffset = 0, ideal = null } = {},
+) {
+  const spine = Array.from({ length: steps + 1 }, (_, i) => catmullVec(controlPts, i / steps))
+  // Base 6-point bevelled-ridge ring in local (right, out) coordinates (closed loop)
+  // Order gives outward-facing normals around the cross-section.
+  const baseProfile = [
+    [-1.0, -0.05, 0.05], // left edge
+    [-0.48, -0.35, 0.25], // inner-left back (tucked softly toward skull)
+    [0.48, -0.35, 0.75], // inner-right back
+    [1.0, -0.05, 0.95], // right edge
+    [0.42, 0.78, 0.72], // bevelled outer-right flank
+    [0.0, 1.0, 0.5], // raised central outer ridge
+    [-0.42, 0.78, 0.28], // bevelled outer-left flank
+  ]
+  const nRing = baseProfile.length
+  const headCenter = ideal ? null : new Vector3(...spine[0])
+  const grid = []
+
+  let prevOut = new Vector3(0, 0, 1)
+  for (let s = 0; s <= steps; s++) {
+    const t = s / steps
+    const p = new Vector3(...spine[s])
+    const prev = new Vector3(...spine[Math.max(0, s - 1)])
+    const next = new Vector3(...spine[Math.min(steps, s + 1)])
+    const tan = next.clone().sub(prev)
+    if (tan.lengthSq() < 1e-10) tan.set(0, -1, 0)
+    else tan.normalize()
+
+    // Outward direction aims away from skull center so the ridge always faces outward!
+    let out = ideal ? ideal(spine[s]).normalize() : p.clone().sub(headCenter)
+    if (out.lengthSq() < 1e-6) out.copy(prevOut)
+    out.addScaledVector(tan, -out.dot(tan))
+    if (out.lengthSq() < 1e-6) out.copy(prevOut).addScaledVector(tan, -prevOut.dot(tan))
+    out.normalize()
+    prevOut = out
+
+    const right = new Vector3().crossVectors(out, tan).normalize()
+    // Full rounded mid-section tapering crisply to a sharp anime tip
+    const wProfile = t < 0.25 ? lerp(0.72, 1.0, smooth(0, 0.25, t)) : Math.max(0.03, (1 - ((t - 0.25) / 0.75) ** 1.65))
+    const dProfile = t < 0.2 ? lerp(0.65, 1.0, smooth(0, 0.2, t)) : Math.max(0.04, (1 - ((t - 0.2) / 0.8) ** 1.5))
+    const w = halfWidth * wProfile
+    const d = thickness * dProfile
+
+    const row = baseProfile.map(([rx, ro, uFrac]) => {
+      const fluteBoost = flutes > 0 && ro > 0.3 ? Math.cos(rx * Math.PI * flutes) * 0.14 : 0
+      const pt = p.clone().addScaledVector(right, rx * w).addScaledVector(out, (ro + fluteBoost) * d)
+      return { p: pt.toArray(), uv: [clamp(uvOffset + (uFrac - 0.5) * 0.14, 0.004, 0.996), clamp(t, 0.01, 0.99)] }
+    })
+    row.push({ p: row[0].p.slice(), uv: [clamp(uvOffset + 0.07, 0.004, 0.996), clamp(t, 0.01, 0.99)] })
+    grid.push(row)
+  }
+
+  // Ensure closed winding agrees with outward normals
+  const mesh = gridToQuadMesh(grid, { closed: true })
+  const centreFn = ideal ?? ((p) => new Vector3(...p).sub(headCenter))
+  // Check first quad winding against outward normal
+  const q0 = mesh.faces[0]
+  const a = new Vector3(...mesh.verts[q0[0]])
+  const b = new Vector3(...mesh.verts[q0[1]])
+  const c = new Vector3(...mesh.verts[q0[2]])
+  const fn = b.sub(a).cross(c.sub(a))
+  const flip = fn.dot(centreFn(mesh.verts[q0[0]])) < 0
+
+  emitSubdivided(bkt, mesh, {
+    levels: subdivLevels,
+    flip,
+    pinBoundary: true,
+  })
+}
+
+/** Hair volume helper: point at angle `deg`, `up` metres above the chin, pushed out by `lift`. */
 function hairSurface(spec, deg, up, lift) {
   const { scale, chinY, width, female } = spec
   const cy = 0.142 * scale
@@ -525,71 +673,137 @@ function hairSurface(spec, deg, up, lift) {
   const below = Math.max(0, cy - up) / 0.142
   const near = Math.min(1, below)
   const dome = Math.sqrt(Math.max(0, 1 - above ** 2.7))
-  // Hang straight at the face, tuck in towards the nape
-  const pull = female ? 0.12 : lerp(0.26, 0.5, smooth(-0.1, -0.9, c))
-  const tuck = 1 - near ** 1.7 * pull + Math.max(0, below - 1) * 0.12
-  const rx = (0.0865 * width * tuck + lift) * dome
-  const rz = ((c > 0 ? 0.107 : 0.108) * tuck + lift) * dome
+  const pull = female ? 0.12 : lerp(0.24, 0.48, smooth(-0.1, -0.9, c))
+  const tuck = 1 - near ** 1.7 * pull + Math.max(0, below - 1) * 0.1
+  const rx = (0.084 * width * tuck + lift) * dome
+  const rz = ((c > 0 ? 0.104 : 0.106) * tuck + lift) * dome
   const crown = 1 - dome
-  return [s * rx + 0.016 * crown, chinY + up, c * rz - 0.006 - 0.012 * crown]
+  return [s * rx + 0.014 * crown, chinY + up, c * rz - 0.006 - 0.01 * crown]
 }
 
 export function sculptHair(bkt, spec) {
   const { scale, chinY, female } = spec
-  const hem = female ? hemTable(FEMALE_FRONT, FEMALE_NAPE) : hemTable(MALE_FRONT, MALE_NAPE)
   const top = 0.142 * scale + 0.121 * scale
-  // Bangs fall from a parting on the character's left
-  const sweep = (deg, t) => {
-    const reach = deg < -8 ? smooth(-112, -8, deg) : 1 - smooth(-8, 52, deg)
-    return deg + (female ? 10 : 30) * reach * (1 - t) ** 1.3
-  }
-  const uvAt = (deg, up) => [deg / 360 + 0.5, clamp((top - up) / 0.29, 0.004, 0.996)]
-  const ideal = (p) => new Vector3(p[0], (p[1] - chinY - 0.13 * scale) * 0.8, p[2] + 0.006)
+  const skullCentre = (p) => new Vector3(p[0], (p[1] - chinY - 0.132 * scale) * 0.85, p[2] + 0.006)
+  const uvAt = (deg, up) => [clamp(deg / 360 + 0.5, 0.004, 0.996), clamp((top - up) / 0.3, 0.004, 0.996)]
 
-  /** Columns of hair from the crown to `tip`; `bulge` (0..1) rounds each lock off the head. */
-  const strand = (deg, tip, bulge, rows, start, lift) =>
-    Array.from({ length: rows }, (_, r) => {
-      const t = r / (rows - 1)
-      const psi = lerp(start, 1, t)
-      // Ease rows into the dome so the crown stays round
-      const up = lerp(top, tip, psi < 0.45 ? (psi / 0.45) ** 2 * 0.3 : 0.3 + ((psi - 0.45) / 0.55) * 0.7)
-      const d = sweep(deg, psi)
-      return { p: hairSurface(spec, d, up, lift * smooth(start, start + 0.2, psi) - (start ? 0.004 * (1 - smooth(start, start + 0.15, psi)) : 0) + bulge * smooth(0.15, 0.8, psi)), uv: uvAt(d, up) }
+  // Layer 1: Smooth subdivided inner scalp cap tucked higher in front so no flat band peeks behind the bangs
+  const capCols = 24
+  const capRows = 8
+  const capGrid = Array.from({ length: capRows }, (_, r) => {
+    const t = r / (capRows - 1)
+    return Array.from({ length: capCols + 1 }, (_, i) => {
+      const deg = lerp(-180, 180, i / capCols)
+      const back = smooth(45, 110, Math.abs(deg))
+      const hemUp = lerp(female ? 0.168 : 0.172, female ? 0.025 : 0.032, back) * scale
+      const up = lerp(top - 0.003, hemUp, t ** 0.78)
+      return { p: hairSurface(spec, deg, up, 0.003 * smooth(0, 0.25, t)), uv: uvAt(deg, up) }
     })
+  })
+  emitSubdivided(bkt, gridToQuadMesh(capGrid, { closed: true }), {
+    levels: 1,
+    ideal: skullCentre,
+    soften: 0.5,
+    pinBoundary: true,
+  })
 
-  const build = (columns, closed) => {
-    const rows = columns[0].map((_, r) => columns.map((col) => col[r]))
-    const normals = gridNormals(rows.map((row) => row.map(({ p }) => p)), closed, ideal, 0.45)
-    emitGrid(bkt, rows.map((row, r) => row.map((pt, i) => ({ ...pt, n: normals[r][i] }))), { closed })
+  // Helper to place a volumetric lock along surface angles (degStart -> degEnd) & heights (upStart -> upEnd)
+  const placeLock = (deg0, deg1, up0, up1, lift0, liftMid, liftEnd, halfW, thick, opts = {}) => {
+    const pts = [0, 0.28, 0.58, 0.82, 1].map((t) => {
+      const deg = lerp(deg0, deg1, t) + (opts.sway ?? 0) * Math.sin(t * Math.PI)
+      const up = lerp(up0, up1, t) * scale
+      const lift = t < 0.5 ? lerp(lift0, liftMid, t * 2) : lerp(liftMid, liftEnd, (t - 0.5) * 2)
+      return hairSurface(spec, deg, up, lift)
+    })
+    sculptVolumetricLock(bkt, pts, halfW, thick, {
+      steps: opts.steps ?? 5,
+      subdivLevels: opts.subdivLevels ?? 1,
+      flutes: opts.flutes ?? 0,
+      uvOffset: ((deg0 + 180) / 360) % 1,
+      ideal: skullCentre,
+    })
   }
 
-  // Base shell: one column on every tip and gap plus one between, so tips stay sharp.
-  const columns = []
-  hem.slice(0, -1).forEach(([deg, h], i) => {
-    const [nextDeg, nextH] = hem[i + 1]
-    const isTip = h < nextH
-    columns.push(strand(deg, h, isTip ? 0.006 : 0, 14, 0, 0))
-    // Bow the edge between a gap and a tip outwards for a leaf-shaped lock
-    const middle = lerp(h, nextH, 0.5) - 0.12 * Math.abs(h - nextH)
-    columns.push(strand(lerp(deg, nextDeg, 0.5), middle, 0.0045, 14, 0, 0))
-  })
-  build(columns, true)
-
-  // Overlapping locks add depth and break up the silhouette
-  const locks = female
-    ? [[-68, 0.052, 15], [-32, 0.122, 12], [-9, 0.112, 12], [15, 0.12, 12], [38, 0.121, 12], [70, 0.05, 15]]
-    : [[-84, 0.066, 13], [-55, 0.084, 14], [-22, 0.118, 15], [-7, 0.12, 9], [56, 0.106, 12], [72, 0.082, 12], [92, 0.062, 12]]
-  const back = [[112, 0.03, 13], [138, 0.012, 14], [163, 0.006, 13], [-112, 0.03, 13], [-138, 0.012, 14], [-163, 0.006, 13]]
-  for (const [deg, tip, half] of female ? locks : [...locks, ...back]) {
-    const rows = 8
-    const cols = [-1, -0.5, 0, 0.5, 1].map((k) =>
-      Array.from({ length: rows }, (_, r) => {
-        const t = r / (rows - 1)
-        const taper = Math.sin(lerp(0.35, 1, t ** 0.8) * Math.PI) ** 0.75
-        const pt = strand(deg + k * half * taper, tip, 0.006, rows, 0.32, 0.0005 + 0.0045 * (1 - k * k))
-        return pt[r]
-      }),
+  if (female) {
+    // Layer 2: 9 overlapping volumetric bangs arcing cleanly above the eyes
+    const bangs = [
+      [-48, -56, 0.245, 0.105, 0.014, 0.015],
+      [-34, -40, 0.25, 0.122, 0.012, 0.014],
+      [-21, -24, 0.252, 0.118, 0.013, 0.015],
+      [-10, -8, 0.254, 0.112, 0.012, 0.014],
+      [2, 5, 0.254, 0.118, 0.013, 0.014],
+      [14, 17, 0.252, 0.114, 0.012, 0.014],
+      [26, 31, 0.25, 0.121, 0.013, 0.015],
+      [38, 46, 0.246, 0.112, 0.012, 0.014],
+      [50, 58, 0.24, 0.098, 0.014, 0.015],
+    ]
+    for (const [d0, d1, u0, u1, w, th] of bangs) {
+      placeLock(d0, d1, u0, u1, 0.005, 0.013, 0.009, w + 0.0025, th, { flutes: 1, sway: (d1 - d0) * 0.25 })
+    }
+    // Layer 3: Cheek- & jaw-framing side locks curving softly inward
+    for (const side of [-1, 1]) {
+      placeLock(side * 60, side * 66, 0.235, -0.02, 0.006, 0.018, 0.008, 0.019, 0.016, { sway: side * -4 })
+      placeLock(side * 72, side * 78, 0.23, -0.055, 0.006, 0.016, 0.005, 0.021, 0.017, { sway: side * -3 })
+      placeLock(side * 86, side * 88, 0.225, -0.04, 0.005, 0.015, 0.006, 0.02, 0.015)
+    }
+    // Layer 4: Two overlapping tiers of flowing long back locks
+    const backOuter = [-168, -148, -128, -108, 108, 128, 148, 168]
+    for (let i = 0; i < backOuter.length; i++) {
+      const deg = backOuter[i]
+      const tip = -0.32 - (i % 2) * 0.045
+      placeLock(deg, deg * 0.99, 0.235, tip, 0.006, 0.018, 0.018, 0.026, 0.02, { steps: 6, flutes: 2 })
+    }
+    const backMid = [-180, -158, -138, -118, 118, 138, 158]
+    for (let i = 0; i < backMid.length; i++) {
+      const deg = backMid[i]
+      placeLock(deg, deg, 0.242, -0.27 - (i % 2) * 0.05, 0.008, 0.026, 0.026, 0.024, 0.018, { steps: 6, flutes: 1 })
+    }
+    // Subtle airy crown strands & ahoge accent
+    placeLock(-16, -2, 0.262, 0.145, 0.01, 0.018, 0.014, 0.009, 0.008, { steps: 5 })
+    sculptVolumetricLock(
+      bkt,
+      [
+        [0.005, chinY + 0.258 * scale, 0.01],
+        [-0.006, chinY + 0.285 * scale, 0.018],
+        [0.012, chinY + 0.298 * scale, 0.004],
+        [0.032, chinY + 0.282 * scale, -0.016],
+      ],
+      0.0075,
+      0.006,
+      { steps: 6, subdivLevels: 1, ideal: skullCentre },
     )
-    build(cols, false)
+  } else {
+    // Dynamic layered shonen male hairstyle: swept volumetric bangs, sharp sideburns & spiky crown/nape locks
+    const bangs = [
+      [-52, -62, 0.242, 0.118, 0.014, 0.015],
+      [-36, -46, 0.248, 0.128, 0.015, 0.016],
+      [-20, -28, 0.252, 0.112, 0.014, 0.015],
+      [-6, -12, 0.255, 0.104, 0.014, 0.015],
+      [8, 12, 0.255, 0.118, 0.015, 0.016],
+      [22, 32, 0.252, 0.132, 0.015, 0.016],
+      [38, 48, 0.248, 0.122, 0.014, 0.015],
+      [52, 62, 0.242, 0.098, 0.014, 0.015],
+    ]
+    for (const [d0, d1, u0, u1, w, th] of bangs) {
+      placeLock(d0, d1, u0, u1, 0.006, 0.017, 0.012, w + 0.0025, th, { sway: -4, flutes: 1 })
+    }
+    // Sharp framing side locks
+    for (const side of [-1, 1]) {
+      placeLock(side * 66, side * 72, 0.232, 0.068, 0.007, 0.019, 0.01, 0.017, 0.015)
+      placeLock(side * 82, side * 88, 0.228, 0.056, 0.006, 0.018, 0.009, 0.019, 0.016)
+      placeLock(side * 96, side * 102, 0.224, 0.048, 0.006, 0.017, 0.008, 0.018, 0.015)
+    }
+    // Back & nape layered shonen locks
+    const backOuter = [-172, -152, -132, -114, 114, 132, 152, 172]
+    for (let i = 0; i < backOuter.length; i++) {
+      const deg = backOuter[i]
+      placeLock(deg, deg, 0.235, 0.002 + (i % 2) * 0.022, 0.006, 0.018, 0.014, 0.022, 0.018, { steps: 6 })
+    }
+    // Dynamic spiky upper-crown tier for silhouette volume
+    const spikes = [-150, -120, -85, -45, 0, 45, 85, 120, 150]
+    for (let i = 0; i < spikes.length; i++) {
+      const deg = spikes[i]
+      placeLock(deg, deg + (i % 2 === 0 ? 6 : -6), 0.252, 0.105 + (i % 2) * 0.024, 0.009, 0.025, 0.02, 0.017, 0.015, { steps: 5 })
+    }
   }
 }

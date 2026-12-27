@@ -34,15 +34,19 @@ export function encodePng(width, height, rgba) {
   const stride = width * 4
   const raw = Buffer.alloc((stride + 1) * height)
   for (let y = 0; y < height; y++) {
-    raw[y * (stride + 1)] = 0
-    rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride)
+    const rowStart = y * (stride + 1)
+    const src = y * stride
+    raw[rowStart] = 1 // PNG Sub filter (bpp = 4)
+    for (let i = 0; i < stride; i++) {
+      raw[rowStart + 1 + i] = i < 4 ? rgba[src + i] : (rgba[src + i] - rgba[src + i - 4]) & 0xff
+    }
   }
   const ihdr = Buffer.alloc(13)
   ihdr.writeUInt32BE(width, 0)
   ihdr.writeUInt32BE(height, 4)
   ihdr[8] = 8
   ihdr[9] = 6
-  const idat = zlib.deflateSync(raw, { level: 7 })
+  const idat = zlib.deflateSync(raw, { level: 8 })
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     pngChunk('IHDR', ihdr),
