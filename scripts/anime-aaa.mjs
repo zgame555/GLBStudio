@@ -767,6 +767,8 @@ function generateCharacter(gender) {
           { p: [0.105, 0.03, 0.003], rx: 0.0305 + pad, rz: 0.034 + pad },
         ]
 
+  const legMuscles = (scale) => legRelief({ hipY: female ? 0.835 : 0.9, kneeY: D.kneeY, ankleY: D.footY, scale })
+
   // Loose straight shorts leg; trousers reuse it with extra clearance
   const shortsLeg = (pad = 0) =>
     legNodes(0)
@@ -877,10 +879,9 @@ function generateCharacter(gender) {
     // Seamless Sculpted 5-Finger Hand overlapping wrist cleanly
     sculptHand(skinMat, skinMat, 0, 0, 0)
     // Seamless Leg (starts inside pelvis, goes right down into ankle & heel!)
-    const legMuscles = legRelief({ hipY: female ? 0.835 : 0.9, kneeY: D.kneeY, ankleY: D.footY, scale: female ? 0.45 : 1 })
     // The hip dome keeps its few rings: shorts and cuffs are fitted to exactly that shape
     const legRings = [...legNodes(0).slice(0, 3), ...denseNodes(legNodes(0).slice(3), 0.014)]
-    smoothTube(skinMat, legRings, 28, true, true, legMuscles)
+    smoothTube(skinMat, legRings, 28, true, true, legMuscles(female ? 0.45 : 1))
     // Seamless Anime Foot connected solidly to lower ankle (flat sole at y=0)
     const fx = D.footX
     const fs = female ? 0.92 : 1.08
@@ -1063,12 +1064,12 @@ function generateCharacter(gender) {
     })
   }
 
-  // Gusset that follows the seamless shoulder underneath the shirt seam
+  // Gusset that follows the seamless shoulder underneath the shirt seam and lines the inner sleeve down to the cuff
   sculptUpperBody(bucket(tunicMat), {
     ...upperBody(0.013),
     relief: null,
     armRelief: null,
-    keep: ({ x, y }) => Math.abs(Math.abs(x) - D.shX) < 0.055 && y > D.shY - 0.11,
+    keep: ({ x, y }) => Math.abs(x) > D.shX - 0.05 && Math.abs(x) < D.shX + 0.085 && y > D.shY - (female ? 0.14 : 0.17),
   })
 
   part('Trousers')
@@ -1114,7 +1115,11 @@ function generateCharacter(gender) {
       // The hidden top stays clear of x = 0: legs that share a point there get rigged like a skirt
       const [top, ...rest] = shortsLeg(0.006)
       const hip = { ...top, p: [top.p[0] + 0.012, top.p[1], top.p[2]] }
-      smoothTube(lowerMat, [hip, ...rest, ...legNodes(0.014, 0.022).slice(6, -2)], 20, true, true)
+      // The cloth follows part of the calf, staying between the skin and the boots
+      const shin = denseNodes(legNodes(0.014, 0.022).slice(6, -2), 0.02)
+      const calf = legMuscles(0.4)
+      const relief = (y, ...dir) => calf(y, ...dir) * (1 - smooth(D.kneeY - 0.04, D.kneeY + 0.02, y))
+      smoothTube(lowerMat, [hip, ...rest, ...shin], 20, true, true, relief)
     })
   }
 

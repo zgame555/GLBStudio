@@ -24,7 +24,7 @@ globalThis.FileReader = class {
 
 const { readModel, range, asFaces, concat } = await import('../src/model.ts')
 const { humanoid, rigModel } = await import('../src/rig.ts')
-const { autoNameJointsForMixamo } = await import('../src/mixamo.ts')
+const { autoNameJointsForMixamo, mapSkeletonToCanonical } = await import('../src/mixamo.ts')
 const { exportPart } = await import('../src/exporter.ts')
 const { FACE_MORPHS, applyVrmExpressions, findFaceRig, readFaceWeights } = await import('../src/vrm.ts')
 const {
@@ -41,6 +41,7 @@ const {
   applyCustomPose,
   resolvePoseVrmWeights,
 } = await import('../src/poses.ts')
+const { raiseClavicles } = await import('../src/handContact.ts')
 const { CHARACTER_ANIMS, generateCharacterAnimation } = await import('../src/characterAnims.ts')
 const { HAND_GESTURES, applyHandCurlsToPose, getGestureCurls, hasFingerBones } = await import(
   '../src/handPoses.ts'
@@ -941,6 +942,25 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
       assert.ok(Math.abs(median - 1) < 0.15, `${gender} ${tag} shoulder distortion: median area ratio ${median.toFixed(3)}`)
       assert.ok(torn <= 5, `${gender} ${tag} armpit tear: max area ratio ${torn.toFixed(3)}`)
     }
+    // Raising the arms must lift the collarbones too, without changing where the upper arms point
+    const boneNamed = (n) => aRig.bones.findIndex((b) => b.name === n)
+    const localQuats = aRig.initial.map((q) => q.clone())
+    const canonical = mapSkeletonToCanonical(aRig.bones)
+    const upperTurn = (quats) => quats[boneNamed('Shoulder_L')].clone().multiply(quats[boneNamed('UpperArm_L')])
+    raiseClavicles(aRig.bones, aRig.initial, aRig.home, canonical, localQuats, aRig.home)
+    assert.ok(localQuats.every((q, i) => q.angleTo(aRig.initial[i]) < 1e-6), `${gender} resting arms must not move the collarbones`)
+    for (const [side, sign] of [['L', 1], ['R', -1]])
+      localQuats[boneNamed('UpperArm_' + side)].premultiply(
+        new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), sign * 2),
+      )
+    const authored = upperTurn(localQuats)
+    raiseClavicles(aRig.bones, aRig.initial, aRig.home, canonical, localQuats, aRig.home)
+    for (const [side, sign] of [['L', 1], ['R', -1]]) {
+      const { x, y, z, w } = localQuats[boneNamed('Shoulder_' + side)]
+      const lift = T.MathUtils.radToDeg(2 * Math.atan2(z, w)) * sign
+      assert.ok(Math.abs(x) + Math.abs(y) < 1e-3 && lift > 10 && lift <= 22.01, `${gender} collarbone ${side} lifts ${lift.toFixed(1)}°`)
+    }
+    assert.ok(upperTurn(localQuats).angleTo(authored) < 1e-3, `${gender} collarbone changes the authored arm direction`)
     for (const pid of ['yogaTree', 'stretchUp', 'confused']) {
       applyAndMeasureHands(pid)
       assertMeshIntegrity('pose:' + pid)

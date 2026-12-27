@@ -35,8 +35,8 @@ export function legRelief({ hipY, kneeY, ankleY, scale }) {
     const hamstrings = 0.0045 * bump(u - 0.38, 0.17) * dir(0, -1)
     const kneecap = 0.006 * bump(u - 0.01, 0.055) * smooth(0.72, 0.97, front)
     const kneeHollow = -0.003 * bump(u, 0.07) * (dir(1, 0.2) + dir(-1, 0.2)) - 0.0035 * bump(u, 0.06) * dir(0, -1)
-    const calfInner = 0.0085 * bump(u + 0.27, 0.13) * dir(-0.65, -1)
-    const calfOuter = 0.0065 * bump(u + 0.23, 0.12) * dir(0.75, -1)
+    const calfInner = 0.0072 * bump(u + 0.27, 0.13) * dir(-0.65, -1)
+    const calfOuter = 0.0054 * bump(u + 0.23, 0.12) * dir(0.75, -1)
     const shin = 0.003 * bump(u + 0.32, 0.2) * dir(0.5, 1)
     const achilles = -0.003 * bump(u + 0.8, 0.12) * (dir(1, -0.7) + dir(-1, -0.7))
     // The inner ankle bone sits higher than the outer one
