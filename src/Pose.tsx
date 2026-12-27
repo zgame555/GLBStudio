@@ -58,7 +58,8 @@ import {
   type WeightBrushMode,
   type WeightSnapshot,
 } from './weightPaint'
-import { applyVrmExpressions } from './vrm'
+import { applyVrmExpressions, findFaceRig, readFaceWeights } from './vrm'
+import { FaceExpressions } from './FaceExpressions'
 import { EXPORT_PRESETS, type ExportPresetId } from './exportPresets'
 import {
   POSE_PRESETS,
@@ -222,8 +223,9 @@ export function Pose({
   const weightUndo = useRef<WeightSnapshot[]>([])
   const [weightUndoCount, setWeightUndoCount] = useState(0)
 
-  // VRM expressions
-  const [vrmWeights, setVrmWeights] = useState<Record<string, number>>({})
+  // Facial expressions (VRM or built-in anime face morphs)
+  const face = useMemo(() => findFaceRig(m), [m])
+  const [vrmWeights, setVrmWeights] = useState<Record<string, number>>(() => (m.vrm ? {} : readFaceWeights(face)))
   const mixamoInput = useRef<HTMLInputElement>(null)
 
   const locations = useRef<(Vector3 | undefined)[]>([])
@@ -294,6 +296,7 @@ export function Pose({
         pose: {
           rotations: last.current.map((a) => (a ? ([...a] as Angles) : zero())),
           positions: locations.current.map((p) => (p ? ([p.x, p.y, p.z] as [number, number, number]) : null)),
+          expressions: vrmWeights,
         },
       }),
     }
@@ -306,6 +309,7 @@ export function Pose({
     restoredOnce.current = true
     locations.current = initialPoseState.positions.map((p) => (p ? new Vector3(p[0], p[1], p[2]) : undefined))
     if (initialPoseState.rotations.length) apply(initialPoseState.rotations)
+    if (initialPoseState.expressions) setExpressions(initialPoseState.expressions)
   }, [bones.length])
 
   const remember = () => {
@@ -697,14 +701,9 @@ export function Pose({
     })
     locations.current = res.positions
     apply(res.rotation, true)
-    if (m.vrm?.expressions.length) {
-      const nextExpr =
-        presetPose.id === 'rest' ? {} : resolvePoseVrmWeights(presetPose, m.vrm, 1)
-      if (presetPose.id === 'rest' || Object.keys(nextExpr).length) {
-        setVrmWeights(nextExpr)
-        applyVrmExpressions(m.vrm, nextExpr, v.refs)
-        v.dirty = true
-      }
+    if (face) {
+      const nextExpr = presetPose.id === 'rest' ? {} : resolvePoseVrmWeights(presetPose, face, 1)
+      if (presetPose.id === 'rest' || Object.keys(nextExpr).length) setExpressions(nextExpr)
     }
     if (presetPose.id === 'rest' || presetPose.id === 'tpose' || presetPose.id === 'guard') v.fitPose()
   }
@@ -722,12 +721,7 @@ export function Pose({
     })
     locations.current = res.positions
     apply(res.rotation, true)
-    if (m.vrm?.expressions.length && chosen.vrmExpressions) {
-      const nextExpr = resolvePoseVrmWeights(chosen, m.vrm, pct / 100)
-      setVrmWeights(nextExpr)
-      applyVrmExpressions(m.vrm, nextExpr, v.refs)
-      v.dirty = true
-    }
+    if (face && chosen.vrmExpressions) setExpressions(resolvePoseVrmWeights(chosen, face, pct / 100))
   }
 
   function handleSaveCustomPose() {
@@ -794,11 +788,10 @@ export function Pose({
     }
   }
 
-  const handleVrmExpr = (exprName: string, val: number) => {
-    if (!m.vrm) return
-    const next = { ...vrmWeights, [exprName]: val }
+  const setExpressions = (next: Record<string, number>) => {
+    if (!face) return
     setVrmWeights(next)
-    applyVrmExpressions(m.vrm, next, v.refs)
+    applyVrmExpressions(face, next, v.refs)
     v.dirty = true
     v.thumbDirty = true
   }
@@ -1242,6 +1235,16 @@ export function Pose({
                   </div>
                 )}
 
+                {face && (
+                  <FaceExpressions
+                    face={face}
+                    isVrm={!!m.vrm}
+                    weights={vrmWeights}
+                    lang={lang}
+                    onChange={setExpressions}
+                  />
+                )}
+
                 {/* Character Pose Library */}
                 <div className="sectionLabel">
                   <PersonStanding />
@@ -1666,46 +1669,6 @@ export function Pose({
                   <GitCompareArrows />
                   {t('จับคู่กระดูกเองก่อนนำเข้า', 'Custom Bone Map import')}
                 </button>
-
-                {/* VRM Expressions */}
-                {!!m.vrm?.expressions.length && (
-                  <>
-                    <div className="sectionLabel">
-                      <Smile />
-                      <h3>{t('สีหน้า VRM', 'VRM Expressions')}</h3>
-                      <div className="flex" />
-                      <button
-                        className="icon"
-                        title={t('คืนค่า', 'Reset')}
-                        onClick={() => {
-                          setVrmWeights({})
-                          if (m.vrm) applyVrmExpressions(m.vrm, {}, v.refs)
-                          v.dirty = true
-                        }}
-                      >
-                        <RotateCcw />
-                      </button>
-                    </div>
-                    <div className="vrmExprList">
-                      {m.vrm.expressions.slice(0, 14).map((expr) => (
-                        <label key={expr.name} className="texSlider">
-                          <div>
-                            <span>{expr.name}</span>
-                            <small>{Math.round((vrmWeights[expr.name] ?? 0) * 100)}%</small>
-                          </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={1}
-                            step={0.01}
-                            value={vrmWeights[expr.name] ?? 0}
-                            onChange={(e) => handleVrmExpr(expr.name, +e.target.value)}
-                          />
-                        </label>
-                      ))}
-                    </div>
-                  </>
-                )}
 
                 {custom && def && (
                   <>

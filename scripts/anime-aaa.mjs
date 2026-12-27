@@ -117,9 +117,32 @@ const hash2 = (x, y) => {
 // =========================================================================
 // 2. PROCEDURAL AAA ANIME TEXTURES (Warm, rich PBR contrast — never washed out!)
 // =========================================================================
+const FACE_PX = 512
+/** Facial feature layout in face-texture pixels, shared by the painter and the sculpted features. */
+function faceLayout(female) {
+  return {
+    eyeY: FACE_PX * (female ? 0.555 : 0.545),
+    eyeOffsetX: FACE_PX * (female ? 0.125 : 0.124),
+    eyeRx: FACE_PX * (female ? 0.068 : 0.062),
+    eyeRy: FACE_PX * (female ? 0.066 : 0.048),
+    mouthY: FACE_PX * (female ? 0.755 : 0.75),
+    mouthW: FACE_PX * (female ? 0.046 : 0.054),
+  }
+}
+// Solid colour swatches in the unused strip above the forehead (v < 0.06), sampled by feature meshes.
+const SWATCH_W = 64
+const SWATCH_H = 28
+const SWATCHES = ['lash', 'brow', 'crease', 'mouth']
+const SCLERA_RX = 1.05
+const SCLERA_RY = 1.25
+const swatchUv = (name, v = 0.5) => [
+  ((SWATCHES.indexOf(name) + 0.5) * SWATCH_W) / FACE_PX,
+  (4 + v * (SWATCH_H - 8)) / FACE_PX,
+]
+
 function buildFaceTexture(female) {
-  const W = 512
-  const H = 512
+  const W = FACE_PX
+  const H = FACE_PX
   // Warm sculpted anime skin tone calibrated for Three.js ACESFilmic lighting
   const baseSkin = female ? [246, 206, 186] : [235, 190, 165]
   const c = makeCanvas(W, H, baseSkin[0], baseSkin[1], baseSkin[2])
@@ -154,24 +177,16 @@ function buildFaceTexture(female) {
   c.fillEllipse(W * 0.5, H * 0.612, 4.5, 14, 255, 236, 224, 0.32, 0.85)
   c.fillEllipse(W * 0.506, H * 0.658, 5.5, 3.8, 188, 122, 108, 0.44, 0.72)
 
-  // Anime mouth & soft tinted lips
-  const my = H * (female ? 0.755 : 0.75)
-  const mw = W * (female ? 0.046 : 0.054)
+  const { eyeY, eyeOffsetX, eyeRx, eyeRy, mouthY: my, mouthW: mw } = faceLayout(female)
+  // Soft tinted lips (the mouth itself is sculpted, see sculptFace)
   if (female) {
     c.fillEllipse(W * 0.5, my + 4.5, mw * 0.74, 6.5, 232, 126, 136, 0.58, 0.72)
     c.fillEllipse(W * 0.5, my + 7, mw * 0.36, 2.4, 255, 220, 224, 0.58, 0.6)
-    c.strokeQuadBezier([W * 0.5 - mw, my - 1], [W * 0.5, my + 5], [W * 0.5 + mw, my - 1], 2.0, 142, 64, 70, 0.85)
   } else {
     c.fillEllipse(W * 0.5, my + 5, mw * 0.62, 4.5, 198, 128, 114, 0.36, 0.75)
-    c.strokeQuadBezier([W * 0.5 - mw, my + 1], [W * 0.5, my + 4], [W * 0.5 + mw, my], 2.1, 126, 70, 62, 0.85)
   }
 
   // HIGH-CRAFT MULTI-TONE ANIME EYES (aligned exactly to frontal UV projection!)
-  const eyeY = H * (female ? 0.555 : 0.545)
-  const eyeOffsetX = W * (female ? 0.125 : 0.124)
-  const eyeRx = W * (female ? 0.068 : 0.062)
-  const eyeRy = H * (female ? 0.066 : 0.048)
-
   const irisTop = female ? [68, 42, 144] : [18, 52, 136]
   const irisMid = female ? [142, 92, 228] : [38, 132, 236]
   const irisBot = female ? [246, 182, 242] : [116, 230, 255]
@@ -180,8 +195,8 @@ function buildFaceTexture(female) {
 
   for (const side of [-1, 1]) {
     const ex = W * 0.5 + side * eyeOffsetX
-    c.fillEllipse(ex, eyeY - eyeRy * 0.78, eyeRx * 1.05, eyeRy * 0.38, 194, 142, 138, 0.36, 0.8)
-    c.fillEllipse(ex, eyeY, eyeRx, eyeRy, 252, 252, 255, 1, 0.16)
+    // Sclera is painted taller than the neutral eye opening: sculpted lids reveal it when surprised
+    c.fillEllipse(ex, eyeY, eyeRx * SCLERA_RX, eyeRy * SCLERA_RY, 252, 252, 255, 1, 0.1)
     c.fillEllipse(ex, eyeY - eyeRy * 0.36, eyeRx * 0.96, eyeRy * 0.45, 202, 208, 232, 0.55, 0.7)
 
     const irx = eyeRx * (female ? 0.66 : 0.62)
@@ -229,65 +244,22 @@ function buildFaceTexture(female) {
     c.fillEllipse(ex + irx * 0.35, eyeY + iry * 0.28, irx * 0.14, iry * 0.13, 255, 255, 255, 0.92, 0.25)
     c.fillEllipse(ex + irx * 0.14, eyeY - iry * 0.5, irx * 0.1, iry * 0.08, 255, 255, 255, 0.78, 0.3)
 
-    // Upper eyelash arch + outer sweep
-    c.strokeQuadBezier(
-      [ex - side * eyeRx * 1.0, eyeY + eyeRy * 0.1],
-      [ex + side * eyeRx * 0.04, eyeY - eyeRy * 1.22],
-      [ex + side * eyeRx * 1.12, eyeY - eyeRy * (female ? 0.1 : 0.02)],
-      female ? 5.8 : 4.8,
-      lashColor[0],
-      lashColor[1],
-      lashColor[2],
-      1,
-    )
-    if (female) {
-      c.strokeQuadBezier(
-        [ex + side * eyeRx * 0.88, eyeY - eyeRy * 0.34],
-        [ex + side * eyeRx * 1.14, eyeY - eyeRy * 0.16],
-        [ex + side * eyeRx * 1.28, eyeY - eyeRy * 0.34],
-        2.8,
-        lashColor[0],
-        lashColor[1],
-        lashColor[2],
-        0.95,
-      )
-      c.strokeQuadBezier(
-        [ex - side * eyeRx * 0.45, eyeY + eyeRy * 0.96],
-        [ex + side * eyeRx * 0.08, eyeY + eyeRy * 1.04],
-        [ex + side * eyeRx * 0.72, eyeY + eyeRy * 0.86],
-        1.7,
-        lashColor[0],
-        lashColor[1],
-        lashColor[2],
-        0.58,
-      )
-    }
-
-    // Eyelid crease
-    c.strokeQuadBezier(
-      [ex - side * eyeRx * 0.72, eyeY - eyeRy * 1.05],
-      [ex, eyeY - eyeRy * 1.46],
-      [ex + side * eyeRx * 0.82, eyeY - eyeRy * 1.05],
-      1.4,
-      152,
-      104,
-      98,
-      0.58,
-    )
-
-    // Eyebrows
-    const browY = eyeY - eyeRy * (female ? 1.62 : 1.7)
-    c.strokeQuadBezier(
-      [ex - side * eyeRx * 0.92, browY + (female ? 4 : 6)],
-      [ex, browY - (female ? 6 : 3)],
-      [ex + side * eyeRx * 1.02, browY + (female ? 2 : -2)],
-      female ? 3.2 : 4.6,
-      browColor[0],
-      browColor[1],
-      browColor[2],
-      0.92,
-    )
   }
+
+  const mouthLine = female ? [142, 64, 70] : [126, 70, 62]
+  const swatchColors = {
+    lash: () => lashColor,
+    brow: () => browColor,
+    crease: () => (female ? [196, 148, 138] : [190, 142, 126]),
+    // dark lip line -> deep red cavity -> tongue -> lip line
+    mouth: (v) => (v < 0.2 || v > 0.8 ? mouthLine : v < 0.5 ? [112, 34, 44] : [222, 112, 116]),
+  }
+  SWATCHES.forEach((name, i) => {
+    for (let y = 0; y < SWATCH_H; y++) {
+      const col = swatchColors[name](clamp((y - 4) / (SWATCH_H - 8), 0, 1))
+      for (let x = 0; x < SWATCH_W; x++) c.blend(i * SWATCH_W + x, y, ...col, 1)
+    }
+  })
 
   return encodePng(W, H, c.buf)
 }
@@ -415,6 +387,35 @@ function buildArmorTexture(hexBase, hexTrim, hexRune) {
     }
   }
   return encodePng(W, H, c.buf)
+}
+
+// =========================================================================
+// 2b. FACIAL EXPRESSIONS (VRM 1.0 preset names, so pose presets drive them too)
+// =========================================================================
+const EXPRESSIONS = ['blink', 'happy', 'surprised', 'angry', 'sad', 'blinkLeft']
+// upper/lower: lid mid-point in eye radii (down is positive); slant > 0 lowers the inner half;
+// browIn/browOut: inner/outer brow offset in eye radii.
+const EYE_NEUTRAL = { upper: -0.8, lower: 0.94, slant: 0, browIn: 0, browOut: 0 }
+const EYE_CLOSED = { upper: 0.5, lower: 0.46, browIn: 0.1, browOut: 0.1 }
+const EYES = {
+  blink: EYE_CLOSED,
+  happy: { upper: -0.62, lower: 0.5, browIn: -0.18, browOut: -0.12 },
+  surprised: { upper: -1.1, lower: 1.08, browIn: -0.5, browOut: -0.45 },
+  angry: { upper: -0.5, lower: 0.72, slant: 0.42, browIn: 0.62, browOut: -0.22 },
+  sad: { upper: -0.55, lower: 0.86, slant: -0.36, browIn: -0.5, browOut: 0.28 },
+}
+/** `side` +1 is the character's left (+X). */
+function eyeShape(name, side) {
+  const shape = name === 'blinkLeft' ? (side > 0 ? EYE_CLOSED : {}) : EYES[name]
+  return { ...EYE_NEUTRAL, ...shape }
+}
+// Offsets in face-texture pixels (down is positive); width scales the neutral half-width.
+const MOUTH = {
+  neutral: { width: 1, corner: 0, top: 1, bottom: 3.6, round: 2 },
+  happy: { width: 1.3, corner: -5, top: 1, bottom: 13, round: 2 },
+  surprised: { width: 0.55, corner: 5, top: -4, bottom: 15, round: 2.4 },
+  angry: { width: 0.95, corner: 6, top: -1.5, bottom: 1.8, round: 2 },
+  sad: { width: 0.8, corner: 5.5, top: 0, bottom: 2.8, round: 2 },
 }
 
 // =========================================================================
@@ -1268,6 +1269,157 @@ function generateCharacter(gender) {
     )
   })
 
+  /**
+   * Eyelids, lashes, creases, brows and mouth as thin sheets hugging the painted face.
+   * Every sheet is evaluated once neutral and once per expression, so topology always matches
+   * and the difference becomes a glTF morph target.
+   */
+  function sculptFace(m) {
+    const L = faceLayout(female)
+    const head = bucket(m)
+    const headFloats = head.p.length
+    const toWorld = ([px, py]) => [
+      ((px / FACE_PX - 0.5) / 0.34) * headWidth * 1.1,
+      h0 + ((0.92 - py / FACE_PX) / 0.84) * hH,
+    ]
+    // Frontmost point and smooth normal of the head surface at face pixel `px`
+    const surface = (px) => {
+      const [x, y] = toWorld(px)
+      let best = null
+      for (let i = 0; i < headFloats; i += 9) {
+        const [ax, ay, az, bx, by, bz, cx, cy, cz] = head.p.slice(i, i + 9)
+        const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+        if (Math.abs(det) < 1e-12) continue
+        const a = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det
+        const b = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det
+        const w = [a, b, 1 - a - b]
+        if (Math.min(...w) < -1e-6) continue
+        const z = a * az + b * bz + w[2] * cz
+        if (best && z <= best.p[2]) continue
+        const n = [0, 1, 2].map((k) => w.reduce((sum, wi, c) => sum + wi * head.n[i + c * 3 + k], 0))
+        best = { p: [x, y, z], n: v(n).normalize().toArray() }
+      }
+      if (!best) throw new Error(`Face feature is off the head surface at ${px}`)
+      return best
+    }
+
+    /** rows(expression) -> grid of { px, lift, uv }; grid shape must not depend on the expression. */
+    const sheet = (rows) => {
+      const solve = (name) =>
+        rows(name).map((row) =>
+          row.map(({ px, lift, uv }) => {
+            const { p, n } = surface(px)
+            return { p: [p[0], p[1], p[2] + lift], n, uv }
+          }),
+        )
+      const base = solve('neutral')
+      const targets = EXPRESSIONS.map(solve)
+      head.d ??= new Map()
+      const emit = (r, i) => {
+        const { p, n, uv } = base[r][i]
+        head.d.set(head.p.length / 3, targets.map((t) => t[r][i].p.map((value, k) => value - p[k])))
+        head.p.push(...p)
+        head.n.push(...n)
+        head.uv.push(...uv)
+      }
+      for (let r = 0; r < base.length - 1; r++) {
+        for (let i = 0; i < base[r].length - 1; i++) {
+          const [a, b, c] = [base[r][i].p, base[r][i + 1].p, base[r + 1][i].p]
+          const front = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0
+          const quadIdx = [[r, i], [r, i + 1], [r + 1, i + 1], [r, i], [r + 1, i + 1], [r + 1, i]]
+          if (!front) quadIdx.reverse()
+          for (const [rr, ii] of quadIdx) emit(rr, ii)
+        }
+      }
+    }
+    const span = (cols, fn) => Array.from({ length: cols + 1 }, (_, i) => fn((i / cols) * 2 - 1))
+
+    for (const side of [1, -1]) {
+      const ex = FACE_PX * 0.5 + side * L.eyeOffsetX
+      const at = (a, b) => [ex + side * L.eyeRx * a, L.eyeY + L.eyeRy * b]
+      const eye = (name) => eyeShape(name, side)
+      const corner = (s) => lerp(0.14, -0.04, (s + 1) / 2)
+      // Eye opening edges: s runs from the inner (-1) to the outer (+1) corner
+      const upper = (e, s) =>
+        corner(s) + (e.upper - 0.05) * (1 - Math.abs(s) ** 2.4) + e.slant * -s * (1 - s * s)
+      const lower = (e, s) => corner(s) + (e.lower - 0.05) * (1 - Math.abs(s) ** 2.2)
+      const rim = (s, sign) => corner(s) + sign * (0.14 + (sign > 0 ? 1.2 : 1.42) * Math.sqrt(Math.max(0, 1 - s * s)))
+      const edgeA = (s) => s * 1.06
+      const rimA = (s) => s * 1.16
+      const skinUv = (s, sign) => at(rimA(s), rim(s, sign)).map((q) => q / FACE_PX)
+
+      const lid = (edge, sign, lift) =>
+        sheet((name) => {
+          const e = eye(name)
+          return [0, 0.2, 0.6, 1].map((t) =>
+            span(12, (s) => ({
+              px: at(lerp(rimA(s), edgeA(s), t), lerp(rim(s, sign), edge(e, s), t)),
+              lift: lerp(0.0002, lift, Math.min(1, t * 5)),
+              uv: skinUv(s, sign),
+            })),
+          )
+        })
+      lid(lower, 1, 0.0009)
+      lid(upper, -1, 0.0013)
+
+      // A ribbon follows a centre line; top/bottom are offsets in eye-radius units
+      const ribbon = (swatch, lift, cols, line) =>
+        sheet((name) => {
+          const pts = span(cols, (s) => line(eye(name), s))
+          return [0, 1].map((t) =>
+            pts.map(({ a, b, up, down }) => ({
+              px: at(a, b + lerp(-up, down, t)),
+              lift,
+              uv: swatchUv(swatch),
+            })),
+          )
+        })
+      const px = 1 / L.eyeRy // one texture pixel in eye-radius units
+      const wing = female ? 0.24 : 0.12
+      ribbon('lash', 0.0017, 14, (e, s) => {
+        const outer = smooth(0.55, 1, s)
+        const thick = (female ? 7.5 : 6) * (0.3 + 0.7 * smooth(-1, 0.1, s)) * (1 - 0.8 * smooth(0.8, 1, s))
+        return {
+          a: edgeA(s) + wing * outer,
+          b: upper(e, s) - outer * wing * 0.9,
+          up: thick * px,
+          down: 1.2 * px,
+        }
+      })
+      ribbon('lash', 0.0013, 10, (e, s) => {
+        const t = lerp(-0.35, 0.92, (s + 1) / 2)
+        return { a: edgeA(t), b: lower(e, t), up: 0.2 * px, down: (female ? 1.7 : 1.3) * (0.35 + 0.65 * smooth(-1, 0.4, s)) * px }
+      })
+      ribbon('crease', 0.0015, 10, (e, s) => {
+        const t = s * 0.8
+        // The double-eyelid fold follows the lid only partly
+        const b = lerp(upper({ ...e, upper: -0.78, slant: 0 }, t), upper(e, t), 0.35) - 0.36
+        return { a: edgeA(t), b, up: 0.9 * px, down: 0.9 * (1 - Math.abs(s) * 0.7) * px }
+      })
+      ribbon('brow', 0.0021, 10, (e, s) => {
+        const arch = (female ? -0.3 : -0.28) * (1 - s * s)
+        const rise = lerp(e.browIn, e.browOut, (s + 1) / 2)
+        const half = (female ? 3 : 4.4) * (0.4 + 0.6 * Math.sin(((1 - s) / 2) ** 0.6 * Math.PI * 0.8 + 0.25))
+        return { a: s * 0.98, b: (female ? -1.58 : -1.66) + arch + rise, up: half * px, down: half * px }
+      })
+    }
+
+    sheet((name) => {
+      const e = { ...MOUTH.neutral, ...MOUTH[name] }
+      const edge = (mid, s, thin) => e.corner + (mid - e.corner) * (1 - Math.abs(s) ** e.round) + thin
+      return [0, 0.25, 0.75, 1].map((t) =>
+        span(12, (s) => ({
+          px: [
+            FACE_PX * 0.5 + s * L.mouthW * e.width,
+            L.mouthY + lerp(edge(e.top, s, -0.5), edge(e.bottom, s, 0.5), t),
+          ],
+          lift: 0.0012,
+          uv: swatchUv('mouth', t),
+        })),
+      )
+    })
+  }
+
   // =========================================================================
   // PART 2: AAA SCULPTED ANIME HEAD WITH EXACT FRONTAL UV PROJECTION
   // =========================================================================
@@ -1298,6 +1450,7 @@ function generateCharacter(gender) {
     36,
     { uvFn: faceUv },
   )
+  sculptFace(faceMat)
   // Cute sculpted 3D anime nose
   smoothOrb(skinMat, 0, h0 + hH * 0.36, headDepth * 0.94, 0.0055, 0.0095, 0.0095, 1)
   // Anime ears
@@ -2009,6 +2162,10 @@ function generateCharacter(gender) {
     return root.accessors.push(item) - 1
   }
 
+  function zeroAttrib(count) {
+    return root.accessors.push({ componentType: 5126, type: 'VEC3', count, min: [0, 0, 0], max: [0, 0, 0] }) - 1
+  }
+
   function indexAttrib(indices) {
     const use32 = indices.some((idx) => idx > 65535)
     const raw = Buffer.from((use32 ? new Uint32Array(indices) : new Uint16Array(indices)).buffer)
@@ -2026,7 +2183,8 @@ function generateCharacter(gender) {
   let totalTriangles = 0
   for (const name of PART_ORDER) {
     const primitives = []
-    for (const [materialIndex, { p, n, uv }] of geom.get(name)) {
+    const hasMorphs = [...geom.get(name).values()].some((b) => b.d)
+    for (const [materialIndex, { p, n, uv, d }] of geom.get(name)) {
       totalTriangles += p.length / 9
       const hasTex = Boolean(mats[materialIndex].pbrMetallicRoughness?.baseColorTexture)
       const vMap = new Map()
@@ -2034,6 +2192,7 @@ function generateCharacter(gender) {
       const inorm = []
       const iuv = []
       const indices = []
+      const deltas = EXPRESSIONS.map(() => [])
       const vertCount = p.length / 3
       for (let k = 0; k < vertCount; k++) {
         const px = p[k * 3]
@@ -2045,6 +2204,7 @@ function generateCharacter(gender) {
         const u = uv[k * 2]
         const vv = uv[k * 2 + 1]
         const key = `${Math.round(px * 1e4)},${Math.round(py * 1e4)},${Math.round(pz * 1e4)},${Math.round(nx * 1e3)},${Math.round(ny * 1e3)},${Math.round(nz * 1e3)},${Math.round(u * 1e3)},${Math.round(vv * 1e3)}`
+          + (d?.has(k) ? d.get(k).flat().map((value) => Math.round(value * 1e5)).join() : '')
         let idx = vMap.get(key)
         if (idx === undefined) {
           idx = ip.length / 3
@@ -2052,6 +2212,7 @@ function generateCharacter(gender) {
           ip.push(px, py, pz)
           inorm.push(nx, ny, nz)
           if (hasTex) iuv.push(u, vv)
+          if (d) deltas.forEach((list, e) => list.push(...(d.get(k)?.[e] ?? [0, 0, 0])))
         }
         indices.push(idx)
       }
@@ -2064,11 +2225,19 @@ function generateCharacter(gender) {
         attributes,
         indices: indexAttrib(indices),
         material: materialIndex,
+        // Every primitive of a mesh needs the same targets; untouched ones use bufferless (all-zero) accessors
+        ...(hasMorphs && {
+          targets: deltas.map((list) => ({ POSITION: d ? attrib(list, 3, true) : zeroAttrib(ip.length / 3) })),
+        }),
       })
     }
     root.scenes[0].nodes.push(root.nodes.length)
     root.nodes.push({ name, mesh: root.meshes.length })
-    root.meshes.push({ name, primitives })
+    root.meshes.push({
+      name,
+      primitives,
+      ...(hasMorphs && { weights: EXPRESSIONS.map(() => 0), extras: { targetNames: EXPRESSIONS } }),
+    })
   }
 
   root.buffers.push({ byteLength: offset })

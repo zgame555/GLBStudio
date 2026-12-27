@@ -23,6 +23,35 @@ export interface VrmInfo {
   expressions: VrmExpression[]
 }
 
+/** Anything whose face can be posed through named, weighted morph targets. */
+export type FaceRig = Pick<VrmInfo, 'expressions'>
+
+/** Morph target names baked into the bundled anime characters (scripts/anime-aaa.mjs). */
+export const FACE_MORPHS = ['blink', 'happy', 'surprised', 'angry', 'sad', 'blinkLeft'] as const
+
+/** The model's VRM expressions, or its built-in anime face morphs when it is a plain GLB. */
+export function findFaceRig(model: { vrm?: VrmInfo; sources: { mesh: T.Mesh }[] }): FaceRig | undefined {
+  if (model.vrm) return model.vrm.expressions.length ? model.vrm : undefined
+  const expressions = FACE_MORPHS.map((name) => ({
+    name,
+    binds: model.sources.flatMap(({ mesh }) => {
+      const index = mesh.morphTargetDictionary?.[name]
+      return index === undefined || !mesh.morphTargetInfluences ? [] : [{ mesh, index, weight: 1 }]
+    }),
+  }))
+  // Require the full set so unrelated GLBs with one similarly named morph keep their own weights.
+  return expressions.every((expr) => expr.binds.length) ? { expressions } : undefined
+}
+
+/** Weights currently applied to the meshes, e.g. a face saved inside an exported GLB. */
+export function readFaceWeights(face: FaceRig | undefined): Record<string, number> {
+  const entries = (face?.expressions ?? []).map(({ name, binds: [bind] }): [string, number] => [
+    name,
+    (bind.mesh.morphTargetInfluences?.[bind.index] ?? 0) / (bind.weight || 1),
+  ])
+  return Object.fromEntries(entries.filter(([, weight]) => weight > 0))
+}
+
 export const VRM_EXTENSIONS = [
   'VRM',
   'VRMC_vrm',
@@ -187,7 +216,7 @@ export function extractVrmInfo(gltf: GLTF, json: any): VrmInfo | undefined {
 
 /** Apply VRM expression weights (0..1) to source meshes and optional cloned display meshes. */
 export function applyVrmExpressions(
-  vrm: VrmInfo,
+  vrm: FaceRig,
   weights: Record<string, number>,
   refs?: Map<T.Mesh, T.Mesh>,
 ) {

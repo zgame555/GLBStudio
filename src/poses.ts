@@ -1,5 +1,5 @@
 import * as T from 'three'
-import type { VrmInfo } from './vrm'
+import type { FaceRig, VrmInfo } from './vrm'
 import { mapSkeletonToCanonical, type CanonicalBone } from './mixamo'
 import { computeRestWorldQuaternions, type Angles } from './mirror'
 import {
@@ -2618,7 +2618,7 @@ const VRM_EXPRESSION_ALIASES: Record<string, readonly string[]> = {
  */
 export function resolvePoseVrmWeights(
   preset: PosePreset,
-  vrm: VrmInfo,
+  vrm: FaceRig,
   blend = 1,
 ): Record<string, number> {
   const out: Record<string, number> = {}

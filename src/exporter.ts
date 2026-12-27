@@ -319,6 +319,17 @@ function releaseCheck(scene: THREE.Object3D) {
   })
 }
 
+/** Meshes can only become primitives of one glTF mesh when their morph targets and weights agree. */
+function sameMorphs(a: THREE.Mesh, b: THREE.Mesh): boolean {
+  const signature = (mesh: THREE.Mesh) =>
+    JSON.stringify([
+      Object.entries(mesh.morphTargetDictionary ?? {}),
+      mesh.morphTargetInfluences ?? [],
+      Object.entries(mesh.geometry.morphAttributes).map(([key, attrs]) => [key, attrs.length]),
+    ])
+  return signature(a) === signature(b)
+}
+
 // An attached skin already carries its original mesh world matrix in
 // bindMatrix. glTF ignores skin-node parent transforms, so generated skins
 // can be exported at the scene root without losing the original placement.
@@ -350,9 +361,10 @@ function liftGeneratedSkins(
     if (animatedUuids.has(node.uuid) || (node.parent && animatedUuids.has(node.parent.uuid))) continue
     const owner = source.parent!
     const group = source.userData.autoRigGroup
-    const matches = group && !node.morphTargetInfluences && !Array.isArray(node.material)
+    const matches = group && !Array.isArray(node.material)
     const first = parents.get(owner)
-    if (matches && first && first[0].bindMatrix.equals(node.bindMatrix)) first.push(node)
+    if (matches && first && first[0].bindMatrix.equals(node.bindMatrix) && sameMorphs(first[0], node))
+      first.push(node)
     else {
       const groupNodes = [node]
       if (matches) parents.set(owner, groupNodes)

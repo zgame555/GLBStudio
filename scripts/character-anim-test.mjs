@@ -26,6 +26,7 @@ const { readModel, range, asFaces, concat } = await import('../src/model.ts')
 const { humanoid, rigModel } = await import('../src/rig.ts')
 const { autoNameJointsForMixamo } = await import('../src/mixamo.ts')
 const { exportPart } = await import('../src/exporter.ts')
+const { FACE_MORPHS, applyVrmExpressions, findFaceRig, readFaceWeights } = await import('../src/vrm.ts')
 const {
   ANIME_OUTFIT_PRESETS,
   applyAnimeOutfit,
@@ -419,6 +420,39 @@ for (const [gender, relPath, expectedFile, minHipsY, maxHipsY] of [
     new Int32Array(animeBase.count).fill(-1),
     starterParts,
   )
+  // Six facial expressions: present, visible, and carried through rigging and export
+  const face = findFaceRig(animeRigged)
+  assert.deepEqual(face?.expressions.map((e) => e.name), [...FACE_MORPHS])
+  assert.equal(resolvePoseVrmWeights(happyPreset, face, 1).happy, 1)
+  for (const { name, binds } of face.expressions) {
+    const moved = binds.map(({ mesh, index }) => {
+      const { array } = mesh.geometry.morphAttributes.position[index]
+      return array.reduce((most, d) => Math.max(most, Math.abs(d)), 0)
+    })
+    const furthest = Math.max(...moved)
+    assert.ok(furthest > 0.004 && furthest < 0.04, `${gender} ${name} moves the face by ${furthest} m`)
+  }
+  applyVrmExpressions(face, { happy: 1, blinkLeft: 0.5 })
+  assert.deepEqual(readFaceWeights(face), { happy: 1, blinkLeft: 0.5 })
+  const headFaces = new Map(
+    animeRigged.sources
+      .filter((s) => s.node.name === 'Face_Head')
+      .map((s) => [s.mesh, Uint32Array.from({ length: s.n }, (_, i) => i)]),
+  )
+  const faceGlb = await exportPart({
+    root: animeRigged.gltf.scene,
+    parser: animeRigged.gltf.parser,
+    faces: headFaces,
+    name: 'Face',
+    pivot: 'original',
+    keepRig: true,
+    animations: false,
+    clips: [],
+  })
+  const reopened = await readModel(faceGlb.bytes.buffer, 'Face.glb')
+  assert.deepEqual(readFaceWeights(findFaceRig(reopened)), { happy: 1, blinkLeft: 0.5 })
+  assert.deepEqual(reopened.parts.map((p) => p.name), ['Face_Head'], `${gender} head must reopen as one part`)
+  applyVrmExpressions(face, {})
   const animeMixamo = rigModel(
     animeBase,
     autoNameJointsForMixamo(animeJoints).joints,

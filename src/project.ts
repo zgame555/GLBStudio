@@ -26,6 +26,8 @@ export interface SerializedClip {
 export interface ProjectPoseState {
   rotations: Angles[]
   positions: Array<[number, number, number] | null>
+  /** Facial expression weights by name; absent in projects saved before expressions existed. */
+  expressions?: Record<string, number>
 }
 
 export interface ProjectExportSettings {
