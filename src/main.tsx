@@ -3,10 +3,11 @@ import { Timeline } from './components/Timeline'
 import { TextureEditor } from './components/TextureEditor'
 import { BoneMapper } from './components/BoneMapper'
 import { GcdBrowser } from './components/gcd/GcdBrowser'
+import { MotionPanel } from './components/gcd/MotionPanel'
 import { HeaderBar } from './components/layout/HeaderBar'
 import { PartsSidebar } from './components/layout/PartsSidebar'
 import { ViewportOverlay } from './components/layout/ViewportOverlay'
-import { InspectorPanel } from './components/layout/InspectorPanel'
+import { InspectorPanel, type RightTab } from './components/layout/InspectorPanel'
 import { FooterBar } from './components/layout/FooterBar'
 import { StudioModals, type DialogKind } from './components/layout/StudioModals'
 import { Select, Toggle, num } from './components/ui/Primitives'
@@ -106,7 +107,18 @@ function App() {
     } catch {}
   }, [lang])
   const joints = useRef<HTMLCanvasElement>(null),
-    [pose, posing] = useState(false),
+    [rightTab, setRightTab] = useState<RightTab>('inspector'),
+    [motionSubTab, setMotionSubTab] = useState<'animations' | 'poses'>('animations'),
+    [rightWidth, setRightWidth] = useState<number | null>(() => {
+      try {
+        const saved = Number(localStorage.getItem('glb-parts-studio.rightWidth'))
+        return Number.isFinite(saved) && saved >= 276 ? saved : null
+      } catch {
+        return null
+      }
+    }),
+    pose = rightTab === 'pose',
+    posing = (on: boolean) => setRightTab(on ? 'pose' : 'inspector'),
     [base, original] = useState<Model>(),
     [session, reload] = useState(0)
   const cvs = useRef<HTMLCanvasElement>(null),
@@ -618,6 +630,28 @@ function App() {
       work('')
     }
   }
+  function resetLiveSkeletonToRest() {
+    if (!m) return
+    const rest = restPoseRef.current
+    if (!rest.initial.length || !rest.home.length) return
+    const bones: T.Bone[] = []
+    m.gltf.scene.traverse((o) => {
+      if (o instanceof T.Bone) bones.push(o)
+    })
+    bones.forEach((b, i) => {
+      if (rest.initial[i]) b.quaternion.copy(rest.initial[i])
+      if (rest.home[i]) b.position.copy(rest.home[i])
+      b.updateMatrix()
+      const joint = view.current?.joints[i]
+      if (joint) {
+        if (rest.initial[i]) joint.quaternion.copy(rest.initial[i])
+        if (rest.home[i]) joint.position.copy(rest.home[i])
+        joint.updateMatrix()
+      }
+    })
+    m.gltf.scene.updateMatrixWorld(true)
+    view.current?.sync()
+  }
   async function handleImportGcdAnimation(raw: ArrayBuffer, fileName: string, label: string) {
     if (!m) return
     if (!m.stats.bones) {
@@ -627,10 +661,15 @@ function App() {
     work(t('กำลังแปลงแอนิเมชัน Mixamo', 'Retargeting Mixamo animation'))
     percentage(0)
     try {
-      const { clips: imported, matchedBones } = await importMixamoAnimation(raw, fileName, m)
+      const rest = restPoseRef.current
+      const { clips: imported, matchedBones } = await importMixamoAnimation(raw, fileName, m, undefined, {
+        initial: rest.initial.length ? rest.initial : undefined,
+        home: rest.home.length ? rest.home : undefined,
+      })
       const nextClips = [...m.gltf.animations, ...imported]
       const newIdx = m.gltf.animations.length
       setShowTimeline(true)
+      resetLiveSkeletonToRest()
       updateClips(nextClips, newIdx)
       timeSet(0)
       view.current?.clip(newIdx, 0)
@@ -648,6 +687,18 @@ function App() {
     } finally {
       work('')
     }
+  }
+  function handleRightWidthChange(w: number | null) {
+    setRightWidth(w)
+    try {
+      if (w === null) localStorage.removeItem('glb-parts-studio.rightWidth')
+      else localStorage.setItem('glb-parts-studio.rightWidth', String(w))
+    } catch {}
+  }
+  function openMotionPanel(sub: 'animations' | 'poses') {
+    setMotionSubTab(sub)
+    setRightTab('anim')
+    if (window.innerWidth <= 960) open('right')
   }
   async function handleApplyGcdPose(
     raw: ArrayBuffer,
@@ -674,7 +725,7 @@ function App() {
       })
       setPlaying(false)
       if (view.current) view.current.playing = false
-      posing(true)
+      if (rightTab !== 'anim') setRightTab('pose')
       poseBridgeRef.current?.applyExternalPose(extracted, { saveToLibrary })
       flash(
         (saveToLibrary
@@ -721,11 +772,11 @@ function App() {
       work('')
     }
   }
-  function handleApplyQuickPose(presetId: 'rest' | 'tpose' | 'apose') {
+  function handleApplyQuickPose(presetId: string) {
     if (!m?.stats.bones) return
     setPlaying(false)
     if (view.current) view.current.playing = false
-    posing(true)
+    if (rightTab !== 'anim') setRightTab('pose')
     poseBridgeRef.current?.applyPresetById(presetId)
   }
   async function handleExportTurnaround() {
@@ -1038,10 +1089,15 @@ function App() {
     setBoneMapPending(null)
     work(t('กำลังแปลงแอนิเมชันตามการจับคู่', 'Retargeting with Bone Map'))
     try {
-      const { clips: imported, matchedBones } = await importMixamoAnimation(raw, srcFile.name, m, mapping)
+      const rest = restPoseRef.current
+      const { clips: imported, matchedBones } = await importMixamoAnimation(raw, srcFile.name, m, mapping, {
+        initial: rest.initial.length ? rest.initial : undefined,
+        home: rest.home.length ? rest.home : undefined,
+      })
       const nextClips = [...m.gltf.animations, ...imported]
       const newIdx = m.gltf.animations.length
       setShowTimeline(true)
+      resetLiveSkeletonToRest()
       updateClips(nextClips, newIdx)
       timeSet(0)
       view.current?.clip(newIdx, 0)
@@ -1132,6 +1188,7 @@ function App() {
       chooseClips(nextClips.map((c) => c.name))
       include(true)
       timeSet(0)
+      resetLiveSkeletonToRest()
       view.current?.clip(newIdx, 0, playing ? 0.22 : 0)
       setPlaying(true)
       model({ ...m })
@@ -1185,10 +1242,15 @@ function App() {
     percentage(0)
     try {
       const buf = await f.arrayBuffer()
-      const { clips: imported, matchedBones } = await importMixamoAnimation(buf, f.name, m)
+      const rest = restPoseRef.current
+      const { clips: imported, matchedBones } = await importMixamoAnimation(buf, f.name, m, undefined, {
+        initial: rest.initial.length ? rest.initial : undefined,
+        home: rest.home.length ? rest.home : undefined,
+      })
       const nextClips = [...m.gltf.animations, ...imported]
       const newIdx = m.gltf.animations.length
       setShowTimeline(true)
+      resetLiveSkeletonToRest()
       updateClips(nextClips, newIdx)
       timeSet(0)
       view.current?.clip(newIdx, 0)
@@ -1525,9 +1587,6 @@ function App() {
         onUndo={undo}
         onOpenHelp={() => show('help')}
         m={m}
-        hasAnimeWardrobe={hasAnimeWardrobe}
-        animeGender={animeGender}
-        onLoadBuiltin={loadBuiltinCharacter}
         onOpenGcd={(tab) => setGcdTab(tab)}
         localGcdAvailable={localGcdAvailable}
         fileInputRef={file}
@@ -1647,7 +1706,7 @@ function App() {
                 }}
                 onUpdateClips={updateClips}
                 onImportMixamo={handleImportMixamo}
-                onGenerateAnim={(id) => handleGenerateCharacterAnim(id, 1)}
+                onOpenAnimModal={() => openMotionPanel('animations')}
                 onMirrorClip={handleMirrorCurrentClip}
                 onSelectBoneName={(bn) => setSelectedBoneName(bn)}
               />
@@ -1674,16 +1733,32 @@ function App() {
         <InspectorPanel
           t={t}
           m={m}
-          pose={pose}
-          onSetPoseTab={(toPose) => {
-            if (toPose) {
+          rightTab={rightTab}
+          onSetRightTab={(tab) => {
+            if (tab === 'pose') {
               setPlaying(false)
               timeSet(0)
               pref({ tool: 'object', explode: 0, solo: false, bones: false })
             }
-            posing(toPose)
+            setRightTab(tab)
           }}
+          rightWidth={rightWidth}
+          onRightWidthChange={handleRightWidthChange}
           onCloseDrawer={() => open('')}
+          animSlot={
+            <MotionPanel
+              activeSubTab={motionSubTab}
+              onSubTabChange={setMotionSubTab}
+              lang={lang}
+              hasSkeleton={Boolean(m?.stats.bones)}
+              onImportAnimation={handleImportGcdAnimation}
+              onApplyPose={handleApplyGcdPose}
+              onExportPoseJson={handleExportGcdPoseJson}
+              onApplyQuickPose={handleApplyQuickPose}
+              onGenerateBuiltinAnim={(id) => handleGenerateCharacterAnim(id, 1)}
+              onLocalStatusChange={setLocalGcdAvailable}
+            />
+          }
           poseSlot={
             m && base && view.current ? (
               <Pose
@@ -1708,8 +1783,8 @@ function App() {
                 onPresetChange={setPreset}
                 onImportMixamo={handleImportMixamo}
                 onOpenBoneMapper={handleOpenBoneMapper}
-                onOpenGcdPoses={() => setGcdTab('poses')}
-                onOpenGcdAnimations={() => setGcdTab('animations')}
+                onOpenGcdPoses={() => openMotionPanel('poses')}
+                onOpenGcdAnimations={() => openMotionPanel('animations')}
                 onExportTurnaround={handleExportTurnaround}
                 onAttachEquipment={handleAttachEquipment}
                 onUpdateEquipment={handleUpdateEquipment}
@@ -1886,7 +1961,21 @@ function App() {
           onApplyPose={handleApplyGcdPose}
           onExportPoseJson={handleExportGcdPoseJson}
           onApplyQuickPose={handleApplyQuickPose}
+          onGenerateBuiltinAnim={(id) => handleGenerateCharacterAnim(id, 1)}
           onLocalStatusChange={setLocalGcdAvailable}
+          activeBuiltin={
+            hasAnimeWardrobe
+              ? animeGender === 'female'
+                ? 'animeFemale'
+                : 'animeMale'
+              : m?.name === 'Aether_Knight.glb'
+                ? 'knight'
+                : ''
+          }
+          onLoadBuiltin={(kind) => {
+            setGcdTab('')
+            void loadBuiltinCharacter(kind)
+          }}
           onClose={() => setGcdTab('')}
         />
       )}

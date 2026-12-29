@@ -1,9 +1,10 @@
-import { ReactNode, RefObject } from 'react'
+import { ReactNode, RefObject, useRef, useState } from 'react'
 import * as T from 'three'
 import {
   ArrowDownToLine,
   Bone,
   Combine,
+  Film,
   Focus,
   FolderArchive,
   Paintbrush,
@@ -18,13 +19,18 @@ import {
 import { concat, splitSources, toGlobal, type Model, type Part } from '../../model'
 import { Btn, Select, num } from '../ui/Primitives'
 
+export type RightTab = 'inspector' | 'pose' | 'anim'
+
 export interface InspectorPanelProps {
   t: (th: string, en: string) => string
   m?: Model
-  pose: boolean
-  onSetPoseTab: (toPose: boolean) => void
+  rightTab: RightTab
+  onSetRightTab: (tab: RightTab) => void
   onCloseDrawer: () => void
+  rightWidth: number | null
+  onRightWidthChange: (w: number | null) => void
   poseSlot: ReactNode
+  animSlot: ReactNode
   thumbRef: RefObject<HTMLCanvasElement | null>
   idle: boolean
   sel: Uint32Array
@@ -52,10 +58,13 @@ export interface InspectorPanelProps {
 export function InspectorPanel({
   t,
   m,
-  pose,
-  onSetPoseTab,
+  rightTab,
+  onSetRightTab,
   onCloseDrawer,
+  rightWidth,
+  onRightWidthChange,
   poseSlot,
+  animSlot,
   thumbRef,
   idle,
   sel,
@@ -79,24 +88,81 @@ export function InspectorPanel({
   onExportOne,
   onExportAll,
 }: InspectorPanelProps) {
+  const asideRef = useRef<HTMLElement>(null)
+  const [resizing, setResizing] = useState(false)
+
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !asideRef.current) return
+    e.preventDefault()
+    const handle = e.currentTarget
+    handle.setPointerCapture(e.pointerId)
+    const startX = e.clientX
+    const startW = asideRef.current.getBoundingClientRect().width
+    setResizing(true)
+    document.body.classList.add('colResizing')
+
+    const onMove = (ev: PointerEvent) => {
+      const maxW = Math.min(760, Math.max(360, window.innerWidth - 360))
+      const next = Math.round(Math.max(276, Math.min(maxW, startW + (startX - ev.clientX))))
+      onRightWidthChange(next)
+    }
+    const onUp = () => {
+      setResizing(false)
+      document.body.classList.remove('colResizing')
+      handle.removeEventListener('pointermove', onMove)
+      handle.removeEventListener('pointerup', onUp)
+      handle.removeEventListener('pointercancel', onUp)
+    }
+    handle.addEventListener('pointermove', onMove)
+    handle.addEventListener('pointerup', onUp)
+    handle.addEventListener('pointercancel', onUp)
+  }
+
   return (
-    <aside className="right">
+    <aside
+      ref={asideRef}
+      className={'right' + (resizing ? ' resizing' : '')}
+      style={rightWidth ? { width: rightWidth } : undefined}
+    >
+      <div
+        className="rightResizeHandle"
+        role="separator"
+        aria-orientation="vertical"
+        title={t('ลากเพื่อปรับขนาด • ดับเบิลคลิกเพื่อคืนค่า', 'Drag to resize • Double-click to reset')}
+        onPointerDown={startResize}
+        onDoubleClick={() => onRightWidthChange(null)}
+      />
       <div className="line rightHead">
-        <button className={!pose ? 'tab active' : 'tab'} onClick={() => onSetPoseTab(false)}>
+        <button
+          className={rightTab === 'inspector' ? 'tab active' : 'tab'}
+          onClick={() => onSetRightTab('inspector')}
+        >
           <SlidersHorizontal />
           {t('คุณสมบัติ', 'Inspector')}
         </button>
-        <button disabled={!m} className={pose ? 'tab active' : 'tab'} onClick={() => onSetPoseTab(true)}>
+        <button
+          disabled={!m}
+          className={rightTab === 'pose' ? 'tab active' : 'tab'}
+          onClick={() => onSetRightTab('pose')}
+        >
           <Bone />
           {t('กระดูกและท่า', 'Rig & Pose')}
         </button>
-        <div className="flex" />
+        <button
+          disabled={!m}
+          className={rightTab === 'anim' ? 'tab active' : 'tab'}
+          onClick={() => onSetRightTab('anim')}
+        >
+          <Film />
+          {t('แอนิเมชัน', 'Animations')}
+        </button>
         <Btn cls="closeSide" title={t('ปิด', 'Close')} act={onCloseDrawer}>
           <X />
         </Btn>
       </div>
       {poseSlot}
-      <div className="inspector" hidden={pose}>
+      {rightTab === 'anim' && animSlot}
+      <div className="inspector" hidden={rightTab !== 'inspector'}>
         <div className="preview">
           <canvas ref={thumbRef} width={384} height={384} />
           {idle ? (
@@ -201,7 +267,7 @@ export function InspectorPanel({
         </div>
         {exportPrefs}
       </div>
-      <div className="rightEnd" hidden={pose}>
+      <div className="rightEnd" hidden={rightTab !== 'inspector'}>
         <button className="primary block" disabled={idle} onClick={onExportOne}>
           <ArrowDownToLine />
           {t('ส่งออกที่เลือก', 'Export selection')} .glb

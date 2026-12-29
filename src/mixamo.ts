@@ -557,7 +557,13 @@ export function retargetClipToModel(
   sourceRoot: T.Object3D,
   sourceClip: T.AnimationClip,
   targetModel: Model,
-  options: { name?: string; fps?: number; customBoneMap?: Record<string, string> } = {},
+  options: {
+    name?: string
+    fps?: number
+    customBoneMap?: Record<string, string>
+    restInitial?: T.Quaternion[]
+    restHome?: T.Vector3[]
+  } = {},
 ): { clip: T.AnimationClip; matchedBones: number } {
   sourceRoot.updateMatrixWorld(true)
   targetModel.gltf.scene.updateMatrixWorld(true)
@@ -669,6 +675,22 @@ export function retargetClipToModel(
     }
   }
 
+  const dstSavedLocal = dstBones.map((b) => ({
+    pos: b.position.clone(),
+    quat: b.quaternion.clone(),
+    scale: b.scale.clone(),
+  }))
+  const hasRestOverride =
+    Boolean(options.restInitial?.length === dstBones.length && options.restHome?.length === dstBones.length)
+  if (hasRestOverride) {
+    dstBones.forEach((b, i) => {
+      b.quaternion.copy(options.restInitial![i])
+      b.position.copy(options.restHome![i])
+      b.updateMatrix()
+    })
+    targetModel.gltf.scene.updateMatrixWorld(true)
+  }
+
   const dstRestWorldQ = new Map<T.Bone, T.Quaternion>()
   const dstRestLocalQ = new Map<T.Bone, T.Quaternion>()
   const dstRestLocalPos = new Map<T.Bone, T.Vector3>()
@@ -678,6 +700,16 @@ export function retargetClipToModel(
     dstRestLocalQ.set(b, b.quaternion.clone())
     dstRestLocalPos.set(b, b.position.clone())
     dstRestWorldPos.set(b, b.getWorldPosition(new T.Vector3()))
+  }
+
+  if (hasRestOverride) {
+    dstBones.forEach((b, i) => {
+      b.position.copy(dstSavedLocal[i].pos)
+      b.quaternion.copy(dstSavedLocal[i].quat)
+      b.scale.copy(dstSavedLocal[i].scale)
+      b.updateMatrix()
+    })
+    targetModel.gltf.scene.updateMatrixWorld(true)
   }
 
   // Compute root-motion scale factor from hip height ratio
@@ -895,6 +927,7 @@ export async function importMixamoAnimation(
   filename: string,
   targetModel: Model,
   customBoneMap?: Record<string, string>,
+  rest?: { initial?: T.Quaternion[]; home?: T.Vector3[] },
 ): Promise<{ clips: T.AnimationClip[]; matchedBones: number }> {
   const { root: sourceRoot, clips: sourceClips } = await loadAnimationSourceFile(raw, filename)
 
@@ -917,6 +950,8 @@ export async function importMixamoAnimation(
     const { clip, matchedBones } = retargetClipToModel(sourceRoot, srcClip, targetModel, {
       name: unique,
       customBoneMap,
+      restInitial: rest?.initial,
+      restHome: rest?.home,
     })
     retargeted.push(clip)
     maxMatched = Math.max(maxMatched, matchedBones)

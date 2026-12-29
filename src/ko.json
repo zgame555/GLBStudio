@@ -644,5 +644,15 @@
   "Online": "온라인",
   "Open local GLB": "로컬 GLB 열기",
   "Open local downloads/gcd folder": "로컬 downloads/gcd 폴더 열기",
-  "OpenGame GCD (Local cache ready)": "OpenGame GCD (로컬 캐시 준비됨)"
+  "OpenGame GCD (Local cache ready)": "OpenGame GCD (로컬 캐시 준비됨)",
+  "Built-in characters": "기본 내장 캐릭터",
+  "Character library": "캐릭터 라이브러리",
+  "Character library (local cache ready)": "캐릭터 라이브러리 (로컬 캐시 준비됨)",
+  "Dress-up & 100% offline": "의상 교체 · 100% 오프라인",
+  "Open character library": "캐릭터 라이브러리 열기",
+  "Browse animations (Built-in & OpenGame GCD)": "애니메이션 선택 (내장 & OpenGame GCD)",
+  "Built-in": "내장",
+  "Built-in animations": "내장 애니메이션",
+  "Built-in poses": "내장 포즈",
+  "Drag to resize • Double-click to reset": "드래그하여 크기 조정 • 더블클릭하여 초기화"
 }

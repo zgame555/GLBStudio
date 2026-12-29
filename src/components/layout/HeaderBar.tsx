@@ -5,13 +5,10 @@ import {
   CircleHelp,
   Download,
   FolderOpen,
-  Globe,
   Languages,
   PersonStanding,
   Redo2,
   Save,
-  Shield,
-  Shirt,
   Undo2,
 } from 'lucide-react'
 import {
@@ -35,9 +32,6 @@ export interface HeaderBarProps {
   onUndo: (redo?: boolean) => void
   onOpenHelp: () => void
   m?: Model
-  hasAnimeWardrobe: boolean
-  animeGender: 'male' | 'female'
-  onLoadBuiltin: (kind: 'knight' | 'animeMale' | 'animeFemale') => void
   onOpenGcd: (tab: 'characters' | 'poses' | 'animations') => void
   localGcdAvailable: boolean
   fileInputRef: RefObject<HTMLInputElement | null>
@@ -58,9 +52,6 @@ export function HeaderBar({
   onUndo,
   onOpenHelp,
   m,
-  hasAnimeWardrobe,
-  animeGender,
-  onLoadBuiltin,
   onOpenGcd,
   localGcdAvailable,
   fileInputRef,
@@ -137,74 +128,15 @@ export function HeaderBar({
           className="secondary gcdHeaderBtn"
           title={
             localGcdAvailable
-              ? t('OpenGame GCD (พร้อมใช้งานออฟไลน์ในเครื่อง)', 'OpenGame GCD (Local cache ready)')
-              : t('OpenGame GCD (2,375+)', 'OpenGame GCD (2,375+)')
+              ? t('คลังตัวละคร (มีแคชในเครื่องพร้อมใช้งาน)', 'Character library (local cache ready)')
+              : t('เปิดคลังตัวละคร', 'Open character library')
           }
           onClick={() => onOpenGcd('characters')}
         >
-          <Globe />
-          <span className="desktop">GCD</span>
+          <PersonStanding />
+          <span className="desktop">{t('ตัวละคร', 'Characters')}</span>
           {localGcdAvailable && <i className="gcdDot" aria-hidden />}
         </button>
-        <div className="popwrap">
-          <button
-            className="secondary"
-            aria-expanded={popup === 'chars'}
-            title={t('สลับตัวละครเริ่มต้นในโปรแกรม', 'Switch built-in starter character')}
-            onClick={() => flip('chars')}
-          >
-            <PersonStanding />
-            <span className="desktop">{t('ตัวละคร', 'Characters')}</span>
-            <ChevronDown className="small" />
-          </button>
-          {popup === 'chars' && (
-            <nav className="menu charsMenu">
-              <button
-                className={hasAnimeWardrobe && animeGender === 'male' ? 'accent' : ''}
-                onClick={() => onLoadBuiltin('animeMale')}
-              >
-                <PersonStanding />
-                <div>
-                  <b>{t('Anime Fantasy (ชาย)', 'Anime Fantasy (Male)')}</b>
-                  <small>{t('ผู้ชาย • กางเกงใน + แต่งตัว AAA', 'Male • Underwear base + AAA dress-up')}</small>
-                </div>
-              </button>
-              <button
-                className={hasAnimeWardrobe && animeGender === 'female' ? 'accent' : ''}
-                onClick={() => onLoadBuiltin('animeFemale')}
-              >
-                <Shirt />
-                <div>
-                  <b>{t('Anime Fantasy (หญิง)', 'Anime Fantasy (Female)')}</b>
-                  <small>{t('ผู้หญิง • ชุดชั้นใน + แต่งตัว AAA', 'Female • Innerwear base + AAA dress-up')}</small>
-                </div>
-              </button>
-              <button
-                className={!hasAnimeWardrobe && m?.name === 'Aether_Knight.glb' ? 'accent' : ''}
-                onClick={() => onLoadBuiltin('knight')}
-              >
-                <Shield />
-                <div>
-                  <b>Aether Knight</b>
-                  <small>{t('อัศวินเกราะเต็มชุด', 'Armored knight')}</small>
-                </div>
-              </button>
-              <div className="divider" style={{ margin: '4px 0', borderTop: '1px solid var(--line)' }} />
-              <button
-                onClick={() => {
-                  pop('')
-                  onOpenGcd('characters')
-                }}
-              >
-                <Globe />
-                <div>
-                  <b>{t('OpenGame GCD (2,375+)', 'OpenGame GCD (2,375+)')}</b>
-                  <small>{t('ตัวละคร ท่าทาง และ 168 แอนิเมชัน', 'Characters, poses & 168 animations')}</small>
-                </div>
-              </button>
-            </nav>
-          )}
-        </div>
         <input
           ref={fileInputRef}
           hidden

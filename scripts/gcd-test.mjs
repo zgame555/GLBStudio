@@ -12,7 +12,8 @@ import {
 import { TURNAROUND_VIEWS, computeTurnaroundLayout } from '../src/turnaround.ts'
 import { retargetClipToModel } from '../src/mixamo.ts'
 import { createEmptyClip, upsertBoneKeyframe } from '../src/animation.ts'
-import { applyCustomPose, extractPoseFromClip, extractPoseFromSourceSkeleton } from '../src/poses.ts'
+import { POSE_PRESETS, applyCustomPose, evaluatePosePreset, extractPoseFromClip, extractPoseFromSourceSkeleton } from '../src/poses.ts'
+import { generateCharacterAnimation } from '../src/characterAnims.ts'
 
 // 1. URL builders & query encoding
 const charsUrl = buildGcdCharactersUrl({
@@ -290,3 +291,123 @@ assert.equal(parsedIdx.animations[0].glb, '/__gcd_local__/animations/standard_wa
 assert.equal(parsedIdx.types.style[0].label, 'Anime')
 assert.deepEqual(parsedIdx.groups, ['Locomotion'])
 console.log('Compact catalogue.json local index parser tests passed')
+
+// 11. T-Pose rest-arm alignment for built-in Poses & Procedural Animations
+function buildTPoseHumanoid() {
+  const scene = new T.Group()
+  const addBone = (name, x, y, z, parent) => {
+    const b = new T.Bone()
+    b.name = name
+    b.position.set(x, y, z)
+    parent.add(b)
+    return b
+  }
+  const hips = addBone('mixamorigHips', 0, 1.0, 0, scene)
+  const spine = addBone('mixamorigSpine', 0, 0.15, 0, hips)
+  const spine2 = addBone('mixamorigSpine2', 0, 0.25, 0, spine)
+  const neck = addBone('mixamorigNeck', 0, 0.15, 0, spine2)
+  const head = addBone('mixamorigHead', 0, 0.12, 0, neck)
+
+  const leftArm = addBone('mixamorigLeftArm', 0.18, 0.1, 0, spine2)
+  const leftForeArm = addBone('mixamorigLeftForeArm', 0.28, 0, 0, leftArm)
+  const leftHand = addBone('mixamorigLeftHand', 0.26, 0, 0, leftForeArm)
+
+  const rightArm = addBone('mixamorigRightArm', -0.18, 0.1, 0, spine2)
+  const rightForeArm = addBone('mixamorigRightForeArm', -0.28, 0, 0, rightArm)
+  const rightHand = addBone('mixamorigRightHand', -0.26, 0, 0, rightForeArm)
+
+  const leftUpLeg = addBone('mixamorigLeftUpLeg', 0.1, -0.05, 0, hips)
+  const leftLeg = addBone('mixamorigLeftLeg', 0, -0.45, 0, leftUpLeg)
+  const leftFoot = addBone('mixamorigLeftFoot', 0, -0.45, 0, leftLeg)
+
+  const rightUpLeg = addBone('mixamorigRightUpLeg', -0.1, -0.05, 0, hips)
+  const rightLeg = addBone('mixamorigRightLeg', 0, -0.45, 0, rightUpLeg)
+  const rightFoot = addBone('mixamorigRightFoot', 0, -0.45, 0, rightLeg)
+
+  scene.updateMatrixWorld(true)
+  const bones = []
+  scene.traverse((o) => {
+    if (o instanceof T.Bone) bones.push(o)
+  })
+  const initial = bones.map((b) => b.quaternion.clone())
+  const home = bones.map((b) => b.position.clone())
+  return { scene, bones, initial, home, leftArm, leftForeArm, rightArm, rightForeArm, leftHand, rightHand, head, leftFoot, rightFoot }
+}
+
+const tp = buildTPoseHumanoid()
+const applyAngles = (rig, rot) => {
+  rig.bones.forEach((b, i) => {
+    const a = rot[i] || [0, 0, 0]
+    b.quaternion
+      .copy(rig.initial[i])
+      .multiply(
+        new T.Quaternion().setFromEuler(
+          new T.Euler(T.MathUtils.degToRad(a[0]), T.MathUtils.degToRad(a[1]), T.MathUtils.degToRad(a[2]), 'XYZ'),
+        ),
+      )
+    b.position.copy(rig.home[i])
+  })
+  rig.scene.updateMatrixWorld(true)
+}
+const armDirY = (upper, lower) =>
+  lower.getWorldPosition(new T.Vector3()).sub(upper.getWorldPosition(new T.Vector3())).normalize().y
+
+// 'idle' drops T-Pose arms cleanly downward
+const idlePreset = POSE_PRESETS.find((p) => p.id === 'idle')
+const idleRes = evaluatePosePreset(idlePreset, tp.bones, tp.initial, tp.home)
+applyAngles(tp, idleRes.rotation)
+assert.ok(armDirY(tp.leftArm, tp.leftForeArm) < -0.5, `Idle left arm should hang down, got y=${armDirY(tp.leftArm, tp.leftForeArm)}`)
+assert.ok(armDirY(tp.rightArm, tp.rightForeArm) < -0.5, `Idle right arm should hang down, got y=${armDirY(tp.rightArm, tp.rightForeArm)}`)
+
+// 'tpose' keeps T-Pose arms horizontal (not raised overhead!)
+const tposePreset = POSE_PRESETS.find((p) => p.id === 'tpose')
+const tposeRes = evaluatePosePreset(tposePreset, tp.bones, tp.initial, tp.home)
+applyAngles(tp, tposeRes.rotation)
+assert.ok(Math.abs(armDirY(tp.leftArm, tp.leftForeArm)) < 0.25, `T-Pose left arm should stay horizontal, got y=${armDirY(tp.leftArm, tp.leftForeArm)}`)
+assert.ok(Math.abs(armDirY(tp.rightArm, tp.rightForeArm)) < 0.25, `T-Pose right arm should stay horizontal, got y=${armDirY(tp.rightArm, tp.rightForeArm)}`)
+
+// Reset to rest before generating 'run'
+applyAngles(tp, tp.bones.map(() => [0, 0, 0]))
+const runClip = generateCharacterAnimation({ gltf: { scene: tp.scene, animations: [] } }, 'run', {
+  initialQuaternions: tp.initial,
+  homePositions: tp.home,
+})
+const runMixer = new T.AnimationMixer(tp.scene)
+runMixer.clipAction(runClip).play()
+let minLeftY = 1
+let minRightY = 1
+for (let f = 0; f <= 10; f++) {
+  runMixer.setTime((f / 10) * runClip.duration * 0.95)
+  tp.scene.updateMatrixWorld(true)
+  minLeftY = Math.min(minLeftY, armDirY(tp.leftArm, tp.leftForeArm))
+  minRightY = Math.min(minRightY, armDirY(tp.rightArm, tp.rightForeArm))
+}
+assert.ok(minLeftY < -0.25, `Run left arm should swing downward, got min y=${minLeftY}`)
+assert.ok(minRightY < -0.25, `Run right arm should swing downward, got min y=${minRightY}`)
+
+// 12. Retargeting with true restInitial/restHome ignores stale live pose
+const cleanTarget = buildTPoseHumanoid()
+const posedTarget = buildTPoseHumanoid()
+posedTarget.leftArm.quaternion.setFromAxisAngle(new T.Vector3(0, 0, 1), 1.1)
+posedTarget.scene.updateMatrixWorld(true)
+const refSrc = buildTPoseHumanoid()
+const sampleClip = new T.AnimationClip('arm_swing', 1, [
+  new T.QuaternionKeyframeTrack(
+    'mixamorigLeftArm.quaternion',
+    [0, 1],
+    [0, 0, 0, 1, 0, 0, Math.sin(-0.4), Math.cos(-0.4)],
+  ),
+])
+const cleanRet = retargetClipToModel(refSrc.scene, sampleClip, { gltf: { scene: cleanTarget.scene, animations: [] } })
+const posedRet = retargetClipToModel(refSrc.scene, sampleClip, { gltf: { scene: posedTarget.scene, animations: [] } }, {
+  restInitial: posedTarget.initial,
+  restHome: posedTarget.home,
+})
+const cTrack = cleanRet.clip.tracks.find((tr) => tr.name === 'mixamorigLeftArm.quaternion')
+const pTrack = posedRet.clip.tracks.find((tr) => tr.name === 'mixamorigLeftArm.quaternion')
+assert.ok(cTrack && pTrack)
+for (let i = 0; i < cTrack.values.length; i++) {
+  assert.ok(Math.abs(cTrack.values[i] - pTrack.values[i]) < 1e-4, 'Retargeted track with rest override must match clean rest pose')
+}
+
+console.log('T-Pose arm alignment (idle/tpose/run) and rest-pose retarget override tests passed')

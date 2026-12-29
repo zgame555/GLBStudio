@@ -644,5 +644,15 @@
   "Online": "在线",
   "Open local GLB": "打开本地 GLB",
   "Open local downloads/gcd folder": "打开本地 downloads/gcd 文件夹",
-  "OpenGame GCD (Local cache ready)": "OpenGame GCD（本地缓存已就绪）"
+  "OpenGame GCD (Local cache ready)": "OpenGame GCD（本地缓存已就绪）",
+  "Built-in characters": "内置角色",
+  "Character library": "角色库",
+  "Character library (local cache ready)": "角色库（本地缓存已就绪）",
+  "Dress-up & 100% offline": "换装 · 100% 离线",
+  "Open character library": "打开角色库",
+  "Browse animations (Built-in & OpenGame GCD)": "浏览动画（内置与 OpenGame GCD）",
+  "Built-in": "内置",
+  "Built-in animations": "内置动画",
+  "Built-in poses": "内置姿势",
+  "Drag to resize • Double-click to reset": "拖动调整大小 • 双击重置"
 }

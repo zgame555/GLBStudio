@@ -36,7 +36,6 @@ import {
   upsertPoseKeyframe,
   type ClipEasingMode,
 } from '../animation'
-import { CHARACTER_ANIMS, type CharacterAnimCategory, type CharacterAnimId } from '../characterAnims'
 
 export interface TimelineProps {
   clips: T.AnimationClip[]
@@ -58,7 +57,7 @@ export interface TimelineProps {
   onAutoKeyToggle: () => void
   onUpdateClips: (clips: T.AnimationClip[], selectIndex?: number) => void
   onImportMixamo: (file: File) => void
-  onGenerateAnim: (id: CharacterAnimId) => void
+  onOpenAnimModal: () => void
   onMirrorClip: () => void
   onSelectBoneName?: (name: string) => void
 }
@@ -83,14 +82,13 @@ export function Timeline({
   onAutoKeyToggle,
   onUpdateClips,
   onImportMixamo,
-  onGenerateAnim,
+  onOpenAnimModal,
   onMirrorClip,
   onSelectBoneName,
 }: TimelineProps) {
   const t = (th: string, en: string) => translate(lang, th, en)
   const [expanded, setExpanded] = useState(false)
   const [fps, setFps] = useState(30)
-  const [showPresets, setShowPresets] = useState(false)
   const [easeMode, setEaseMode] = useState<ClipEasingMode>('linear')
   const mixamoFile = useRef<HTMLInputElement>(null)
   const trackArea = useRef<HTMLDivElement>(null)
@@ -363,9 +361,9 @@ export function Timeline({
             </button>
             <button
               type="button"
-              className={'tlAction ' + (showPresets ? 'active' : '')}
-              title={t('แอนิเมชันตัวละครสำเร็จรูป', 'Character animation presets')}
-              onClick={() => setShowPresets(!showPresets)}
+              className="tlAction"
+              title={t('เลือกแอนิเมชัน (ในโปรแกรมและ OpenGame GCD)', 'Browse animations (Built-in & OpenGame GCD)')}
+              onClick={onOpenAnimModal}
             >
               <Sparkles />
               <span>{t('แอนิเมชัน', 'Presets')}</span>
@@ -382,39 +380,6 @@ export function Timeline({
           </>
         )}
       </div>
-      {showPresets && hasBones && (
-        <div className="tlPresetMenu">
-          {(
-            [
-              ['dance', t('เต้น / Audition', 'Dance / Audition')],
-              ['motion', t('การเคลื่อนไหว', 'Motion')],
-              ['mmo', t('MMO / สกิล', 'MMO & RPG')],
-              ['martial', t('ศิลปะต่อสู้', 'Martial Arts')],
-              ['fitness', t('ออกกำลังกาย', 'Fitness')],
-              ['emotion', t('ความรู้สึก', 'Emotion')],
-              ['reaction', t('ถูกกระทำ / นอน', 'React & Lie')],
-            ] as [CharacterAnimCategory, string][]
-          ).map(([cat, title]) => (
-            <div key={cat} className="tlPresetGroup">
-              <div className="tlPresetHead">{title}</div>
-              {CHARACTER_ANIMS.filter((a) => a.category === cat).map((a) => (
-                <button
-                  key={a.id}
-                  type="button"
-                  onClick={() => {
-                    setShowPresets(false)
-                    onGenerateAnim(a.id)
-                  }}
-                >
-                  <Play className="small" />
-                  <span>{t(a.labelTh, a.labelEn)}</span>
-                  <small>{a.defaultDuration}s</small>
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
 
       {expanded && (
         <div className="tlBody">

@@ -2,16 +2,22 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  Globe,
   HardDrive,
   LoaderCircle,
+  PersonStanding,
   RefreshCw,
   Search,
+  Shield,
+  Shirt,
 } from 'lucide-react'
 import type { GcdCharacterSummary, GcdTypesResponse } from '../../gcd'
 
 export interface GcdCharactersTabProps {
   t: (th: string, en: string) => string
   types: GcdTypesResponse | null
+  activeBuiltin: 'animeMale' | 'animeFemale' | 'knight' | ''
+  onLoadBuiltin: (kind: 'animeMale' | 'animeFemale' | 'knight') => void
   queryInput: string
   onQueryChange: (v: string) => void
   style: string
@@ -46,6 +52,8 @@ export interface GcdCharactersTabProps {
 export function GcdCharactersTab({
   t,
   types,
+  activeBuiltin,
+  onLoadBuiltin,
   queryInput,
   onQueryChange,
   style,
@@ -83,6 +91,55 @@ export function GcdCharactersTab({
 
   return (
     <>
+      <div className="gcdBuiltinStrip">
+        <div className="gcdBuiltinHead">
+          <PersonStanding size={14} />
+          <b>{t('ตัวละครในโปรแกรม', 'Built-in characters')}</b>
+          <span className="accBadge">3</span>
+          <small>{t('พร้อมแต่งตัว & ออฟไลน์ 100%', 'Dress-up & 100% offline')}</small>
+        </div>
+        <div className="gcdBuiltinRow">
+          <button
+            type="button"
+            className={'gcdBuiltinCard ' + (activeBuiltin === 'animeMale' ? 'active' : '')}
+            onClick={() => onLoadBuiltin('animeMale')}
+          >
+            <PersonStanding />
+            <div>
+              <b>{t('Anime Fantasy (ชาย)', 'Anime Fantasy (Male)')}</b>
+              <small>{t('ผู้ชาย • กางเกงใน + แต่งตัว AAA', 'Male • Underwear base + AAA dress-up')}</small>
+            </div>
+          </button>
+          <button
+            type="button"
+            className={'gcdBuiltinCard ' + (activeBuiltin === 'animeFemale' ? 'active' : '')}
+            onClick={() => onLoadBuiltin('animeFemale')}
+          >
+            <Shirt />
+            <div>
+              <b>{t('Anime Fantasy (หญิง)', 'Anime Fantasy (Female)')}</b>
+              <small>{t('ผู้หญิง • ชุดชั้นใน + แต่งตัว AAA', 'Female • Innerwear base + AAA dress-up')}</small>
+            </div>
+          </button>
+          <button
+            type="button"
+            className={'gcdBuiltinCard ' + (activeBuiltin === 'knight' ? 'active' : '')}
+            onClick={() => onLoadBuiltin('knight')}
+          >
+            <Shield />
+            <div>
+              <b>Aether Knight</b>
+              <small>{t('อัศวินเกราะเต็มชุด', 'Armored knight')}</small>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <div className="gcdSectionSubhead">
+        <Globe size={13} />
+        <span>{t('OpenGame GCD (2,375+)', 'OpenGame GCD (2,375+)')}</span>
+      </div>
+
       <div className="gcdFilters">
         <div className="gcdSearch">
           <Search />

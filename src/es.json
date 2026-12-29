@@ -644,5 +644,15 @@
   "Online": "En línea",
   "Open local GLB": "Abrir GLB local",
   "Open local downloads/gcd folder": "Abrir carpeta local downloads/gcd",
-  "OpenGame GCD (Local cache ready)": "OpenGame GCD (caché local listo)"
+  "OpenGame GCD (Local cache ready)": "OpenGame GCD (caché local listo)",
+  "Built-in characters": "Personajes integrados",
+  "Character library": "Biblioteca de personajes",
+  "Character library (local cache ready)": "Biblioteca de personajes (caché local listo)",
+  "Dress-up & 100% offline": "Vestuario · 100% sin conexión",
+  "Open character library": "Abrir biblioteca de personajes",
+  "Browse animations (Built-in & OpenGame GCD)": "Explorar animaciones (integradas y OpenGame GCD)",
+  "Built-in": "Integrado",
+  "Built-in animations": "Animaciones integradas",
+  "Built-in poses": "Poses integradas",
+  "Drag to resize • Double-click to reset": "Arrastra para redimensionar • Doble clic para restablecer"
 }

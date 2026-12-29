@@ -137,7 +137,7 @@ export class View {
   equipMounts: Array<{ node: T.Group; boneName: string; localMatrix: T.Matrix4 }> = []
   resize: ResizeObserver
   jointMode = false
-  boneVisible = true
+  boneVisible = false
   activeBone = 0
   joints: T.Bone[] = []
   moveLimb = false

@@ -35,6 +35,7 @@ import {
   type LocalFolderBundle,
 } from '../../gcd'
 import { translate, type Lang } from '../../languages'
+import type { CharacterAnimId } from '../../characterAnims'
 import { GcdCharacterDetail as CharacterDetailPane } from './GcdCharacterDetail'
 import { GcdCharactersTab } from './GcdCharactersTab'
 import { GcdMotionTab } from './GcdMotionTab'
@@ -58,8 +59,11 @@ export interface GcdBrowserProps {
     label: string,
     sample: 'peak' | number,
   ) => Promise<void>
-  onApplyQuickPose?: (presetId: 'rest' | 'tpose' | 'apose') => void
+  onApplyQuickPose?: (presetId: string) => void
+  onGenerateBuiltinAnim: (id: CharacterAnimId) => void
   onLocalStatusChange?: (available: boolean) => void
+  activeBuiltin?: 'animeMale' | 'animeFemale' | 'knight' | ''
+  onLoadBuiltin: (kind: 'animeMale' | 'animeFemale' | 'knight') => void
   onClose: () => void
 }
 
@@ -75,7 +79,10 @@ export function GcdBrowser({
   onApplyPose,
   onExportPoseJson,
   onApplyQuickPose,
+  onGenerateBuiltinAnim,
   onLocalStatusChange,
+  activeBuiltin = '',
+  onLoadBuiltin,
   onClose,
 }: GcdBrowserProps) {
   const t = (th: string, en: string) => translate(lang, th, en)
@@ -605,12 +612,12 @@ export function GcdBrowser({
         />
         <div className="gcdHeader">
           <div className="gcdTitle">
-            <Globe />
-            <h2>OpenGame GCD</h2>
+            <PersonStanding />
+            <h2>{t('คลังตัวละคร', 'Character library')}</h2>
             <small>
               {displayTypes
-                ? `${displayTypes.characters.toLocaleString()} · ${displayTypes.animations}`
-                : '2,375+ · 168'}
+                ? `3 + ${displayTypes.characters.toLocaleString()} · ${displayTypes.animations}`
+                : '3 + 2,375 · 168'}
             </small>
           </div>
           <div className="gcdTabs">
@@ -695,6 +702,8 @@ export function GcdBrowser({
                 <GcdCharactersTab
                   t={t}
                   types={displayTypes}
+                  activeBuiltin={activeBuiltin}
+                  onLoadBuiltin={onLoadBuiltin}
                   queryInput={queryInput}
                   onQueryChange={setQueryInput}
                   style={style}
@@ -797,6 +806,7 @@ export function GcdBrowser({
             poseSamplePct={poseSamplePct}
             onPoseSamplePctChange={setPoseSamplePct}
             onApplyQuickPose={onApplyQuickPose}
+            onGenerateBuiltinAnim={onGenerateBuiltinAnim}
             appliedMap={tab === 'poses' ? appliedPoses : appliedAnims}
             busyAnimId={busyAnimId}
             busyLabel={busyLabel}

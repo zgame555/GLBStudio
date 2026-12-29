@@ -2,7 +2,7 @@ import * as T from 'three'
 import type { Model } from './model'
 import { mapSkeletonToCanonical, type CanonicalBone } from './mixamo'
 import { computeRestWorldQuaternions, type Angles } from './mirror'
-import { canonicalEulerToBoneDelta, measureHipHeight } from './poses'
+import { armAlignedBoneDelta, computeRestArmAlignment, measureHipHeight } from './poses'
 import {
   buildBothHandsCanonicalRotations,
   isTPoseRestArms,
@@ -1851,7 +1851,8 @@ export function generateCharacterAnimation(
   const restWorld = computeRestWorldQuaternions(bones, initial)
   const flipFacing = model.vrm?.version === '0.x'
   const hipHeight = measureHipHeight(bones, canonMap, initial, home)
-  const tPoseArm = isTPoseRestArms(bones, canonMap)
+  const armAlign = computeRestArmAlignment(bones, canonMap, initial, home, flipFacing)
+  const tPoseArm = armAlign.hasAlignment ? false : isTPoseRestArms(bones, canonMap)
 
   const defaultHandsForAnim = (animId: CharacterAnimId): FramePose['hands'] => {
     if (['run', 'punchCombo', 'muayThai', 'kickCombo', 'uppercutAnim', 'angry', 'warmUpJog'].includes(animId))
@@ -2025,9 +2026,14 @@ export function generateCharacterAnimation(
     for (const i of matchedIndices) {
       const canon = canonMap.get(bones[i])!
       const rawAngles = sampleBoneAngles(canon, u)
+      const effectiveAngles =
+        rawAngles ??
+        (armAlign.hasAlignment && (canon === 'leftUpperArm' || canon === 'rightUpperArm')
+          ? ([0, 0, 0] as Angles)
+          : undefined)
 
-      if (rawAngles) {
-        const localDeg = canonicalEulerToBoneDelta(rawAngles, restWorld[i], flipFacing)
+      if (effectiveAngles) {
+        const localDeg = armAlignedBoneDelta(canon, effectiveAngles, restWorld[i], armAlign, flipFacing)
         euler.set(
           T.MathUtils.degToRad(localDeg[0]),
           T.MathUtils.degToRad(localDeg[1]),

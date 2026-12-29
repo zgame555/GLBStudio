@@ -2428,6 +2428,135 @@ export function measureHipHeight(
   return Math.max(0.05, hipY > 1e-3 ? hipY : box.getSize(new T.Vector3()).y * 0.5)
 }
 
+export interface RestArmAlignment {
+  leftQ: T.Quaternion
+  rightQ: T.Quaternion
+  hasAlignment: boolean
+}
+
+const IDENTITY_Q = new T.Quaternion()
+
+/**
+ * Compute world-space rotation offsets that align A-pose / T-pose rest arms
+ * down to GLBStudio's standard hanging-arm baseline (~14 deg from -Y).
+ * Computed strictly from (initial, home) so live posed bones never pollute it.
+ */
+export function computeRestArmAlignment(
+  bones: T.Bone[],
+  canonMap: Map<T.Bone, CanonicalBone>,
+  initial: T.Quaternion[],
+  home: T.Vector3[],
+  flipFacing = false,
+): RestArmAlignment {
+  if (!bones.length || initial.length !== bones.length || home.length !== bones.length) {
+    return { leftQ: new T.Quaternion(), rightQ: new T.Quaternion(), hasAlignment: false }
+  }
+  const boneToIdx = new Map<T.Object3D, number>()
+  bones.forEach((b, i) => boneToIdx.set(b, i))
+  const mats: T.Matrix4[] = new Array(bones.length)
+  const resolve = (i: number) => {
+    if (mats[i]) return
+    const b = bones[i]
+    const local = new T.Matrix4().compose(home[i], initial[i], b.scale)
+    const p = b.parent
+    const pIdx = p ? boneToIdx.get(p) : undefined
+    if (pIdx !== undefined) {
+      resolve(pIdx)
+      mats[i] = mats[pIdx].clone().multiply(local)
+    } else if (p) {
+      mats[i] = p.matrixWorld.clone().multiply(local)
+    } else {
+      mats[i] = local
+    }
+  }
+  const findIdx = (c: CanonicalBone) => bones.findIndex((b) => canonMap.get(b) === c)
+  const posAt = (i: number) => {
+    resolve(i)
+    return new T.Vector3().setFromMatrixPosition(mats[i])
+  }
+
+  const sideSign = flipFacing ? -1 : 1
+  const baselineDeg = 14
+  const thresholdDeg = 26
+
+  let dropL = 0
+  const iLU = findIdx('leftUpperArm')
+  const iLL = findIdx('leftLowerArm')
+  if (iLU >= 0 && iLL >= 0) {
+    const dL = posAt(iLL).sub(posAt(iLU)).normalize()
+    const angL = T.MathUtils.radToDeg(Math.atan2(dL.x * sideSign, -dL.y))
+    if (angL > thresholdDeg) dropL = angL - baselineDeg
+  }
+
+  let dropR = 0
+  const iRU = findIdx('rightUpperArm')
+  const iRL = findIdx('rightLowerArm')
+  if (iRU >= 0 && iRL >= 0) {
+    const dR = posAt(iRL).sub(posAt(iRU)).normalize()
+    const angR = T.MathUtils.radToDeg(Math.atan2(-dR.x * sideSign, -dR.y))
+    if (angR > thresholdDeg) dropR = angR - baselineDeg
+  }
+
+  const leftQ = dropL > 0
+    ? new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), -T.MathUtils.degToRad(dropL) * sideSign)
+    : new T.Quaternion()
+  const rightQ = dropR > 0
+    ? new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), T.MathUtils.degToRad(dropR) * sideSign)
+    : new T.Quaternion()
+
+  return { leftQ, rightQ, hasAlignment: dropL > 0 || dropR > 0 }
+}
+
+/**
+ * Convert a canonical world-space Euler delta into a target bone's local delta,
+ * automatically accounting for A-pose / T-pose rest-arm alignment when needed.
+ */
+export function armAlignedBoneDelta(
+  canon: CanonicalBone,
+  worldDeg: Angles,
+  boneRestWorldQ: T.Quaternion,
+  armAlign: RestArmAlignment,
+  flipFacing = false,
+): Angles {
+  if (!armAlign.hasAlignment) {
+    return canonicalEulerToBoneDelta(worldDeg, boneRestWorldQ, flipFacing)
+  }
+  const isLeftUpper = canon === 'leftUpperArm'
+  const isRightUpper = canon === 'rightUpperArm'
+  const isLeftDownstream =
+    canon === 'leftLowerArm' || canon === 'leftHand' || canon.startsWith('leftHand')
+  const isRightDownstream =
+    canon === 'rightLowerArm' || canon === 'rightHand' || canon.startsWith('rightHand')
+
+  if (isLeftUpper || isRightUpper) {
+    const alignQ = isLeftUpper ? armAlign.leftQ : armAlign.rightQ
+    const worldQ = new T.Quaternion().setFromEuler(
+      new T.Euler(
+        T.MathUtils.degToRad(worldDeg[0]),
+        T.MathUtils.degToRad(worldDeg[1]),
+        T.MathUtils.degToRad(worldDeg[2]),
+        'XYZ',
+      ),
+    )
+    if (flipFacing) {
+      const flip = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI)
+      worldQ.premultiply(flip).multiply(flip.clone().invert())
+    }
+    const totalWorldQ = worldQ.multiply(alignQ)
+    const localDelta = boneRestWorldQ.clone().invert().multiply(totalWorldQ).multiply(boneRestWorldQ).normalize()
+    const e = new T.Euler().setFromQuaternion(localDelta, 'XYZ')
+    return [T.MathUtils.radToDeg(e.x), T.MathUtils.radToDeg(e.y), T.MathUtils.radToDeg(e.z)]
+  }
+
+  if (isLeftDownstream || isRightDownstream) {
+    const alignQ = isLeftDownstream ? armAlign.leftQ : armAlign.rightQ
+    const effRest = alignQ.clone().multiply(boneRestWorldQ)
+    return canonicalEulerToBoneDelta(worldDeg, effRest, flipFacing)
+  }
+
+  return canonicalEulerToBoneDelta(worldDeg, boneRestWorldQ, flipFacing)
+}
+
 /**
  * Evaluate a PosePreset onto any rigged skeleton (GLBStudio, Mixamo, VRM, Unity, FBX),
  * optionally blending with `currentPose` using `blend` in [0..1] (1 = full preset).
@@ -2449,7 +2578,11 @@ export function evaluatePosePreset(
   const restWorld = computeRestWorldQuaternions(bones, initial)
   const flipFacing = options.vrm?.version === '0.x'
   const hipHeight = measureHipHeight(bones, canonMap, initial, home)
-  const tPoseArm = isTPoseRestArms(bones, canonMap)
+  const armAlign =
+    preset.id === 'rest'
+      ? { leftQ: IDENTITY_Q, rightQ: IDENTITY_Q, hasAlignment: false }
+      : computeRestArmAlignment(bones, canonMap, initial, home, flipFacing)
+  const tPoseArm = armAlign.hasAlignment ? false : isTPoseRestArms(bones, canonMap)
   const fingerRots =
     preset.id === 'rest'
       ? {}
@@ -2458,14 +2591,18 @@ export function evaluatePosePreset(
   let targetAngles: Angles[] = bones.map((bone, i) => {
     const canon = canonMap.get(bone)
     if (canon) {
+      const fallbackArm =
+        armAlign.hasAlignment && (canon === 'leftUpperArm' || canon === 'rightUpperArm')
+          ? ([0, 0, 0] as Angles)
+          : undefined
       const spec =
         preset.rotations[canon] ??
         fingerRots[canon] ??
         (canon === 'spine1' && !preset.rotations.spine1 && preset.rotations.spine2
           ? (preset.rotations.spine2.map((v) => v * 0.5) as Angles)
-          : undefined)
+          : fallbackArm)
       if (spec) {
-        return canonicalEulerToBoneDelta(spec, restWorld[i], flipFacing)
+        return armAlignedBoneDelta(canon, spec, restWorld[i], armAlign, flipFacing)
       }
     }
     return [0, 0, 0] as Angles

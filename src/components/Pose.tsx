@@ -193,7 +193,7 @@ export function Pose({
 }: Params) {
   const t = (th: string, en: string) => translate(lang, th, en)
   const [active, select] = useState(0),
-    [visible, show] = useState(true),
+    [visible, show] = useState(false),
     [custom, config] = useState<Custom | null>(initialCustomRig ?? null),
     [pending, busy] = useState(false)
   const [equipSlot, setEquipSlot] = useState<EquipmentSlotId>('rightHand')
