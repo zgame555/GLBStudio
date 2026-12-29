@@ -14,9 +14,9 @@ import {
   Check,
   Sparkles,
 } from 'lucide-react'
-import type { Model } from './model'
-import type { View } from './view'
-import { Lang, translate } from './languages'
+import type { Model } from '../model'
+import type { View } from '../view'
+import { Lang, translate } from '../languages'
 import {
   applyCanvasToMaterial,
   applyColorAdjustToPixels,
@@ -26,7 +26,7 @@ import {
   listModelMaterials,
   updateMaterialPbr,
   type TextureColorAdjust,
-} from './textureEdit'
+} from '../textureEdit'
 
 export interface TextureEditorProps {
   model: Model

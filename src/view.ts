@@ -13,6 +13,7 @@ import {
   type WeightBrushMode,
 } from './weightPaint'
 import { buildAttachedEquipmentNode, type EquipmentAttachment } from './equipmentMount'
+import { TURNAROUND_VIEWS, composeTurnaroundCanvas } from './turnaround'
 
 export type Tool = 'object' | 'face' | 'brush' | 'box' | 'lasso' | 'island' | 'angle' | 'material' | 'grip'
 export type Prefs = {
@@ -739,6 +740,74 @@ export class View {
     ctx.drawImage(this.canvas, 0, this.canvas.height - d, d, d, 0, 0, this.thumb.width, this.thumb.height)
     r.setViewport(0, 0, this.width, this.height)
     a.forEach((q) => this.preview.remove(q))
+  }
+  async captureTurnaroundSheet(meta: {
+    title: string
+    labels: [string, string, string, string]
+    subtitle: string
+  }): Promise<Uint8Array> {
+    if (!this.model) throw new Error('No visible mesh to capture')
+    const added: T.Object3D[] = []
+    const b = new T.Box3()
+    for (const p of this.pieces) {
+      if (!p.mesh.visible) continue
+      const q = copyPiece(p.ref, p.mesh.geometry, p.src.material)
+      q.matrix.copy(p.mesh.matrix)
+      q.updateMatrixWorld(true)
+      this.preview.add(q)
+      added.push(q)
+      b.union(bounds(q))
+    }
+    for (const eq of this.equipMounts) {
+      if (!eq.node.visible) continue
+      const eqClone = eq.node.clone(true)
+      eqClone.matrixAutoUpdate = false
+      eqClone.matrix.copy(eq.node.matrixWorld)
+      eqClone.updateMatrixWorld(true)
+      this.preview.add(eqClone)
+      added.push(eqClone)
+      b.union(new T.Box3().setFromObject(eqClone))
+    }
+    if (b.isEmpty()) {
+      added.forEach((o) => this.preview.remove(o))
+      throw new Error('No visible mesh to capture')
+    }
+
+    const mid = b.getCenter(v())
+    const s = b.getSize(v())
+    const h = Math.max(s.x, s.y, s.z, 1e-5) * 1.18
+    const c = new T.OrthographicCamera(-h / 2, h / 2, h / 2, -h / 2, 0.0001, h * 16)
+    const r = this.renderer
+    const n = Math.max(64, Math.min(this.width, this.height, 512))
+    const d = Math.floor(n * r.getPixelRatio())
+    const panels: HTMLCanvasElement[] = []
+    try {
+      for (const viewDef of TURNAROUND_VIEWS) {
+        c.position
+          .copy(mid)
+          .addScaledVector(v(viewDef.dir[0], viewDef.dir[1], viewDef.dir[2]).normalize(), h * 3)
+        c.lookAt(mid)
+        r.setRenderTarget(null)
+        r.setViewport(0, 0, n, n)
+        r.clear()
+        r.render(this.preview, c)
+        const panel = document.createElement('canvas')
+        panel.width = 512
+        panel.height = 512
+        const ctx = panel.getContext('2d')!
+        ctx.drawImage(this.canvas, 0, this.canvas.height - d, d, d, 0, 0, 512, 512)
+        panels.push(panel)
+      }
+    } finally {
+      r.setViewport(0, 0, this.width, this.height)
+      added.forEach((o) => this.preview.remove(o))
+      this.dirty = true
+    }
+
+    const sheet = composeTurnaroundCanvas(panels, meta)
+    const blob = await new Promise<Blob | null>((resolve) => sheet.toBlob(resolve, 'image/png'))
+    if (!blob) throw new Error('Failed to encode turnaround PNG')
+    return new Uint8Array(await blob.arrayBuffer())
   }
   axes() {
     const ctx = this.axis.getContext('2d')!

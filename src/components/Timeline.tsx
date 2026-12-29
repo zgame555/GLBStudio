@@ -21,7 +21,7 @@ import {
   FlipHorizontal2,
   Spline,
 } from 'lucide-react'
-import { Lang, translate } from './languages'
+import { Lang, translate } from '../languages'
 import {
   adjacentKeyframe,
   applyClipEasing,
@@ -35,8 +35,8 @@ import {
   upsertBoneKeyframe,
   upsertPoseKeyframe,
   type ClipEasingMode,
-} from './animation'
-import { CHARACTER_ANIMS, type CharacterAnimCategory, type CharacterAnimId } from './characterAnims'
+} from '../animation'
+import { CHARACTER_ANIMS, type CharacterAnimCategory, type CharacterAnimId } from '../characterAnims'
 
 export interface TimelineProps {
   clips: T.AnimationClip[]

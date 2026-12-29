@@ -11,15 +11,15 @@ import {
   FileUp,
   GitCompareArrows,
 } from 'lucide-react'
-import type { Model } from './model'
-import { Lang, translate } from './languages'
+import type { Model } from '../model'
+import { Lang, translate } from '../languages'
 import {
   inspectBoneMapping,
   loadBoneMapProfiles,
   saveBoneMapProfiles,
   suggestBoneMapping,
   type BoneMapProfile,
-} from './boneMap'
+} from '../boneMap'
 
 export interface BoneMapperProps {
   sourceName: string

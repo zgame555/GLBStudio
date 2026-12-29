@@ -84,6 +84,8 @@ A full walkthrough recording is included at [`assets/demo.mp4`](assets/demo.mp4)
 - **1-Click 17-Joint Humanoid Rig & Mixamo Bone Naming:** Estimates joint positions and skin weights automatically from proportions, with a 1-click **Auto-name for Mixamo** option (`mixamorigHips`, `mixamorigLeftArm`, …) for both custom and imported skeletons.
 - **Mixamo Animation Import & Retargeting:** Import `.fbx` or `.glb` animations (including skeleton-only Mixamo clips) onto any rigged model with cross-skeleton rest-pose delta retargeting and automatic hip-height root-motion scaling.
 - **Built-in Starter Characters — AAA Anime Fantasy (Male & Female) + Aether Knight:** Switch instantly in the header between **Anime Fantasy (Male)**, **Anime Fantasy (Female)**, and **Aether Knight**. Both Anime Fantasy characters feature sculpted smooth anatomy, 10 baked procedural PNG textures (`512×512` painted anime face/eyes + silky hair halo + woven cloth/leather/filigree armor), neutral **Mannequin** / starter **Underwear** modes, and a 1-click gendered **Dress-Up Wardrobe** (`Tunic` / `Corset Blouse`, `Trousers` / `Pleated Skirt`, `Boots`, `Gloves`, `Belt & Pouch`, `Crimson Cloak`, `Chest Armor` / `Valkyrie Cuirass`, `Pauldrons`, `Gauntlets`, `Greaves`, `Runeblade` / `Valkyrie Blade`, `Magic Staff` / `Crescent Staff`, `Kite Shield`), with WYSIWYG rigged GLB export of only the worn pieces.
+- **OpenGame GCD Online Browser (2,375+ Characters, 168 Poses & 168 Animations):** Browse, search, and filter [OpenGame Game Character Database](https://opengame.io/gcd) characters directly from the header **Characters** menu (with `T-Pose`/`A-Pose` 4-side turnaround previews, Draco `small` / uncompressed `plain` / `animated` GLB streaming, and FBX `.zip` download), extract static **Poses** from any of the 168 clips (auto **peak-motion frame** detection, custom `0–100%` frame picker, **Save** to pose library, or portable cross-skeleton `.pose.json` download), capture a pose from any live animation frame, and apply any of 168 Mixamo-compatible animations directly in **Rig & Pose** — with proper `mixamorig:` colon bone-name track sanitization for Three.js `AnimationMixer`. Assets are streamed on demand from OpenGame and are **not** bundled or redistributed with GLBStudio (see OpenGame GCD license terms: free in your own games including commercial, no redistribution as a pack or library).
+- **4-Side Character Turnaround PNG Export:** Export a dark-studio 4-side orthographic turnaround sheet (`Front`, `Left`, `Back`, `Right`) from **Rig & Pose → Preview & QA** or **Model Info**.
 - **Character Pose Library & Custom Poses:** 70 built-in searchable humanoid poses across `Base`, `Combat`, `Action`, `Emotion`, `React & Lie` (hit reactions, knockdown, lying/sleeping), `MMO & RPG` (`Sword Dance`, `Cast Spell`, `Bow Aim`, `Gun Aim`, `Swap Weapon`, `Drink Potion`, `Drink Water`, `Eat Food`, `Meditate`, `Taunt`, `Loot & Gather`, `Pray`, `Charge Point`), `Martial Arts` (Boxing, Muay Thai, Kung Fu, Tai Chi, Karate, High Kick, Iaido), and `Fitness` (`Push-Up`, `Plank`, `Squat`, `Sit-Up`, `Lunge`, `Yoga Tree`, `Warrior Yoga`, `Full Stretch`) — automatically syncing VRM 0.x/1.0 facial expressions, with real-time **Pose Blend (0–100%)**, saved custom poses (`localStorage`), and `.pose.json` export/import.
 - **Built-in Procedural Character Animations (Natural Motion Engine):** 41 seamless-loop character animations with hierarchical overlapping-action follow-through, trailing wrist/ankle articulation, subtle breathing, and periodic quaternion smoothing across **Motion**, **Emotion**, **React & Lie**, **MMO & RPG**, **Martial Arts**, and **Fitness**, with adjustable **Motion Intensity**, crossfade clip switching, and full glTF 2.0 export compatibility across GLBStudio, Mixamo, VRM, Unity, and FBX rigs.
 - **Interactive Animation Timeline:** Play/pause, loop, playback speed (`0.25×`–`2×`), frame counter & stepping, clip rename/create/duplicate/delete, **Auto-Keyframe** recording, **Reverse**, **Mirror Clip L↔R**, **Easing Curves (`Linear` / `Smooth` / `Step`)**, per-bone diamond keyframe lanes, and live Timeline ↔ Pose slider synchronization.
@@ -162,7 +164,17 @@ GLBStudio/
 ├── dist/index.html        # Self-contained single-file offline build
 ├── assets/                # Full HD demo video (demo.mp4), preview GIF & screenshots
 ├── src/
-│   ├── main.tsx           # React 19 UI, outliner, tools, modals & export flows
+│   ├── main.tsx                   # App shell, state orchestration & keyboard shortcuts
+│   ├── components/
+│   │   ├── ui/Primitives.tsx      # Shared controls (Logo, Btn, Select, Toggle, Slider, AccordionSection)
+│   │   ├── layout/                # HeaderBar, PartsSidebar, WardrobePanel, ViewportOverlay, InspectorPanel, StudioModals, FooterBar
+│   │   ├── gcd/                   # Modular OpenGame GCD browser (Local/Online Characters, Detail, Poses & Animations)
+│   │   ├── Pose.tsx               # Rig & Pose panel with collapsible accordions, IK, weight paint & Mixamo tools
+│   │   ├── Timeline.tsx           # Collapsible animation timeline dock & keyframe lane UI
+│   │   ├── TextureEditor.tsx      # Interactive 2D texture & PBR material editor modal
+│   │   ├── BoneMapper.tsx         # Interactive source ↔ target Bone Mapping modal
+│   │   └── FaceExpressions.tsx    # VRM & built-in anime facial expression sliders
+│   ├── gcd.ts                     # OpenGame GCD API client, catalogue parser & local folder indexer
 │   ├── view.ts            # WebGL 2 / Three.js viewport, lighting, weight paint & Exploded View
 │   ├── model.ts           # GLB / FBX / VRM loader, part model & 7 Auto-Split modes
 │   ├── fbx.ts             # Offline FBX parser, PBR material conversion & multi-material split
@@ -237,6 +249,13 @@ node --import tsx scripts/sample.mjs
 
 # Regenerate the built-in src/knight.glb sample model
 node scripts/knight.mjs
+
+# Search / download OpenGame GCD assets locally into gitignored downloads/gcd/
+npm run gcd -- search knight --style anime --limit 5
+npm run gcd -- character istra-gale-of-observatory --variant small --turnarounds
+npm run gcd -- animations --group Locomotion --download standard_walk
+npm run gcd -- pose sword_and_shield_idle --frame peak
+npm run gcd -- sync-all --variant small --concurrency 8
 ```
 
 - `npm test` validates `topology`, `paint` (brush/box/lasso), `export` (mesh splitting, morph targets, skins, PNG/JPEG byte preservation), `download` (ZIP, duplicate filenames, post-export transforms), `rig`, `skin-pick`, `limb` (IK), `nudge`, and `drag`, reopening each GLB and checking it with **glTF Validator**.

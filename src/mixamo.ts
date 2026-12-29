@@ -488,16 +488,22 @@ export function autoNameJointsForMixamo(
   return { joints: nextJoints, renamed }
 }
 
+const safeTrackNode = (name: string) => T.PropertyBinding.sanitizeNodeName(name)
+
 function rewriteClipBoneNames(clips: T.AnimationClip[], renameMap: Map<string, string>) {
   if (!renameMap.size || !clips.length) return
+  const sanitizedMap = new Map<string, string>()
+  for (const [from, to] of renameMap) {
+    sanitizedMap.set(safeTrackNode(from), to)
+  }
   for (const clip of clips) {
     for (const track of clip.tracks) {
-      const dot = track.name.indexOf('.')
+      const dot = track.name.lastIndexOf('.')
       if (dot < 0) continue
       const nodeName = track.name.slice(0, dot)
-      const replacement = renameMap.get(nodeName)
+      const replacement = renameMap.get(nodeName) ?? sanitizedMap.get(nodeName)
       if (replacement) {
-        track.name = replacement + track.name.slice(dot)
+        track.name = safeTrackNode(replacement) + track.name.slice(dot)
       }
     }
   }
@@ -638,11 +644,29 @@ export function retargetClipToModel(
   // Snapshot rest world transforms before sampling
   const srcRestWorldQ = new Map<T.Object3D, T.Quaternion>()
   const srcRestWorldPos = new Map<T.Object3D, T.Vector3>()
-  const srcSavedLocal = new Map<T.Object3D, { pos: T.Vector3; quat: T.Quaternion; scale: T.Vector3 }>()
+  const srcSavedLocal = new Map<
+    T.Object3D,
+    { name: string; pos: T.Vector3; quat: T.Quaternion; scale: T.Vector3 }
+  >()
   for (const b of srcBones) {
     srcRestWorldQ.set(b, b.getWorldQuaternion(new T.Quaternion()))
     srcRestWorldPos.set(b, b.getWorldPosition(new T.Vector3()))
-    srcSavedLocal.set(b, { pos: b.position.clone(), quat: b.quaternion.clone(), scale: b.scale.clone() })
+    srcSavedLocal.set(b, {
+      name: b.name,
+      pos: b.position.clone(),
+      quat: b.quaternion.clone(),
+      scale: b.scale.clone(),
+    })
+  }
+  // Ensure source bone names match sanitized track names expected by PropertyBinding
+  const srcUsedNames = new Set(srcBones.map((b) => b.name))
+  for (const b of srcBones) {
+    const safe = safeTrackNode(b.name)
+    if (safe && b.name !== safe && !srcUsedNames.has(safe)) {
+      srcUsedNames.delete(b.name)
+      srcUsedNames.add(safe)
+      b.name = safe
+    }
   }
 
   const dstRestWorldQ = new Map<T.Bone, T.Quaternion>()
@@ -696,8 +720,11 @@ export function retargetClipToModel(
   for (const dst of dstToSrc.keys()) {
     quatBuffers.set(dst, new Float32Array(frameCount * 4))
   }
+  const srcHipsSafe = safeTrackNode(srcHips.name)
   const srcHasHipPosTrack = sourceClip.tracks.some(
-    (tr) => tr.name.endsWith('.position') && tr.name.startsWith(srcHips.name + '.'),
+    (tr) =>
+      tr.name.endsWith('.position') &&
+      (tr.name.startsWith(srcHips.name + '.') || tr.name.startsWith(srcHipsSafe + '.')),
   )
   const hipsPosBuffer =
     dstToSrc.get(dstHips) === srcHips && srcHasHipPosTrack ? new Float32Array(frameCount * 3) : null
@@ -779,6 +806,7 @@ export function retargetClipToModel(
   } finally {
     mixer.stopAllAction()
     for (const [b, saved] of srcSavedLocal) {
+      b.name = saved.name
       b.position.copy(saved.pos)
       b.quaternion.copy(saved.quat)
       b.scale.copy(saved.scale)
@@ -786,12 +814,39 @@ export function retargetClipToModel(
     sourceRoot.updateMatrixWorld(true)
   }
 
+  // Sanitize target bone names containing reserved characters (e.g. "mixamorig:Hips")
+  // so Three.js PropertyBinding.findNode binds cleanly in AnimationMixer.
+  const dstUsedNames = new Set(dstBones.map((b) => b.name))
+  const dstRenameMap = new Map<string, string>()
+  for (const dst of dstBones) {
+    const safe = safeTrackNode(dst.name)
+    if (safe && dst.name !== safe && !dstUsedNames.has(safe)) {
+      const oldName = dst.name
+      dstUsedNames.delete(oldName)
+      dstUsedNames.add(safe)
+      dst.name = safe
+      dstRenameMap.set(oldName, safe)
+    }
+  }
+  if (dstRenameMap.size) {
+    if (targetModel.vrm) {
+      for (const [k, v] of Object.entries(targetModel.vrm.humanoidBones)) {
+        if (dstRenameMap.has(v)) targetModel.vrm.humanoidBones[k] = dstRenameMap.get(v)!
+      }
+    }
+    rewriteClipBoneNames(targetModel.gltf.animations, dstRenameMap)
+  }
+
   const tracks: T.KeyframeTrack[] = []
   if (hipsPosBuffer) {
-    tracks.push(new T.VectorKeyframeTrack(dstHips.name + '.position', times.slice(), hipsPosBuffer))
+    tracks.push(
+      new T.VectorKeyframeTrack(safeTrackNode(dstHips.name) + '.position', times.slice(), hipsPosBuffer),
+    )
   }
   for (const [dst, buf] of quatBuffers) {
-    tracks.push(new T.QuaternionKeyframeTrack(dst.name + '.quaternion', times.slice(), buf))
+    tracks.push(
+      new T.QuaternionKeyframeTrack(safeTrackNode(dst.name) + '.quaternion', times.slice(), buf),
+    )
   }
 
   const baseName = options.name || sourceClip.name || 'Mixamo_Anim'

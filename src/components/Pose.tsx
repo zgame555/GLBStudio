@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Bone, Euler, MathUtils, Quaternion, Vector3 } from 'three'
-import { nudgePosition } from './jointNudge'
+import { nudgePosition } from '../jointNudge'
 import {
   Minus as MinusIcon,
   Move,
@@ -37,12 +37,15 @@ import {
   PlaySquare,
   Search,
   Hand,
+  Globe,
+  Camera,
 } from 'lucide-react'
-import { Model, Part } from './model'
-import { Joint, humanoid, rigModel } from './rig'
-import { View } from './view'
-import { Lang, translate } from './languages'
-import { autoNameJointsForMixamo, autoNameModelForMixamo } from './mixamo'
+import { Model, Part } from '../model'
+import { AccordionSection } from './ui/Primitives'
+import { Joint, humanoid, rigModel } from '../rig'
+import { View } from '../view'
+import { Lang, translate } from '../languages'
+import { autoNameJointsForMixamo, autoNameModelForMixamo } from '../mixamo'
 import {
   computeRestWorldQuaternions,
   findMirrorBoneIndex,
@@ -51,16 +54,16 @@ import {
   mirrorPositionOffset,
   mirrorSkeletonJoint,
   type Angles,
-} from './mirror'
+} from '../mirror'
 import {
   restoreWeights,
   snapshotWeights,
   type WeightBrushMode,
   type WeightSnapshot,
-} from './weightPaint'
-import { applyVrmExpressions, findFaceRig, readFaceWeights } from './vrm'
+} from '../weightPaint'
+import { applyVrmExpressions, findFaceRig, readFaceWeights } from '../vrm'
 import { FaceExpressions } from './FaceExpressions'
-import { EXPORT_PRESETS, type ExportPresetId } from './exportPresets'
+import { EXPORT_PRESETS, type ExportPresetId } from '../exportPresets'
 import {
   POSE_PRESETS,
   applyCustomPose,
@@ -72,8 +75,8 @@ import {
   type CustomPose,
   type PoseCategory,
   type PosePreset,
-} from './poses'
-import { CHARACTER_ANIMS, type CharacterAnimCategory, type CharacterAnimId } from './characterAnims'
+} from '../poses'
+import { CHARACTER_ANIMS, type CharacterAnimCategory, type CharacterAnimId } from '../characterAnims'
 import {
   FINGER_NAMES,
   HAND_GESTURES,
@@ -85,18 +88,20 @@ import {
   type FingerName,
   type HandGestureId,
   type HandSide,
-} from './handPoses'
+} from '../handPoses'
 import {
   EQUIPMENT_SLOTS,
   resolveSlotBone,
   type EquipmentAttachment,
   type EquipmentSlotId,
-} from './equipment'
-import type { FootSlideReport } from './diagnostics'
-import type { ProjectPoseState } from './project'
+} from '../equipment'
+import type { FootSlideReport } from '../diagnostics'
+import type { ProjectPoseState } from '../project'
 
 export interface PoseBridge {
   getState: () => { customRig: Custom | null; pose: ProjectPoseState }
+  applyExternalPose: (entry: CustomPose, opts?: { saveToLibrary?: boolean }) => void
+  applyPresetById: (id: string) => void
 }
 
 const zero = (): Angles => [0, 0, 0]
@@ -122,6 +127,9 @@ type Params = {
   onPresetChange: (preset: ExportPresetId) => void
   onImportMixamo: (file: File) => void
   onOpenBoneMapper: (file: File) => void
+  onOpenGcdPoses?: () => void
+  onOpenGcdAnimations?: () => void
+  onExportTurnaround?: () => void
   onAttachEquipment: (file: File, slot: EquipmentSlotId) => void
   onUpdateEquipment: (id: string, patch: Partial<EquipmentAttachment>) => void
   onRemoveEquipment: (id: string) => void
@@ -163,6 +171,9 @@ export function Pose({
   onPresetChange,
   onImportMixamo,
   onOpenBoneMapper,
+  onOpenGcdPoses,
+  onOpenGcdAnimations,
+  onExportTurnaround,
   onAttachEquipment,
   onUpdateEquipment,
   onRemoveEquipment,
@@ -299,6 +310,23 @@ export function Pose({
           expressions: vrmWeights,
         },
       }),
+      applyExternalPose: (entry, opts) => {
+        if (!bones.length) return
+        remember()
+        const res = applyCustomPose(entry, bones, home, 1)
+        locations.current = res.positions
+        setActivePresetId('')
+        apply(res.rotation, true)
+        if (opts?.saveToLibrary) {
+          const next = [entry, ...savedPoses].slice(0, 32)
+          setSavedPoses(next)
+          saveCustomPoses(next)
+        }
+      },
+      applyPresetById: (id) => {
+        const found = POSE_PRESETS.find((p) => p.id === id)
+        if (found) selectPresetPose(found)
+      },
     }
   })
 
@@ -735,6 +763,28 @@ export function Pose({
     flash(t('บันทึกท่าทางแล้ว • ', 'Saved pose • ') + entry.name)
   }
 
+  function handleCaptureAnimFramePose() {
+    if (!bones.length || !v.joints.length) return
+    onPausePlayback()
+    remember()
+    const nextRot: Angles[] = bones.map((_, i) => {
+      const joint = v.joints[i]
+      if (!joint || !initial[i]) return zero()
+      const local = initial[i].clone().invert().multiply(joint.quaternion)
+      const delta = new Euler().setFromQuaternion(local, 'XYZ')
+      return [delta.x, delta.y, delta.z].map(MathUtils.radToDeg) as Angles
+    })
+    const nextLoc: (Vector3 | undefined)[] = bones.map((_, i) => {
+      const joint = v.joints[i]
+      if (!joint || !home[i]) return undefined
+      return joint.position.distanceTo(home[i]) > 1e-4 ? joint.position.clone() : undefined
+    })
+    locations.current = nextLoc
+    setActivePresetId('')
+    apply(nextRot, true)
+    flash(t('ดึงท่าจากเฟรมปัจจุบันแล้ว', 'Captured pose from animation frame'))
+  }
+
   function handleLoadCustomPose(entry: CustomPose) {
     if (!bones.length) return
     remember()
@@ -1050,6 +1100,11 @@ export function Pose({
                         'Drag the blade to rotate the wrist. Shift-drag moves the arm.',
                       )}
                 </p>
+                <AccordionSection
+                  title={t('ข้อต่อ มือ และสีหน้า', 'Joint, hands & face')}
+                  icon={<Rotate3D />}
+                  defaultOpen={true}
+                >
                 <div className="jointbar">
                   <div className="line">
                     <h3>
@@ -1245,13 +1300,37 @@ export function Pose({
                   />
                 )}
 
+                </AccordionSection>
+
                 {/* Character Pose Library */}
-                <div className="sectionLabel">
-                  <PersonStanding />
-                  <h3>{t('คลังท่าทางตัวละคร', 'Character poses')}</h3>
-                  <div className="flex" />
-                  <small>{visiblePresets.length}</small>
-                </div>
+                <AccordionSection
+                  title={t('คลังท่าทางตัวละคร', 'Character poses')}
+                  icon={<PersonStanding />}
+                  badge={visiblePresets.length}
+                  defaultOpen={true}
+                >
+                {onOpenGcdPoses && (
+                  <button
+                    className="secondary block"
+                    style={{ marginBottom: 6 }}
+                    disabled={pending}
+                    onClick={onOpenGcdPoses}
+                  >
+                    <Globe />
+                    {t('OpenGame GCD (168 ท่าทาง)', 'OpenGame GCD (168 poses)')}
+                  </button>
+                )}
+                {m.gltf.animations.length > 0 && (
+                  <button
+                    className="secondary block"
+                    style={{ marginBottom: 6 }}
+                    disabled={pending}
+                    onClick={handleCaptureAnimFramePose}
+                  >
+                    <Camera />
+                    {t('ดึงท่าจากเฟรมแอนิเมชันปัจจุบัน', 'Capture pose from current frame')}
+                  </button>
+                )}
                 <div className="poseSearch">
                   <Search />
                   <input
@@ -1361,13 +1440,15 @@ export function Pose({
                   </div>
                 )}
 
+                </AccordionSection>
+
                 {/* Character Animation Library */}
-                <div className="sectionLabel">
-                  <Sparkles />
-                  <h3>{t('แอนิเมชันตัวละคร', 'Character animations')}</h3>
-                  <div className="flex" />
-                  <small>{visibleAnims.length}</small>
-                </div>
+                <AccordionSection
+                  title={t('แอนิเมชันตัวละคร', 'Character animations')}
+                  icon={<Sparkles />}
+                  badge={visibleAnims.length}
+                  defaultOpen={false}
+                >
                 <label className="texSlider" style={{ marginTop: 6 }}>
                   <div>
                     <span>{t('ความเข้มการเคลื่อนไหว', 'Motion intensity')}</span>
@@ -1433,11 +1514,14 @@ export function Pose({
                   ))}
                 </div>
 
+                </AccordionSection>
+
                 {/* Preview & QA before Export */}
-                <div className="sectionLabel">
-                  <PlaySquare />
-                  <h3>{t('ลองท่าและตรวจก่อนส่งออก', 'Preview & QA')}</h3>
-                </div>
+                <AccordionSection
+                  title={t('ลองท่าและตรวจก่อนส่งออก', 'Preview & QA')}
+                  icon={<PlaySquare />}
+                  defaultOpen={false}
+                >
                 <div className="postures">
                   <button
                     className={'secondary ' + (sequencePlaying ? 'accent' : '')}
@@ -1465,6 +1549,16 @@ export function Pose({
                   <Footprints />
                   {t('ตรวจเท้าไถลในคลิปปัจจุบัน', 'Check foot sliding')}
                 </button>
+                {onExportTurnaround && (
+                  <button
+                    className="secondary block"
+                    style={{ marginTop: 6 }}
+                    onClick={onExportTurnaround}
+                  >
+                    <Camera />
+                    {t('บันทึกภาพ 4 ด้าน (Turnaround PNG)', '4-side turnaround PNG')}
+                  </button>
+                )}
                 {footSlide && (
                   <div className={'qaBadge ' + footSlide.status}>
                     <b>{footSlide.clipName}</b>
@@ -1479,13 +1573,15 @@ export function Pose({
                   </div>
                 )}
 
+                </AccordionSection>
+
                 {/* Equipment Attachment Slots (Cross-character weapon/armor transfer) */}
-                <div className="sectionLabel">
-                  <Sword />
-                  <h3>{t('ช่องติดอุปกรณ์', 'Equipment slots')}</h3>
-                  <div className="flex" />
-                  <small>{equipment.length}</small>
-                </div>
+                <AccordionSection
+                  title={t('ช่องติดอุปกรณ์', 'Equipment slots')}
+                  icon={<Sword />}
+                  badge={equipment.length || undefined}
+                  defaultOpen={false}
+                >
                 <div className="equipAddRow">
                   <div className="sel">
                     <select
@@ -1610,11 +1706,14 @@ export function Pose({
                   </div>
                 )}
 
+                </AccordionSection>
+
                 {/* Bone Mirroring Controls */}
-                <div className="sectionLabel">
-                  <FlipHorizontal2 />
-                  <h3>{t('สะท้อนกระดูกและท่า', 'Bone mirroring')}</h3>
-                </div>
+                <AccordionSection
+                  title={t('สะท้อนท่าและ Mixamo', 'Mirroring & Mixamo')}
+                  icon={<FlipHorizontal2 />}
+                  defaultOpen={false}
+                >
                 <button
                   role="switch"
                   aria-checked={mirrorPoseLive}
@@ -1661,6 +1760,16 @@ export function Pose({
                   <Upload />
                   {t('นำเข้าแอนิเมชัน Mixamo', 'Import Mixamo animation')}
                 </button>
+                {onOpenGcdAnimations && (
+                  <button
+                    className="secondary block"
+                    disabled={pending}
+                    onClick={onOpenGcdAnimations}
+                  >
+                    <Globe />
+                    {t('OpenGame GCD (168 แอนิเมชัน)', 'OpenGame GCD (168 animations)')}
+                  </button>
+                )}
                 <button
                   className="secondary block"
                   disabled={pending}
@@ -1670,12 +1779,14 @@ export function Pose({
                   {t('จับคู่กระดูกเองก่อนนำเข้า', 'Custom Bone Map import')}
                 </button>
 
+                </AccordionSection>
+
                 {custom && def && (
-                  <>
-                    <div className="sectionLabel">
-                      <BoneIcon />
-                      <h3>{t('ผูกผิวกับกระดูก', 'Bind selection')}</h3>
-                    </div>
+                  <AccordionSection
+                    title={t('ผูกผิวและแก้โครงกระดูก', 'Bind & skeleton')}
+                    icon={<BoneIcon />}
+                    defaultOpen={false}
+                  >
                     <p>
                       {sel.length
                         ? sel.length.toLocaleString() + ' tris · ' + (bone?.name || '')
@@ -1771,7 +1882,7 @@ export function Pose({
                         </div>
                       </div>
                     )}
-                  </>
+                  </AccordionSection>
                 )}
               </>
             )}

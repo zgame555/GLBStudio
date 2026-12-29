@@ -1,6 +1,7 @@
 import * as T from 'three'
+import type { Model } from './model'
 import type { FaceRig, VrmInfo } from './vrm'
-import { mapSkeletonToCanonical, type CanonicalBone } from './mixamo'
+import { detectCanonicalBone, mapSkeletonToCanonical, retargetClipToModel, type CanonicalBone } from './mixamo'
 import { computeRestWorldQuaternions, type Angles } from './mirror'
 import {
   buildBothHandsCanonicalRotations,
@@ -2573,7 +2574,7 @@ export function captureCustomPose(
   }
 }
 
-/** Apply a saved CustomPose onto bones (with optional blend 0..1). */
+/** Apply a saved CustomPose onto bones (with exact name match first, then canonical humanoid fallback). */
 export function applyCustomPose(
   custom: CustomPose,
   bones: T.Bone[],
@@ -2583,8 +2584,24 @@ export function applyCustomPose(
   currentLocations?: (T.Vector3 | undefined)[],
 ): { rotation: Angles[]; positions: (T.Vector3 | undefined)[] } {
   const b = T.MathUtils.clamp(blend, 0, 1)
+  const canonRot = new Map<CanonicalBone, Angles>()
+  for (const [k, v] of Object.entries(custom.rotations)) {
+    const canon = detectCanonicalBone(k)
+    if (canon && !canonRot.has(canon)) canonRot.set(canon, v)
+  }
+  const canonPos = new Map<CanonicalBone, [number, number, number]>()
+  if (custom.positions) {
+    for (const [k, v] of Object.entries(custom.positions)) {
+      const canon = detectCanonicalBone(k)
+      if (canon && !canonPos.has(canon)) canonPos.set(canon, v)
+    }
+  }
   const rotation: Angles[] = bones.map((bone, i) => {
-    const target = custom.rotations[bone.name] ?? ([0, 0, 0] as Angles)
+    const canon = detectCanonicalBone(bone.name)
+    const target =
+      custom.rotations[bone.name] ??
+      (canon ? canonRot.get(canon) : undefined) ??
+      ([0, 0, 0] as Angles)
     if (b >= 0.999 || !currentAngles) return [...target] as Angles
     const cur = currentAngles[i] ?? ([0, 0, 0] as Angles)
     return [
@@ -2594,7 +2611,8 @@ export function applyCustomPose(
     ]
   })
   const positions: (T.Vector3 | undefined)[] = bones.map((bone, i) => {
-    const d = custom.positions?.[bone.name]
+    const canon = detectCanonicalBone(bone.name)
+    const d = custom.positions?.[bone.name] ?? (canon ? canonPos.get(canon) : undefined)
     const target = d ? home[i].clone().add(new T.Vector3(d[0], d[1], d[2])) : undefined
     if (b >= 0.999 || !currentLocations) return target
     const cur = currentLocations[i] ?? home[i]
@@ -2602,6 +2620,258 @@ export function applyCustomPose(
     return cur.clone().lerp(dst, b)
   })
   return { rotation, positions }
+}
+
+/**
+ * Extract a static CustomPose from a source AnimationClip (e.g. OpenGame GCD GLB)
+ * retargeted onto targetModel without mutating the live targetModel scene.
+ * Supports automatic peak-motion frame selection or explicit normalized fraction (0..1).
+ */
+export function extractPoseFromClip(
+  sourceRoot: T.Object3D,
+  sourceClip: T.AnimationClip,
+  targetModel: Model,
+  options: {
+    name?: string
+    sample?: 'peak' | number
+    restInitial?: T.Quaternion[]
+    restHome?: T.Vector3[]
+  } = {},
+): { pose: CustomPose; sampleTime: number; matchedBones: number } {
+  const dstBones: T.Bone[] = []
+  targetModel.gltf.scene.traverse((o) => {
+    if (o instanceof T.Bone) dstBones.push(o)
+  })
+  if (!dstBones.length) throw Error('Target model has no skeleton')
+
+  const initial = dstBones.map((b, i) => (options.restInitial?.[i] ?? b.quaternion).clone())
+  const home = dstBones.map((b, i) => (options.restHome?.[i] ?? b.position).clone())
+
+  const { clip, matchedBones } = retargetClipToModel(sourceRoot, sourceClip, targetModel, {
+    name: options.name,
+  })
+
+  const boneIndexByName = new Map<string, number>()
+  dstBones.forEach((b, i) => {
+    if (b.name) {
+      boneIndexByName.set(b.name, i)
+      boneIndexByName.set(T.PropertyBinding.sanitizeNodeName(b.name), i)
+    }
+  })
+
+  const quatTracks: Array<{ boneIdx: number; track: T.QuaternionKeyframeTrack }> = []
+  let posTrack: { boneIdx: number; track: T.VectorKeyframeTrack } | null = null
+  for (const tr of clip.tracks) {
+    const dot = tr.name.lastIndexOf('.')
+    if (dot < 0) continue
+    const nodeName = tr.name.slice(0, dot)
+    const prop = tr.name.slice(dot + 1)
+    const bi = boneIndexByName.get(nodeName)
+    if (bi === undefined) continue
+    if (prop === 'quaternion' && tr instanceof T.QuaternionKeyframeTrack) {
+      quatTracks.push({ boneIdx: bi, track: tr })
+    } else if (prop === 'position' && tr instanceof T.VectorKeyframeTrack && !posTrack) {
+      posTrack = { boneIdx: bi, track: tr }
+    }
+  }
+
+  const refTimes = quatTracks[0]?.track.times ?? posTrack?.track.times
+  const frameCount = refTimes?.length ?? 0
+  if (!frameCount) throw Error('No rotation tracks found in animation')
+
+  const qTmp = new T.Quaternion()
+  const sample = options.sample ?? 'peak'
+  let bestFrame = 0
+  if (sample === 'peak') {
+    let bestScore = -1
+    for (let f = 0; f < frameCount; f++) {
+      let score = 0
+      for (const { boneIdx, track } of quatTracks) {
+        const o = Math.min(f, track.times.length - 1) * 4
+        qTmp.set(track.values[o], track.values[o + 1], track.values[o + 2], track.values[o + 3])
+        const dotAbs = Math.min(1, Math.abs(qTmp.dot(initial[boneIdx])))
+        score += 2 * Math.acos(dotAbs)
+      }
+      if (score > bestScore) {
+        bestScore = score
+        bestFrame = f
+      }
+    }
+  } else {
+    const frac = T.MathUtils.clamp(sample, 0, 1)
+    bestFrame = Math.round(frac * (frameCount - 1))
+  }
+
+  const sampleTime = Number((refTimes[bestFrame] ?? 0).toFixed(3))
+  const rotations: Record<string, Angles> = {}
+  const invRest = new T.Quaternion()
+  const euler = new T.Euler()
+  for (const { boneIdx, track } of quatTracks) {
+    const o = Math.min(bestFrame, track.times.length - 1) * 4
+    qTmp.set(track.values[o], track.values[o + 1], track.values[o + 2], track.values[o + 3])
+    invRest.copy(initial[boneIdx]).invert().multiply(qTmp)
+    euler.setFromQuaternion(invRest, 'XYZ')
+    const deg: Angles = [
+      Number(T.MathUtils.radToDeg(euler.x).toFixed(2)),
+      Number(T.MathUtils.radToDeg(euler.y).toFixed(2)),
+      Number(T.MathUtils.radToDeg(euler.z).toFixed(2)),
+    ]
+    if (Math.abs(deg[0]) > 1e-3 || Math.abs(deg[1]) > 1e-3 || Math.abs(deg[2]) > 1e-3) {
+      rotations[dstBones[boneIdx].name] = deg
+    }
+  }
+
+  const positions: Record<string, [number, number, number]> = {}
+  if (posTrack) {
+    const o = Math.min(bestFrame, posTrack.track.times.length - 1) * 3
+    const p = new T.Vector3(
+      posTrack.track.values[o],
+      posTrack.track.values[o + 1],
+      posTrack.track.values[o + 2],
+    ).sub(home[posTrack.boneIdx])
+    if (p.length() > 1e-4) {
+      positions[dstBones[posTrack.boneIdx].name] = [
+        Number(p.x.toFixed(5)),
+        Number(p.y.toFixed(5)),
+        Number(p.z.toFixed(5)),
+      ]
+    }
+  }
+
+  return {
+    pose: {
+      id: 'gcd_pose_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      name: (options.name || sourceClip.name || 'GCD Pose').trim(),
+      rotations,
+      positions: Object.keys(positions).length ? positions : undefined,
+    },
+    sampleTime,
+    matchedBones,
+  }
+}
+
+/**
+ * Extract a portable CustomPose directly from a source skeleton + AnimationClip
+ * (no target model required; keyed by sanitized source bone names such as mixamorigHips).
+ */
+export function extractPoseFromSourceSkeleton(
+  sourceRoot: T.Object3D,
+  sourceClip: T.AnimationClip,
+  options: { name?: string; sample?: 'peak' | number; fps?: number } = {},
+): { pose: CustomPose; sampleTime: number; matchedBones: number } {
+  const nodes: T.Object3D[] = []
+  const tracked = new Set<string>()
+  for (const tr of sourceClip.tracks) {
+    const dot = tr.name.lastIndexOf('.')
+    if (dot > 0) tracked.add(tr.name.slice(0, dot))
+  }
+  sourceRoot.traverse((o) => {
+    if (o instanceof T.Bone || (o.name && (tracked.has(o.name) || tracked.has(T.PropertyBinding.sanitizeNodeName(o.name))))) {
+      nodes.push(o)
+    }
+  })
+  if (!nodes.length) throw Error('No skeleton nodes found in animation')
+
+  const saved = nodes.map((n) => ({
+    node: n,
+    name: n.name,
+    pos: n.position.clone(),
+    quat: n.quaternion.clone(),
+    scale: n.scale.clone(),
+  }))
+  const used = new Set(nodes.map((n) => n.name))
+  for (const n of nodes) {
+    const safe = T.PropertyBinding.sanitizeNodeName(n.name)
+    if (safe && n.name !== safe && !used.has(safe)) {
+      used.delete(n.name)
+      used.add(safe)
+      n.name = safe
+    }
+  }
+
+  const duration = Math.max(sourceClip.duration, 1 / 30)
+  const fps = options.fps ?? 30
+  const frameCount = Math.max(2, Math.round(duration * fps) + 1)
+  const mixer = new T.AnimationMixer(sourceRoot)
+  const action = mixer.clipAction(sourceClip)
+  action.setLoop(T.LoopOnce, 1)
+  action.clampWhenFinished = true
+  action.play()
+
+  const sample = options.sample ?? 'peak'
+  let bestTime = 0
+  let bestQuats: T.Quaternion[] = []
+  let bestPos: T.Vector3[] = []
+
+  try {
+    if (sample === 'peak') {
+      let bestScore = -1
+      for (let f = 0; f < frameCount; f++) {
+        const t = f === frameCount - 1 ? duration : (f / (frameCount - 1)) * duration
+        mixer.setTime(t)
+        let score = 0
+        for (let i = 0; i < saved.length; i++) {
+          const dotAbs = Math.min(1, Math.abs(saved[i].node.quaternion.dot(saved[i].quat)))
+          score += 2 * Math.acos(dotAbs)
+        }
+        if (score > bestScore) {
+          bestScore = score
+          bestTime = t
+          bestQuats = saved.map((s) => s.node.quaternion.clone())
+          bestPos = saved.map((s) => s.node.position.clone())
+        }
+      }
+    } else {
+      bestTime = T.MathUtils.clamp(sample, 0, 1) * duration
+      mixer.setTime(bestTime)
+      bestQuats = saved.map((s) => s.node.quaternion.clone())
+      bestPos = saved.map((s) => s.node.position.clone())
+    }
+  } finally {
+    mixer.stopAllAction()
+    for (const s of saved) {
+      s.node.name = s.name
+      s.node.position.copy(s.pos)
+      s.node.quaternion.copy(s.quat)
+      s.node.scale.copy(s.scale)
+    }
+  }
+
+  const rotations: Record<string, Angles> = {}
+  const positions: Record<string, [number, number, number]> = {}
+  const invRest = new T.Quaternion()
+  const euler = new T.Euler()
+  saved.forEach((s, i) => {
+    const key = T.PropertyBinding.sanitizeNodeName(s.name)
+    invRest.copy(s.quat).invert().multiply(bestQuats[i])
+    euler.setFromQuaternion(invRest, 'XYZ')
+    const deg: Angles = [
+      Number(T.MathUtils.radToDeg(euler.x).toFixed(2)),
+      Number(T.MathUtils.radToDeg(euler.y).toFixed(2)),
+      Number(T.MathUtils.radToDeg(euler.z).toFixed(2)),
+    ]
+    if (Math.abs(deg[0]) > 1e-3 || Math.abs(deg[1]) > 1e-3 || Math.abs(deg[2]) > 1e-3) {
+      rotations[key] = deg
+    }
+    const canon = detectCanonicalBone(s.name)
+    if (canon === 'hips') {
+      const dp = bestPos[i].clone().sub(s.pos)
+      if (dp.length() > 1e-4) {
+        positions[key] = [Number(dp.x.toFixed(5)), Number(dp.y.toFixed(5)), Number(dp.z.toFixed(5))]
+      }
+    }
+  })
+
+  return {
+    pose: {
+      id: 'gcd_pose_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      name: (options.name || sourceClip.name || 'GCD Pose').trim(),
+      rotations,
+      positions: Object.keys(positions).length ? positions : undefined,
+    },
+    sampleTime: Number(bestTime.toFixed(3)),
+    matchedBones: Object.keys(rotations).length,
+  }
 }
 
 

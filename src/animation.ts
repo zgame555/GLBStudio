@@ -102,18 +102,29 @@ export function upsertBoneKeyframe(
 ): T.AnimationClip {
   const t = Math.max(0, Number(time.toFixed(4)))
   const tracks = clip.tracks.map((tr) => tr.clone())
-  const qName = bone.name + '.quaternion'
+  const rawName = bone.name
+  const trackNode = T.PropertyBinding.sanitizeNodeName(rawName)
+  if (trackNode && bone.name !== trackNode) {
+    bone.name = trackNode
+  }
+  const qName = trackNode + '.quaternion'
+  const rawQName = rawName + '.quaternion'
   const qVal = [bone.quaternion.x, bone.quaternion.y, bone.quaternion.z, bone.quaternion.w]
-  const qIdx = tracks.findIndex((tr) => tr.name === qName)
-  if (qIdx >= 0) tracks[qIdx] = upsertTrackValue(tracks[qIdx], t, qVal)
-  else tracks.push(new T.QuaternionKeyframeTrack(qName, [t], qVal))
+  const qIdx = tracks.findIndex((tr) => tr.name === qName || tr.name === rawQName)
+  if (qIdx >= 0) {
+    tracks[qIdx].name = qName
+    tracks[qIdx] = upsertTrackValue(tracks[qIdx], t, qVal)
+  } else tracks.push(new T.QuaternionKeyframeTrack(qName, [t], qVal))
 
   if (includePosition) {
-    const pName = bone.name + '.position'
+    const pName = trackNode + '.position'
+    const rawPName = rawName + '.position'
     const pVal = [bone.position.x, bone.position.y, bone.position.z]
-    const pIdx = tracks.findIndex((tr) => tr.name === pName)
-    if (pIdx >= 0) tracks[pIdx] = upsertTrackValue(tracks[pIdx], t, pVal)
-    else tracks.push(new T.VectorKeyframeTrack(pName, [t], pVal))
+    const pIdx = tracks.findIndex((tr) => tr.name === pName || tr.name === rawPName)
+    if (pIdx >= 0) {
+      tracks[pIdx].name = pName
+      tracks[pIdx] = upsertTrackValue(tracks[pIdx], t, pVal)
+    } else tracks.push(new T.VectorKeyframeTrack(pName, [t], pVal))
   }
 
   const duration = Math.max(clip.duration, t, 0.1)

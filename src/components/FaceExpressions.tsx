@@ -1,6 +1,6 @@
 import { RotateCcw, Smile } from 'lucide-react'
-import { Lang, translate } from './languages'
-import type { FaceRig } from './vrm'
+import { Lang, translate } from '../languages'
+import type { FaceRig } from '../vrm'
 
 interface FaceExpressionsProps {
   face: FaceRig

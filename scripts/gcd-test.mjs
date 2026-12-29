@@ -1,0 +1,292 @@
+import assert from 'node:assert/strict'
+import * as T from 'three'
+import {
+  buildGcdAnimationsUrl,
+  buildGcdCharacterDetailUrl,
+  buildGcdCharactersUrl,
+  fetchGcdBinary,
+  formatGcdBytes,
+  parseCatalogueToIndex,
+  resolveGcdVariant,
+} from '../src/gcd.ts'
+import { TURNAROUND_VIEWS, computeTurnaroundLayout } from '../src/turnaround.ts'
+import { retargetClipToModel } from '../src/mixamo.ts'
+import { createEmptyClip, upsertBoneKeyframe } from '../src/animation.ts'
+import { applyCustomPose, extractPoseFromClip, extractPoseFromSourceSkeleton } from '../src/poses.ts'
+
+// 1. URL builders & query encoding
+const charsUrl = buildGcdCharactersUrl({
+  q: 'dark knight',
+  style: 'anime',
+  genre: 'fantasy-rpg',
+  istra: true,
+  limit: 24,
+  offset: 48,
+})
+assert.ok(charsUrl.startsWith('https://characters.opengame.io/v1/characters?'))
+assert.ok(charsUrl.includes('q=dark+knight'))
+assert.ok(charsUrl.includes('style=anime'))
+assert.ok(charsUrl.includes('genre=fantasy-rpg'))
+assert.ok(charsUrl.includes('istra=1'))
+assert.ok(charsUrl.includes('limit=24'))
+assert.ok(charsUrl.includes('offset=48'))
+
+assert.equal(
+  buildGcdCharacterDetailUrl('istra gale/1'),
+  'https://characters.opengame.io/v1/characters/istra%20gale%2F1',
+)
+assert.ok(buildGcdAnimationsUrl({ limit: 200 }).includes('limit=200'))
+
+// 2. Variant resolution & byte formatting
+const sampleDetail = {
+  id: 'hero-knight',
+  name: 'Hero Knight',
+  art_styles: ['Anime'],
+  genres: ['Fantasy'],
+  roles: ['Hero'],
+  body_types: ['Athletic'],
+  picture: 'https://example.com/pic.webp',
+  page: 'https://opengame.io/gcd/hero-knight',
+  model: {
+    glb: 'https://example.com/plain.glb',
+    bytes: 12_000_000,
+    triangles: 90000,
+    bones: 52,
+    skeleton: 'humanoid',
+    height_meters: 1.8,
+  },
+  model_with_animations: {
+    glb: 'https://example.com/animated.glb',
+    about_bytes: 24_000_000,
+    animations: 168,
+  },
+  small: {
+    glb: 'https://example.com/small.glb',
+    bytes: 6_000_000,
+  },
+}
+assert.deepEqual(resolveGcdVariant(sampleDetail, 'small'), {
+  url: 'https://example.com/small.glb',
+  bytes: 6_000_000,
+  fileName: 'hero-knight.glb',
+})
+assert.deepEqual(resolveGcdVariant(sampleDetail, 'plain'), {
+  url: 'https://example.com/plain.glb',
+  bytes: 12_000_000,
+  fileName: 'hero-knight.glb',
+})
+assert.deepEqual(resolveGcdVariant(sampleDetail, 'animated'), {
+  url: 'https://example.com/animated.glb',
+  bytes: 24_000_000,
+  fileName: 'hero-knight_animated.glb',
+})
+const noSmall = { ...sampleDetail, small: undefined }
+assert.equal(resolveGcdVariant(noSmall, 'small')?.url, 'https://example.com/plain.glb')
+
+assert.equal(formatGcdBytes(0), '—')
+assert.equal(formatGcdBytes(512), '512 B')
+assert.equal(formatGcdBytes(2048), '2 KB')
+assert.equal(formatGcdBytes(2 * 1048576), '2.0 MB')
+
+// 3. Streaming progress callback in fetchGcdBinary
+const progressEvents = []
+const chunk1 = new Uint8Array([1, 2, 3, 4])
+const chunk2 = new Uint8Array([5, 6, 7, 8, 9, 10])
+const mockFetch = async () =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(chunk1)
+        controller.enqueue(chunk2)
+        controller.close()
+      },
+    }),
+    { status: 200, headers: { 'content-length': '10' } },
+  )
+const bin = await fetchGcdBinary('https://example.com/test.glb', (l, t) => progressEvents.push([l, t]), undefined, mockFetch)
+assert.equal(bin.byteLength, 10)
+assert.deepEqual(Array.from(new Uint8Array(bin)), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+assert.deepEqual(progressEvents, [
+  [4, 10],
+  [10, 10],
+])
+
+// 4. Turnaround layout geometry
+assert.equal(TURNAROUND_VIEWS.length, 4)
+assert.deepEqual(
+  TURNAROUND_VIEWS.map((v) => v.key),
+  ['front', 'left', 'back', 'right'],
+)
+const layout = computeTurnaroundLayout(512, 4)
+assert.equal(layout.cells.length, 4)
+assert.ok(layout.width > 512 * 4)
+assert.ok(layout.height > 512)
+assert.ok(layout.cells[0].x >= layout.pad)
+assert.ok(layout.cells[1].x > layout.cells[0].x + layout.cells[0].w)
+assert.ok(layout.cells[3].x + layout.cells[3].w + layout.pad === layout.width)
+
+// 5. Colon bone-name retargeting & AnimationMixer binding (mixamorig:Hips)
+function buildMixamoRig(prefix) {
+  const scene = new T.Group()
+  const hips = new T.Bone()
+  hips.name = `${prefix}Hips`
+  hips.position.set(0, 1, 0)
+  scene.add(hips)
+
+  const spine = new T.Bone()
+  spine.name = `${prefix}Spine`
+  spine.position.set(0, 0.25, 0)
+  hips.add(spine)
+
+  const leftArm = new T.Bone()
+  leftArm.name = `${prefix}LeftArm`
+  leftArm.position.set(0.2, 0.2, 0)
+  spine.add(leftArm)
+
+  const rightArm = new T.Bone()
+  rightArm.name = `${prefix}RightArm`
+  rightArm.position.set(-0.2, 0.2, 0)
+  spine.add(rightArm)
+
+  scene.updateMatrixWorld(true)
+  return { scene, hips, spine, leftArm, rightArm }
+}
+
+const src = buildMixamoRig('mixamorig:')
+const dst = buildMixamoRig('mixamorig:')
+const qTurn = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 2)
+const srcClip = new T.AnimationClip('gcd_walk', 1, [
+  new T.VectorKeyframeTrack('mixamorigHips.position', [0, 1], [0, 1, 0, 0, 1.2, 0]),
+  new T.QuaternionKeyframeTrack('mixamorigHips.quaternion', [0, 1], [0, 0, 0, 1, qTurn.x, qTurn.y, qTurn.z, qTurn.w]),
+  new T.QuaternionKeyframeTrack('mixamorigLeftArm.quaternion', [0, 1], [0, 0, 0, 1, 0, 0, 0.5, Math.sqrt(0.75)]),
+])
+
+const { clip: retargeted, matchedBones } = retargetClipToModel(src.scene, srcClip, {
+  gltf: { scene: dst.scene, animations: [] },
+})
+assert.equal(matchedBones, 4)
+assert.ok(retargeted.tracks.every((tr) => !tr.name.includes(':')), 'Retargeted track names must be sanitized')
+
+const mixer = new T.AnimationMixer(dst.scene)
+mixer.clipAction(retargeted).play()
+mixer.setTime(0.5)
+const qMid = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 4)
+assert.ok(Math.abs(dst.hips.position.y - 1.1) < 1e-2, `Expected hips.y ~1.1, got ${dst.hips.position.y}`)
+assert.ok(
+  Math.abs(dst.hips.quaternion.dot(qMid)) > 0.99,
+  'Expected AnimationMixer to rotate mixamorig:Hips via sanitized track',
+)
+
+// 6. Colon bone-name keyframe upsert & AnimationMixer binding
+const kfTarget = buildMixamoRig('mixamorig:')
+kfTarget.hips.quaternion.copy(qTurn)
+kfTarget.hips.position.set(0.1, 1.15, -0.05)
+const kfClip = upsertBoneKeyframe(createEmptyClip('kf', 1), kfTarget.hips, 0.5, true)
+assert.ok(kfClip.tracks.every((tr) => !tr.name.includes(':')))
+const kfMixer = new T.AnimationMixer(kfTarget.scene)
+kfTarget.hips.quaternion.identity()
+kfTarget.hips.position.set(0, 1, 0)
+kfMixer.clipAction(kfClip).play()
+kfMixer.setTime(0.5)
+assert.ok(Math.abs(kfTarget.hips.quaternion.dot(qTurn)) > 0.99)
+assert.ok(Math.abs(kfTarget.hips.position.y - 1.15) < 1e-3)
+
+console.log('OpenGame GCD API, turnaround layout, and mixamorig: colon bone-name tests passed')
+
+// 7. Pose extraction from animation clip (auto peak frame + explicit fraction)
+const pSrc = buildMixamoRig('mixamorig:')
+const pDst = buildMixamoRig('mixamorig:')
+const qPeak = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI / 2) // 90 deg at t=0.6
+const qEnd = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), 0.1)
+const peakClip = new T.AnimationClip('gcd_pose_test', 1, [
+  new T.VectorKeyframeTrack('mixamorigHips.position', [0, 0.6, 1], [0, 1, 0, 0, 1.25, 0, 0, 1, 0]),
+  new T.QuaternionKeyframeTrack(
+    'mixamorigLeftArm.quaternion',
+    [0, 0.6, 1],
+    [0, 0, 0, 1, qPeak.x, qPeak.y, qPeak.z, qPeak.w, qEnd.x, qEnd.y, qEnd.z, qEnd.w],
+  ),
+])
+const peakExtracted = extractPoseFromClip(
+  pSrc.scene,
+  peakClip,
+  { gltf: { scene: pDst.scene, animations: [] } },
+  { name: 'Peak Test', sample: 'peak' },
+)
+assert.equal(peakExtracted.matchedBones, 4)
+assert.ok(
+  Math.abs(peakExtracted.sampleTime - 0.6) < 0.08,
+  `Expected peak frame near 0.6s, got ${peakExtracted.sampleTime}s`,
+)
+const leftArmDeg = peakExtracted.pose.rotations.mixamorigLeftArm
+assert.ok(leftArmDeg && Math.abs(leftArmDeg[2] - 90) < 3, `Expected leftArm Z ~90, got ${leftArmDeg}`)
+assert.ok(peakExtracted.pose.positions?.mixamorigHips?.[1] > 0.15)
+
+const halfExtracted = extractPoseFromClip(
+  pSrc.scene,
+  peakClip,
+  { gltf: { scene: pDst.scene, animations: [] } },
+  { name: 'Half Test', sample: 0 },
+)
+assert.equal(halfExtracted.sampleTime, 0)
+
+// 8. Standalone source skeleton pose extraction (no target model)
+const standalone = extractPoseFromSourceSkeleton(pSrc.scene, peakClip, { name: 'Standalone', sample: 'peak' })
+assert.ok(Math.abs(standalone.sampleTime - 0.6) < 0.08)
+assert.ok(standalone.pose.rotations.mixamorigLeftArm && Math.abs(standalone.pose.rotations.mixamorigLeftArm[2] - 90) < 3)
+
+// 9. Cross-skeleton applyCustomPose (Mixamo/GCD pose -> GLBStudio bone names)
+const glbRig = new T.Group()
+const glbHips = new T.Bone()
+glbHips.name = 'Hips'
+glbHips.position.set(0, 1, 0)
+glbRig.add(glbHips)
+const glbArmL = new T.Bone()
+glbArmL.name = 'UpperArm_L'
+glbArmL.position.set(0.2, 0.4, 0)
+glbHips.add(glbArmL)
+const appliedCross = applyCustomPose(standalone.pose, [glbHips, glbArmL], [glbHips.position.clone(), glbArmL.position.clone()], 1)
+assert.ok(Math.abs(appliedCross.rotation[1][2] - 90) < 3, `Expected cross-skeleton UpperArm_L Z ~90, got ${appliedCross.rotation[1]}`)
+assert.ok(appliedCross.positions[0] && appliedCross.positions[0].y > 1.2)
+
+console.log('GCD pose extraction (peak + fraction + standalone) and cross-skeleton applyCustomPose tests passed')
+
+// 10. Compact catalogue.json parser (local vs CDN URLs + facets)
+const mockCatalogue = {
+  version: 1,
+  generatedAt: '2026-12-28T00:00:00Z',
+  animations: [
+    { i: 'standard_walk', n: 'Standard walk', c: 'Locomotion', l: true, d: 1.17, h: 'abc123', z: 61212, f: ['def456', 192732] },
+  ],
+  characters: [
+    {
+      i: 'istra-test-knight',
+      n: 'Istra Test Knight',
+      s: ['Anime'],
+      g: ['Fantasy RPG'],
+      r: ['Knight'],
+      b: ['Athletic'],
+      p: 120000,
+      j: 52,
+      k: 'thumbhash',
+      m: 'smallhash',
+      z: 6000000,
+      u: ['plainhash', 12000000],
+      o: ['fbxhash', 9000000],
+    },
+  ],
+}
+const parsedIdx = parseCatalogueToIndex(mockCatalogue, {
+  characters: ['istra-test-knight'],
+  animations: ['standard_walk'],
+  poses: ['standard_walk'],
+  thumbnails: ['istra-test-knight'],
+})
+assert.equal(parsedIdx.types.characters, 1)
+assert.equal(parsedIdx.types.istra, 1)
+assert.equal(parsedIdx.types.animations, 1)
+assert.equal(parsedIdx.characters[0].picture, '/__gcd_local__/thumbnails/istra-test-knight.webp')
+assert.equal(parsedIdx.details.get('istra-test-knight')?.small?.glb, '/__gcd_local__/characters/istra-test-knight.glb')
+assert.equal(parsedIdx.animations[0].glb, '/__gcd_local__/animations/standard_walk.glb')
+assert.equal(parsedIdx.types.style[0].label, 'Anime')
+assert.deepEqual(parsedIdx.groups, ['Locomotion'])
+console.log('Compact catalogue.json local index parser tests passed')

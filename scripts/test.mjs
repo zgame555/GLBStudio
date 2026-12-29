@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import assert from 'node:assert/strict'
 import { localizeError } from '../src/errors.ts'
 
@@ -20,6 +21,7 @@ for (const name of [
   'presets-test',
   'character-anim-test',
   'roadmap-test',
+  'gcd-test',
 ]) {
   execFileSync(process.execPath, ['--import', 'tsx', 'scripts/' + name + '.mjs'], { stdio: 'inherit' })
 }
@@ -35,9 +37,19 @@ for (let i = 0; i < locales.length; i++) {
   )
 }
 
-// Verify every t(th, en) call across TSX files is covered in all 5 JSON locale files
+function collectTsxFiles(dir) {
+  const out = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...collectTsxFiles(full))
+    else if (entry.name.endsWith('.tsx')) out.push(full)
+  }
+  return out
+}
+
+// Verify every t(th, en) call across all TSX files under src/ is covered in all 5 JSON locale files
 const usedKeys = new Set()
-for (const file of ['src/main.tsx', 'src/Pose.tsx', 'src/Timeline.tsx', 'src/TextureEditor.tsx', 'src/BoneMapper.tsx']) {
+for (const file of collectTsxFiles('src')) {
   const src = readFileSync(file, 'utf8')
   const re = /\bt\(\s*(["'])((?:\\.|(?!\1)[^\\])*)\1\s*,\s*(["'])((?:\\.|(?!\3)[^\\])*)\3\s*,?\s*\)/g
   let m
