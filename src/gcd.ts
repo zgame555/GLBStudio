@@ -517,6 +517,9 @@ export async function checkLocalGcdStatus(
   signal?: AbortSignal,
   fetchImpl: FetchLike = fetch,
 ): Promise<GcdLocalStatus> {
+  if (fetchImpl === fetch && typeof location !== 'undefined' && location.protocol === 'file:') {
+    return EMPTY_LOCAL_STATUS
+  }
   try {
     const res = await fetchImpl('/__gcd_local__/status', { signal })
     if (!res.ok) return EMPTY_LOCAL_STATUS

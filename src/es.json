@@ -654,5 +654,7 @@
   "Built-in": "Integrado",
   "Built-in animations": "Animaciones integradas",
   "Built-in poses": "Poses integradas",
-  "Drag to resize • Double-click to reset": "Arrastra para redimensionar • Doble clic para restablecer"
+  "Drag to resize • Double-click to reset": "Arrastra para redimensionar • Doble clic para restablecer",
+  "Drag a hand or a foot to pose the limb.": "Arrastra una mano o un pie para posar la extremidad.",
+  "Drag a joint to rotate. Shift-drag moves the limb.": "Arrastra una articulación para rotar. Shift+arrastrar mueve la extremidad."
 }

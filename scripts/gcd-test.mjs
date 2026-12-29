@@ -12,7 +12,7 @@ import {
 import { TURNAROUND_VIEWS, computeTurnaroundLayout } from '../src/turnaround.ts'
 import { retargetClipToModel } from '../src/mixamo.ts'
 import { createEmptyClip, upsertBoneKeyframe } from '../src/animation.ts'
-import { POSE_PRESETS, applyCustomPose, evaluatePosePreset, extractPoseFromClip, extractPoseFromSourceSkeleton } from '../src/poses.ts'
+import { POSE_PRESETS, applyCustomPose, evaluatePosePreset, extractPoseFromClip, extractPoseFromSourceSkeleton, measureHipHeight } from '../src/poses.ts'
 import { generateCharacterAnimation } from '../src/characterAnims.ts'
 
 // 1. URL builders & query encoding
@@ -411,3 +411,109 @@ for (let i = 0; i < cTrack.values.length; i++) {
 }
 
 console.log('T-Pose arm alignment (idle/tpose/run) and rest-pose retarget override tests passed')
+
+// 13. measureHipHeight invariance (no shared Matrix4 recursion corruption)
+const mhRig = buildTPoseHumanoid()
+const mhCanon = new Map()
+const mhNameMap = {
+  mixamorigHips: 'hips',
+  mixamorigLeftFoot: 'leftFoot',
+  mixamorigRightFoot: 'rightFoot',
+}
+for (const b of mhRig.bones) if (mhNameMap[b.name]) mhCanon.set(b, mhNameMap[b.name])
+mhRig.scene.updateMatrixWorld(true)
+const expectedHipHeight = measureHipHeight(mhRig.bones, mhCanon)
+// Mutate live bone transforms wildly (simulating Lie/Meditate/rotated root)
+mhRig.bones[0].quaternion.setFromEuler(new T.Euler(1.2, 0.5, -0.8))
+mhRig.bones[0].position.set(3, -5, 2)
+mhRig.scene.updateMatrixWorld(true)
+const restHipHeight = measureHipHeight(mhRig.bones, mhCanon, mhRig.initial, mhRig.home)
+assert.ok(
+  Math.abs(restHipHeight - expectedHipHeight) < 1e-4,
+  `measureHipHeight with (initial, home) must match rest world height (${expectedHipHeight}), got ${restHipHeight}`,
+)
+
+// 14. evaluatePosePreset (sit, heroLanding, guard, tpose, apose) on T-Pose Mixamo hierarchy
+const tp2 = buildTPoseHumanoid()
+for (const id of ['sit', 'heroLanding', 'guard', 'tpose', 'apose']) {
+  const preset = POSE_PRESETS.find((p) => p.id === id)
+  if (!preset) continue
+  const res = evaluatePosePreset(preset, tp2.bones, tp2.initial, tp2.home)
+  applyAngles(tp2, res.rotation)
+  if (res.positions[0]) tp2.bones[0].position.copy(res.positions[0])
+  tp2.scene.updateMatrixWorld(true)
+  // Zero NaNs across all bone rotations/positions
+  for (const a of res.rotation) {
+    assert.ok(a.every(Number.isFinite), `Preset ${id} produced non-finite rotation`)
+  }
+  const lY = armDirY(tp2.leftArm, tp2.leftForeArm)
+  const rY = armDirY(tp2.rightArm, tp2.rightForeArm)
+  if (id === 'tpose') {
+    assert.ok(Math.abs(lY) < 0.25 && Math.abs(rY) < 0.25, `tpose arms should be horizontal, got L=${lY}, R=${rY}`)
+  } else {
+    assert.ok(lY < 0.1 && rY < 0.1, `Preset ${id} arms should not be raised overhead, got L=${lY}, R=${rY}`)
+  }
+  if (id === 'sit') {
+    assert.ok(tp2.bones[0].position.y < tp2.home[0].y - 0.15, `sit should lower hips proportionally, got ${tp2.bones[0].position.y} vs ${tp2.home[0].y}`)
+  }
+  if (id === 'heroLanding') {
+    assert.ok(tp2.bones[0].position.y < tp2.home[0].y - 0.1, `heroLanding should lower hips proportionally, got ${tp2.bones[0].position.y} vs ${tp2.home[0].y}`)
+  }
+}
+
+console.log('measureHipHeight invariance & T-Pose preset sweep (sit/heroLanding/guard/tpose/apose) passed')
+
+// 15. extractPoseFromClip with restInitial/restHome must NOT compound onto a live posed skeleton (e.g. after Sit)
+const cleanPoseDst = buildTPoseHumanoid()
+const sitPoseDst = buildTPoseHumanoid()
+const sitPreset = POSE_PRESETS.find((p) => p.id === 'sit')
+const sitApplied = evaluatePosePreset(sitPreset, sitPoseDst.bones, sitPoseDst.initial, sitPoseDst.home)
+applyAngles(sitPoseDst, sitApplied.rotation)
+if (sitApplied.positions[0]) sitPoseDst.bones[0].position.copy(sitApplied.positions[0])
+sitPoseDst.scene.updateMatrixWorld(true)
+
+const gcdSrc = buildTPoseHumanoid()
+const gcdClip = new T.AnimationClip('gcd_fight_idle', 1, [
+  new T.VectorKeyframeTrack('mixamorigHips.position', [0, 0.5, 1], [0, 1.0, 0, 0, 0.92, 0, 0, 1.0, 0]),
+  new T.QuaternionKeyframeTrack(
+    'mixamorigLeftArm.quaternion',
+    [0, 0.5, 1],
+    [0, 0, 0, 1, 0, 0, Math.sin(-0.55), Math.cos(-0.55), 0, 0, 0, 1],
+  ),
+  new T.QuaternionKeyframeTrack(
+    'mixamorigRightArm.quaternion',
+    [0, 0.5, 1],
+    [0, 0, 0, 1, 0, 0, Math.sin(0.55), Math.cos(0.55), 0, 0, 0, 1],
+  ),
+])
+const cleanExt = extractPoseFromClip(
+  gcdSrc.scene,
+  gcdClip,
+  { gltf: { scene: cleanPoseDst.scene, animations: [] } },
+  { name: 'Fight idle', sample: 0.5, restInitial: cleanPoseDst.initial, restHome: cleanPoseDst.home },
+)
+const posedExt = extractPoseFromClip(
+  gcdSrc.scene,
+  gcdClip,
+  { gltf: { scene: sitPoseDst.scene, animations: [] } },
+  { name: 'Fight idle', sample: 0.5, restInitial: sitPoseDst.initial, restHome: sitPoseDst.home },
+)
+for (const boneName of ['mixamorigLeftArm', 'mixamorigRightArm', 'mixamorigHips']) {
+  const a = cleanExt.pose.rotations[boneName] || [0, 0, 0]
+  const b = posedExt.pose.rotations[boneName] || [0, 0, 0]
+  for (let k = 0; k < 3; k++) {
+    assert.ok(
+      Math.abs(a[k] - b[k]) < 0.05,
+      `extractPoseFromClip compounded onto live Sit pose on ${boneName}[${k}]: clean=${a[k]}, afterSit=${b[k]}`,
+    )
+  }
+}
+const pClean = cleanExt.pose.positions?.mixamorigHips || [0, 0, 0]
+const pAfter = posedExt.pose.positions?.mixamorigHips || [0, 0, 0]
+for (let k = 0; k < 3; k++) {
+  assert.ok(
+    Math.abs(pClean[k] - pAfter[k]) < 1e-3,
+    `extractPoseFromClip hip position compounded onto live Sit pose [${k}]: clean=${pClean[k]}, afterSit=${pAfter[k]}`,
+  )
+}
+console.log('extractPoseFromClip rest-pose invariance (no compounding after Sit) passed')

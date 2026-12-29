@@ -654,5 +654,7 @@
   "Built-in": "内置",
   "Built-in animations": "内置动画",
   "Built-in poses": "内置姿势",
-  "Drag to resize • Double-click to reset": "拖动调整大小 • 双击重置"
+  "Drag to resize • Double-click to reset": "拖动调整大小 • 双击重置",
+  "Drag a hand or a foot to pose the limb.": "拖动手或脚来调整肢体姿势。",
+  "Drag a joint to rotate. Shift-drag moves the limb.": "拖动关节旋转，按住 Shift 拖动可移动整条肢体。"
 }

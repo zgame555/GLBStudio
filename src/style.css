@@ -335,6 +335,10 @@ aside {
   padding-top: 14px;
   padding-bottom: 12px;
 }
+.leftHead h2,
+.leftHead b {
+  white-space: nowrap;
+}
 .rightHead {
   min-height: 58px;
   border-bottom: 1px solid var(--line);
@@ -1771,44 +1775,53 @@ canvas.view:focus {
 .tlBar {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 8px;
   min-height: 40px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  overflow-x: visible;
   max-width: 100%;
 }
 .tlBar .icon {
   min-width: 27px;
   height: 28px;
+  flex-shrink: 0;
 }
 .tlBar .icon svg {
   width: 15px;
   height: 15px;
 }
 .tlBar input[type='range'] {
-  width: clamp(64px, 9vw, 150px);
-  min-width: 56px;
-  flex: 1 1 70px;
+  width: clamp(72px, 10vw, 150px);
+  min-width: 68px;
+  flex: 1 1 80px;
+}
+.tlClipSel {
+  flex-shrink: 0;
 }
 .tlClipSel select {
   height: 28px;
-  max-width: 122px;
+  max-width: 155px;
   font-size: 12px;
   padding: 0 22px 0 8px;
 }
+.tlSpeed {
+  flex-shrink: 0;
+}
 .tlSpeed select {
   height: 28px;
-  width: 54px;
+  width: 56px;
   font-size: 11.5px;
   padding: 0 18px 0 6px;
 }
 .tlTime {
   font-variant-numeric: tabular-nums;
   font-size: 11px;
-  min-width: 68px;
+  min-width: 78px;
   text-align: center;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .tlAction {
   height: 28px;
@@ -3626,6 +3639,11 @@ body.colResizing * {
 aside.right {
   position: relative;
 }
+@media (min-width: 961px) {
+  aside.right.wideAnim {
+    width: clamp(348px, 26vw, 410px);
+  }
+}
 .rightResizeHandle {
   position: absolute;
   top: 0;
@@ -3677,15 +3695,22 @@ aside.right.resizing .rightResizeHandle::after {
 .motionPanelBar {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 8px 10px;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 7px 8px;
   border-bottom: 1px solid var(--line);
   background: #171822;
   flex-shrink: 0;
 }
+.motionPanelBar .gcdSourceTabs button {
+  padding: 0 7px;
+  font-size: 11px;
+  gap: 4px;
+  height: 26px;
+}
 .motionPanelBar .icon {
-  min-width: 28px;
-  height: 28px;
+  min-width: 26px;
+  height: 26px;
 }
 .motionPanelBar .icon svg {
   width: 14px;
@@ -3715,15 +3740,16 @@ aside.right.resizing .rightResizeHandle::after {
 }
 .motionPanel .gcdCollectionTabs {
   width: 100%;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
 }
 .motionPanel .gcdCollectionTabs button {
-  padding: 0 5px;
+  flex: 1 1 auto;
+  padding: 0 7px;
   font-size: 11px;
   gap: 4px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .motionPanel .gcdAnimRow {
   flex-direction: column;

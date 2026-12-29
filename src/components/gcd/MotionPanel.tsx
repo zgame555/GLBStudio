@@ -19,6 +19,7 @@ import { translate, type Lang } from '../../languages'
 import { GcdMotionTab } from './GcdMotionTab'
 
 export interface MotionPanelProps {
+  modelKey?: number | string
   activeSubTab: 'animations' | 'poses'
   onSubTabChange: (tab: 'animations' | 'poses') => void
   lang: Lang
@@ -43,6 +44,7 @@ export interface MotionPanelProps {
 }
 
 export function MotionPanel({
+  modelKey,
   activeSubTab,
   onSubTabChange,
   lang,
@@ -56,6 +58,7 @@ export function MotionPanel({
 }: MotionPanelProps) {
   const t = (th: string, en: string) => translate(lang, th, en)
   const [sourceMode, setSourceMode] = useState<'local' | 'online'>('online')
+  const [localChecked, setLocalChecked] = useState(false)
   const [localStatus, setLocalStatus] = useState<GcdLocalStatus | null>(null)
   const [localIndex, setLocalIndex] = useState<GcdLocalIndex | null>(null)
   const [folderBundle, setFolderBundle] = useState<LocalFolderBundle | null>(null)
@@ -79,6 +82,12 @@ export function MotionPanel({
   const [busyText, setBusyText] = useState('')
   const [busyAnimId, setBusyAnimId] = useState('')
   const abortRef = useRef<AbortController | null>(null)
+  const poseReqIdRef = useRef(0)
+
+  useEffect(() => {
+    setAppliedAnims({})
+    setAppliedPoses({})
+  }, [modelKey])
 
   useEffect(() => {
     return () => abortRef.current?.abort()
@@ -87,25 +96,29 @@ export function MotionPanel({
   // Auto-detect Vite dev server local downloads/gcd/ cache
   useEffect(() => {
     const ac = new AbortController()
-    checkLocalGcdStatus(ac.signal).then(async (status) => {
-      if (ac.signal.aborted) return
-      setLocalStatus(status)
-      onLocalStatusChange?.(status.available)
-      if (status.available && status.catalogue) {
-        try {
-          const cat = await fetchLocalGcdCatalogue(ac.signal)
-          if (ac.signal.aborted) return
-          setLocalIndex(parseCatalogueToIndex(cat, status))
-          setSourceMode('local')
-        } catch {}
-      }
-    })
+    checkLocalGcdStatus(ac.signal)
+      .then(async (status) => {
+        if (ac.signal.aborted) return
+        setLocalStatus(status)
+        onLocalStatusChange?.(status.available)
+        if (status.available && status.catalogue) {
+          try {
+            const cat = await fetchLocalGcdCatalogue(ac.signal)
+            if (ac.signal.aborted) return
+            setLocalIndex(parseCatalogueToIndex(cat, status))
+            setSourceMode('local')
+          } catch {}
+        }
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setLocalChecked(true)
+      })
     return () => ac.abort()
   }, [])
 
-  // Load online animations when switched to online mode
+  // Load online animations only after local cache check completes and mode is online
   useEffect(() => {
-    if (sourceMode !== 'online' || onlineAnims.length) return
+    if (!localChecked || sourceMode !== 'online' || onlineAnims.length) return
     const ac = new AbortController()
     setAnimLoading(true)
     setAnimError('')
@@ -121,7 +134,7 @@ export function MotionPanel({
         if (!ac.signal.aborted) setAnimLoading(false)
       })
     return () => ac.abort()
-  }, [sourceMode, onlineAnims.length, reloadTick])
+  }, [localChecked, sourceMode, onlineAnims.length, reloadTick])
 
   const localAnimSet = useMemo(() => {
     const s = new Set<string>(localStatus?.animations ?? [])
@@ -252,6 +265,7 @@ export function MotionPanel({
 
   const handleApplyPoseItem = async (anim: GcdAnimationItem, saveToLibrary: boolean) => {
     if (!hasSkeleton) return
+    const reqId = ++poseReqIdRef.current
     if (localAnimSet.has(anim.id)) {
       setBusyAnimId(anim.id)
       setBusyLabel(anim.name)
@@ -259,7 +273,7 @@ export function MotionPanel({
         const raw = await readAnimRaw(anim.id)
         if (raw) {
           await onApplyPose(raw, `${anim.id}.glb`, anim.name, activePoseSample(), saveToLibrary)
-          setAppliedPoses((prev) => ({ ...prev, [anim.id]: true }))
+          if (poseReqIdRef.current === reqId) setAppliedPoses({ [anim.id]: true })
           return
         }
       } catch (err: any) {
@@ -275,7 +289,7 @@ export function MotionPanel({
       anim.bytes,
       async (raw) => {
         await onApplyPose(raw, `${anim.id}.glb`, anim.name, activePoseSample(), saveToLibrary)
-        setAppliedPoses((prev) => ({ ...prev, [anim.id]: true }))
+        if (poseReqIdRef.current === reqId) setAppliedPoses({ [anim.id]: true })
       },
       anim.id,
     )
@@ -400,6 +414,7 @@ export function MotionPanel({
 
       <div className="motionPanelBody">
         <GcdMotionTab
+          modelKey={modelKey}
           t={t}
           mode={activeSubTab}
           hasSkeleton={hasSkeleton}
@@ -420,7 +435,15 @@ export function MotionPanel({
           onPoseSampleModeChange={setPoseSampleMode}
           poseSamplePct={poseSamplePct}
           onPoseSamplePctChange={setPoseSamplePct}
-          onApplyQuickPose={onApplyQuickPose}
+          onApplyQuickPose={
+            onApplyQuickPose
+              ? (presetId) => {
+                  poseReqIdRef.current++
+                  setAppliedPoses({})
+                  onApplyQuickPose(presetId)
+                }
+              : undefined
+          }
           onGenerateBuiltinAnim={onGenerateBuiltinAnim}
           appliedMap={activeSubTab === 'poses' ? appliedPoses : appliedAnims}
           busyAnimId={busyAnimId}

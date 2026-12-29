@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   BookmarkPlus,
@@ -18,6 +18,7 @@ import { formatGcdBytes, type GcdAnimationItem } from '../../gcd'
 import { POSE_PRESETS } from '../../poses'
 
 export interface GcdMotionTabProps {
+  modelKey?: number | string
   t: (th: string, en: string) => string
   mode: 'poses' | 'animations'
   hasSkeleton: boolean
@@ -49,6 +50,7 @@ export interface GcdMotionTabProps {
 }
 
 export function GcdMotionTab({
+  modelKey,
   t,
   mode,
   hasSkeleton,
@@ -81,6 +83,10 @@ export function GcdMotionTab({
   const [collection, setCollection] = useState<'all' | 'builtin' | 'gcd'>('all')
   const [builtinCat, setBuiltinCat] = useState('')
   const [appliedBuiltin, setAppliedBuiltin] = useState<Record<string, boolean>>({})
+
+  useEffect(() => {
+    setAppliedBuiltin({})
+  }, [modelKey])
 
   const animCategoryLabels: Record<string, string> = {
     dance: t('เต้น / Audition', 'Dance / Audition'),
@@ -158,7 +164,23 @@ export function GcdMotionTab({
   const handleUseBuiltinPose = (id: string) => {
     if (!hasSkeleton || !onApplyQuickPose) return
     onApplyQuickPose(id)
-    setAppliedBuiltin((prev) => ({ ...prev, ['pose:' + id]: true }))
+    setAppliedBuiltin((prev) => {
+      const next: Record<string, boolean> = {}
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith('pose:')) next[k] = v
+      }
+      next['pose:' + id] = true
+      return next
+    })
+  }
+  const clearBuiltinPoses = () => {
+    setAppliedBuiltin((prev) => {
+      const next: Record<string, boolean> = {}
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith('pose:')) next[k] = v
+      }
+      return next
+    })
   }
 
   return (
@@ -234,13 +256,13 @@ export function GcdMotionTab({
           </div>
           {hasSkeleton && onApplyQuickPose && (
             <div className="gcdQuickPoses">
-              <button className="secondary" onClick={() => onApplyQuickPose('tpose')}>
+              <button className="secondary" onClick={() => handleUseBuiltinPose('tpose')}>
                 T-Pose
               </button>
-              <button className="secondary" onClick={() => onApplyQuickPose('apose')}>
+              <button className="secondary" onClick={() => handleUseBuiltinPose('apose')}>
                 A-Pose
               </button>
-              <button className="secondary" onClick={() => onApplyQuickPose('rest')}>
+              <button className="secondary" onClick={() => handleUseBuiltinPose('rest')}>
                 {t('ท่าพัก', 'Rest')}
               </button>
             </div>
@@ -252,6 +274,8 @@ export function GcdMotionTab({
         <div className="gcdSearch">
           <Search />
           <input
+            name="motion-search"
+            autoComplete="off"
             placeholder={
               mode === 'poses'
                 ? t(
@@ -439,7 +463,10 @@ export function GcdMotionTab({
                           <button
                             className={'secondary ' + (isApplied ? 'accent' : '')}
                             disabled={!hasSkeleton || Boolean(busyLabel)}
-                            onClick={() => onApplyPoseItem(a, false)}
+                            onClick={() => {
+                              clearBuiltinPoses()
+                              onApplyPoseItem(a, false)
+                            }}
                           >
                             {isBusy ? (
                               <LoaderCircle className="spin" />
@@ -454,7 +481,10 @@ export function GcdMotionTab({
                             className="secondary"
                             disabled={!hasSkeleton || Boolean(busyLabel)}
                             title={t('ใช้ท่าและบันทึกลงคลังท่า', 'Apply & save to pose library')}
-                            onClick={() => onApplyPoseItem(a, true)}
+                            onClick={() => {
+                              clearBuiltinPoses()
+                              onApplyPoseItem(a, true)
+                            }}
                           >
                             <BookmarkPlus />
                             {t('บันทึกท่า', 'Save pose')}
@@ -489,7 +519,10 @@ export function GcdMotionTab({
                             className="secondary"
                             disabled={!hasSkeleton || Boolean(busyLabel)}
                             title={t('ดึงท่าทางจากจังหวะเด่น', 'Extract peak pose')}
-                            onClick={() => onApplyPoseItem(a, false)}
+                            onClick={() => {
+                              clearBuiltinPoses()
+                              onApplyPoseItem(a, false)
+                            }}
                           >
                             <Sparkles />
                             {t('ดึงท่า', 'Pose')}

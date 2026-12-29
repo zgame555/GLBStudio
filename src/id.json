@@ -654,5 +654,7 @@
   "Built-in": "Bawaan",
   "Built-in animations": "Animasi bawaan",
   "Built-in poses": "Pose bawaan",
-  "Drag to resize • Double-click to reset": "Seret untuk mengubah ukuran • Klik dua kali untuk mengatur ulang"
+  "Drag to resize • Double-click to reset": "Seret untuk mengubah ukuran • Klik dua kali untuk mengatur ulang",
+  "Drag a hand or a foot to pose the limb.": "Seret tangan atau kaki untuk mengatur pose anggota tubuh.",
+  "Drag a joint to rotate. Shift-drag moves the limb.": "Seret sendi untuk memutar. Shift+seret untuk menggerakkan anggota tubuh."
 }

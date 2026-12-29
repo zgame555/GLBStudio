@@ -256,7 +256,7 @@ export function Pose({
     const initial = bones.map((b) => b.quaternion.clone())
     const restWorld = computeRestWorldQuaternions(bones, initial)
     return { bones, home, initial, restWorld }
-  }, [m])
+  }, [m.gltf])
   const bone = bones[active]
   const mirrorIndex = useMemo(
     () => (bones.length ? findMirrorBoneIndex(bones, active, m.vrm) : -1),
@@ -278,9 +278,8 @@ export function Pose({
     if (i >= 0 && i !== active) select(i)
   }, [externalBoneName])
 
-  // Sync pose sliders when user scrubs or pauses the Timeline
-  useEffect(() => {
-    if (!poseSyncTick || !bones.length || !v.joints.length) return
+  const syncPoseFromViewport = () => {
+    if (!bones.length || !v.joints.length) return
     const nextRot: Angles[] = bones.map((_, i) => {
       const joint = v.joints[i]
       if (!joint || !initial[i]) return zero()
@@ -296,6 +295,12 @@ export function Pose({
     last.current = nextRot
     locations.current = nextLoc
     setPose(nextRot)
+  }
+
+  // Sync pose sliders when user scrubs or pauses the Timeline
+  useLayoutEffect(() => {
+    if (!poseSyncTick) return
+    syncPoseFromViewport()
   }, [poseSyncTick])
 
   // Expose current custom rig & pose state upward for Project Save & Autosave
@@ -347,7 +352,7 @@ export function Pose({
   function apply(values: Angles[], triggerAutoKey = false) {
     last.current = values
     setPose(values)
-    if (m !== v.model) return
+    if (m.gltf !== v.model?.gltf) return
     onPausePlayback()
     v.mixer?.stopAllAction()
     bones.forEach((b, i) => {
@@ -401,7 +406,7 @@ export function Pose({
         bones.findIndex((b) => /UpperArm_R|RightArm/i.test(b.name)),
       ),
     )
-  }, [m])
+  }, [m.gltf])
   useLayoutEffect(() => {
     if (def) {
       draftSet(def.name)
@@ -415,7 +420,8 @@ export function Pose({
     v.activeBone = active
     v.dirty = v.thumbDirty = true
     if (v.skel) v.skel.visible = !live && v.prefs.bones
-    if (live && v.model === m && !v.playing) {
+    if (live && v.model?.gltf === m.gltf && !v.playing) {
+      if (v.action) syncPoseFromViewport()
       v.mixer?.stopAllAction()
       apply(last.current)
     }
@@ -425,7 +431,7 @@ export function Pose({
       v.jointMode = false
       v.dirty = true
     }
-  }, [live, visible, m])
+  }, [live, visible, m.gltf])
 
   // Sync weight paint settings into View
   useLayoutEffect(() => {
@@ -656,6 +662,12 @@ export function Pose({
       flash(t('ชื่อกระดูกเป็นแบบ Mixamo อยู่แล้ว', 'Bones already follow Mixamo naming'))
       return
     }
+    bones.forEach((b, i) => {
+      if (initial[i]) b.quaternion.copy(initial[i])
+      if (home[i]) b.position.copy(home[i])
+      b.updateMatrix()
+    })
+    m.gltf.scene.updateMatrixWorld(true)
     refresh({ ...m })
     flash(t('ตั้งชื่อกระดูก Mixamo แล้ว • ', 'Mixamo bone naming • ') + renamed.length)
   }
@@ -1091,14 +1103,24 @@ export function Pose({
               <>
                 <p className="draghint">
                   {poseMode === 'limb'
-                    ? t(
-                        'ลากดาบ มือ หรือเท้าเพื่อขยับแขนขา',
-                        'Drag the sword, a hand or a foot to pose the limb.',
-                      )
-                    : t(
-                        'ลากใบดาบเพื่อหมุนข้อมือ ใช้ Shift + ลากเพื่อขยับทั้งแขน',
-                        'Drag the blade to rotate the wrist. Shift-drag moves the arm.',
-                      )}
+                    ? parts.some((p) => !p.hidden && (/sword|blade|weapon|axe|spear|staff/i.test(p.name) || p.cat === 'Weapon'))
+                      ? t(
+                          'ลากดาบ มือ หรือเท้าเพื่อขยับแขนขา',
+                          'Drag the sword, a hand or a foot to pose the limb.',
+                        )
+                      : t(
+                          'ลากมือหรือเท้าเพื่อขยับแขนขา',
+                          'Drag a hand or a foot to pose the limb.',
+                        )
+                    : parts.some((p) => !p.hidden && (/sword|blade|weapon|axe|spear|staff/i.test(p.name) || p.cat === 'Weapon'))
+                      ? t(
+                          'ลากใบดาบเพื่อหมุนข้อมือ ใช้ Shift + ลากเพื่อขยับทั้งแขน',
+                          'Drag the blade to rotate the wrist. Shift-drag moves the arm.',
+                        )
+                      : t(
+                          'ลากข้อต่อเพื่อหมุนแขนขา ใช้ Shift + ลากเพื่อขยับทั้งแขน',
+                          'Drag a joint to rotate. Shift-drag moves the limb.',
+                        )}
                 </p>
                 <AccordionSection
                   title={t('ข้อต่อ มือ และสีหน้า', 'Joint, hands & face')}
@@ -1334,6 +1356,8 @@ export function Pose({
                 <div className="poseSearch">
                   <Search />
                   <input
+                    name="pose-library-search"
+                    autoComplete="off"
                     placeholder={t('ค้นหาท่า...', 'Search poses...')}
                     value={poseQuery}
                     onChange={(e) => setPoseQuery(e.target.value)}

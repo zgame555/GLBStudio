@@ -121,7 +121,11 @@ export function InspectorPanel({
   return (
     <aside
       ref={asideRef}
-      className={'right' + (resizing ? ' resizing' : '')}
+      className={
+        'right' +
+        (rightTab === 'anim' && !rightWidth ? ' wideAnim' : '') +
+        (resizing ? ' resizing' : '')
+      }
       style={rightWidth ? { width: rightWidth } : undefined}
     >
       <div

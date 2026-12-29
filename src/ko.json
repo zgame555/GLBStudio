@@ -654,5 +654,7 @@
   "Built-in": "내장",
   "Built-in animations": "내장 애니메이션",
   "Built-in poses": "내장 포즈",
-  "Drag to resize • Double-click to reset": "드래그하여 크기 조정 • 더블클릭하여 초기화"
+  "Drag to resize • Double-click to reset": "드래그하여 크기 조정 • 더블클릭하여 초기화",
+  "Drag a hand or a foot to pose the limb.": "손이나 발을 드래그하여 팔다리 포즈를 조절하세요.",
+  "Drag a joint to rotate. Shift-drag moves the limb.": "관절을 드래그하여 회전하고 Shift+드래그로 팔다리 전체를 이동하세요."
 }

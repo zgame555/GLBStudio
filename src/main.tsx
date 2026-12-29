@@ -198,6 +198,7 @@ function App() {
     [ex, how] = useState('all')
   const poseBridgeRef = useRef<PoseBridge | null>(null)
   const dirtyProjectRef = useRef(false)
+  const lastEditStackRef = useRef<'parts' | 'pose'>('parts')
   const restPoseRef = useRef<{ initial: T.Quaternion[]; home: T.Vector3[] }>({ initial: [], home: [] })
   const captureRestPose = (modelData: Model) => {
     const initial: T.Quaternion[] = []
@@ -260,6 +261,7 @@ function App() {
     path.current.push(state)
     if (path.current.length > 24) path.current.shift()
     future.current = []
+    lastEditStackRef.current = 'parts'
     set({ parts: next, sel: selected })
     dirtyProjectRef.current = true
     setProjectRevision((r) => r + 1)
@@ -1016,6 +1018,10 @@ function App() {
       work('')
     }
   }
+  function refreshModelMeta(next: Model) {
+    if (view.current) view.current.model = next
+    model(next)
+  }
   function updateClips(nextClips: T.AnimationClip[], selectIdx?: number) {
     if (!m) return
     m.gltf.animations = nextClips
@@ -1038,7 +1044,7 @@ function App() {
     }
     dirtyProjectRef.current = true
     setProjectRevision((r) => r + 1)
-    model({ ...m })
+    refreshModelMeta({ ...m })
   }
   async function handleAttachEquipment(f: File, slot: EquipmentSlotId) {
     if (!m) return
@@ -1142,7 +1148,7 @@ function App() {
       include(true)
       dirtyProjectRef.current = true
       setProjectRevision((r) => r + 1)
-      model({ ...m })
+      refreshModelMeta({ ...m })
     }
     setShowTimeline(true)
     index(0)
@@ -1191,7 +1197,7 @@ function App() {
       resetLiveSkeletonToRest()
       view.current?.clip(newIdx, 0, playing ? 0.22 : 0)
       setPlaying(true)
-      model({ ...m })
+      refreshModelMeta({ ...m })
       flash(t('สร้างแอนิเมชันแล้ว • ', 'Generated animation • ') + generated.name)
     } catch (e) {
       fail(formatErr(e))
@@ -1214,7 +1220,7 @@ function App() {
     chooseClips(nextClips.map((c) => c.name))
     include(true)
     setShowTimeline(true)
-    model({ ...m })
+    refreshModelMeta({ ...m })
   }
   function handleMirrorCurrentClip() {
     if (!m) return
@@ -1582,9 +1588,18 @@ function App() {
         popup={popup}
         flip={flip}
         pop={pop}
-        canUndo={path.current.length > 0}
+        canUndo={path.current.length > 0 || (pose && lastEditStackRef.current === 'pose')}
         canRedo={future.current.length > 0}
-        onUndo={undo}
+        onUndo={(redo = false) => {
+          if (!redo && pose && lastEditStackRef.current === 'pose') {
+            const btn = document.querySelector('.posebody .line button[data-back]') as HTMLButtonElement | null
+            if (btn) {
+              btn.click()
+              return
+            }
+          }
+          undo(redo)
+        }}
         onOpenHelp={() => show('help')}
         m={m}
         onOpenGcd={(tab) => setGcdTab(tab)}
@@ -1660,6 +1675,7 @@ function App() {
           onAdjust={adjust}
           onInvert={invert}
           pose={pose}
+          hideExplode={pose || rightTab === 'anim'}
           timelineSlot={
             (showTimeline || !!m?.gltf.animations.length || (pose && !!m?.stats.bones)) && m ? (
               <Timeline
@@ -1737,7 +1753,7 @@ function App() {
           onSetRightTab={(tab) => {
             if (tab === 'pose') {
               setPlaying(false)
-              timeSet(0)
+              if (!m?.gltf.animations.length) timeSet(0)
               pref({ tool: 'object', explode: 0, solo: false, bones: false })
             }
             setRightTab(tab)
@@ -1747,6 +1763,7 @@ function App() {
           onCloseDrawer={() => open('')}
           animSlot={
             <MotionPanel
+              modelKey={session}
               activeSubTab={motionSubTab}
               onSubTabChange={setMotionSubTab}
               lang={lang}
@@ -1795,6 +1812,7 @@ function App() {
                 onGenerateAnim={handleGenerateCharacterAnim}
                 onAutoKeyPose={handleAutoKeyPose}
                 onPoseMutated={() => {
+                  lastEditStackRef.current = 'pose'
                   dirtyProjectRef.current = true
                   setProjectRevision((r) => r + 1)
                 }}
@@ -1936,7 +1954,7 @@ function App() {
           onApplied={() => {
             dirtyProjectRef.current = true
             setProjectRevision((r) => r + 1)
-            model({ ...m })
+            refreshModelMeta({ ...m })
           }}
         />
       )}

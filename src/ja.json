@@ -654,5 +654,7 @@
   "Built-in": "内蔵",
   "Built-in animations": "内蔵アニメーション",
   "Built-in poses": "内蔵ポーズ",
-  "Drag to resize • Double-click to reset": "ドラッグしてサイズ変更 • ダブルクリックでリセット"
+  "Drag to resize • Double-click to reset": "ドラッグしてサイズ変更 • ダブルクリックでリセット",
+  "Drag a hand or a foot to pose the limb.": "手や足をドラッグして手足のポーズを調整します。",
+  "Drag a joint to rotate. Shift-drag moves the limb.": "関節をドラッグして回転。Shift＋ドラッグで手足全体を移動。"
 }

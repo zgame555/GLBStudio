@@ -88,6 +88,7 @@ export function GcdBrowser({
   const t = (th: string, en: string) => translate(lang, th, en)
   const [tab, setTab] = useState<'characters' | 'poses' | 'animations'>(initialTab)
   const [sourceMode, setSourceMode] = useState<'local' | 'online'>('online')
+  const [localChecked, setLocalChecked] = useState(false)
 
   // Local cache (Vite dev middleware OR user-picked folder)
   const [localStatus, setLocalStatus] = useState<GcdLocalStatus | null>(null)
@@ -155,19 +156,23 @@ export function GcdBrowser({
   // Auto-detect Vite dev server local downloads/gcd/ cache on mount
   useEffect(() => {
     const ac = new AbortController()
-    checkLocalGcdStatus(ac.signal).then(async (status) => {
-      if (ac.signal.aborted) return
-      setLocalStatus(status)
-      onLocalStatusChange?.(status.available)
-      if (status.available && status.catalogue) {
-        try {
-          const cat = await fetchLocalGcdCatalogue(ac.signal)
-          if (ac.signal.aborted) return
-          setLocalIndex(parseCatalogueToIndex(cat, status))
-          setSourceMode('local')
-        } catch {}
-      }
-    })
+    checkLocalGcdStatus(ac.signal)
+      .then(async (status) => {
+        if (ac.signal.aborted) return
+        setLocalStatus(status)
+        onLocalStatusChange?.(status.available)
+        if (status.available && status.catalogue) {
+          try {
+            const cat = await fetchLocalGcdCatalogue(ac.signal)
+            if (ac.signal.aborted) return
+            setLocalIndex(parseCatalogueToIndex(cat, status))
+            setSourceMode('local')
+          } catch {}
+        }
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setLocalChecked(true)
+      })
     return () => ac.abort()
   }, [])
 
@@ -180,19 +185,19 @@ export function GcdBrowser({
     return () => window.clearTimeout(id)
   }, [queryInput])
 
-  // Load online filter types once when in online mode
+  // Load online filter types once when in online mode (after local check)
   useEffect(() => {
-    if (sourceMode !== 'online' || onlineTypes) return
+    if (!localChecked || sourceMode !== 'online' || onlineTypes) return
     const ac = new AbortController()
     fetchGcdTypes(ac.signal)
       .then((res) => setOnlineTypes(res))
       .catch(() => {})
     return () => ac.abort()
-  }, [sourceMode, onlineTypes])
+  }, [localChecked, sourceMode, onlineTypes])
 
-  // Fetch online characters when in online mode
+  // Fetch online characters when in online mode (after local check)
   useEffect(() => {
-    if (tab !== 'characters' || sourceMode !== 'online') return
+    if (!localChecked || tab !== 'characters' || sourceMode !== 'online') return
     const ac = new AbortController()
     setListLoading(true)
     setListError('')
@@ -221,11 +226,11 @@ export function GcdBrowser({
         if (!ac.signal.aborted) setListLoading(false)
       })
     return () => ac.abort()
-  }, [tab, sourceMode, query, style, genre, role, body, sort, istra, offset, reloadTick])
+  }, [localChecked, tab, sourceMode, query, style, genre, role, body, sort, istra, offset, reloadTick])
 
-  // Fetch online animations when needed
+  // Fetch online animations when needed (after local check)
   useEffect(() => {
-    if ((tab !== 'animations' && tab !== 'poses') || sourceMode !== 'online' || onlineAnims.length) return
+    if (!localChecked || (tab !== 'animations' && tab !== 'poses') || sourceMode !== 'online' || onlineAnims.length) return
     const ac = new AbortController()
     setAnimLoading(true)
     setAnimError('')
@@ -241,7 +246,7 @@ export function GcdBrowser({
         if (!ac.signal.aborted) setAnimLoading(false)
       })
     return () => ac.abort()
-  }, [tab, sourceMode, onlineAnims.length, reloadTick])
+  }, [localChecked, tab, sourceMode, onlineAnims.length, reloadTick])
 
   // Active local sets
   const localCharSet = useMemo(() => {

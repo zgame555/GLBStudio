@@ -60,6 +60,7 @@ export interface ViewportOverlayProps {
   onAdjust: (grow: boolean) => void
   onInvert: () => void
   pose: boolean
+  hideExplode?: boolean
   timelineSlot: ReactNode
   recoveryBanner: AutosaveRecord | null
   onRecoverProject: (rec: AutosaveRecord) => void
@@ -103,6 +104,7 @@ export function ViewportOverlay({
   onAdjust,
   onInvert,
   pose,
+  hideExplode,
   timelineSlot,
   recoveryBanner,
   onRecoverProject,
@@ -288,7 +290,7 @@ export function ViewportOverlay({
       )}
       <div className="bottomControl">
         {timelineSlot}
-        {!pose && (
+        {!pose && !hideExplode && (
           <div className="explode floating">
             <Boxes />
             <span>{t('กระจายชิ้นส่วน', 'Exploded view')}</span>

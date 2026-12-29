@@ -2398,20 +2398,19 @@ export function measureHipHeight(
     const boneToIdx = new Map<T.Object3D, number>()
     bones.forEach((b, i) => boneToIdx.set(b, i))
     const mats: T.Matrix4[] = new Array(bones.length)
-    const tmp = new T.Matrix4()
     const resolve = (i: number) => {
       if (mats[i]) return
       const b = bones[i]
-      tmp.compose(home[i], initial[i], b.scale)
+      const local = new T.Matrix4().compose(home[i], initial[i], b.scale)
       const p = b.parent
       const pIdx = p ? boneToIdx.get(p) : undefined
       if (pIdx !== undefined) {
         resolve(pIdx)
-        mats[i] = mats[pIdx].clone().multiply(tmp)
+        mats[i] = mats[pIdx].clone().multiply(local)
       } else if (p) {
-        mats[i] = p.matrixWorld.clone().multiply(tmp)
+        mats[i] = p.matrixWorld.clone().multiply(local)
       } else {
-        mats[i] = tmp.clone()
+        mats[i] = local
       }
     }
     pts = bones.map((_, i) => {
@@ -2786,6 +2785,8 @@ export function extractPoseFromClip(
 
   const { clip, matchedBones } = retargetClipToModel(sourceRoot, sourceClip, targetModel, {
     name: options.name,
+    restInitial: options.restInitial,
+    restHome: options.restHome,
   })
 
   const boneIndexByName = new Map<string, number>()
