@@ -20,8 +20,13 @@ import {
   ArrowLeftRight,
   FlipHorizontal2,
   Spline,
+  Ghost,
+  Route,
+  ClipboardCopy,
+  ClipboardPaste,
 } from 'lucide-react'
 import { Lang, translate } from '../languages'
+import type { Ease } from '../nekoBridge'
 import {
   adjacentKeyframe,
   applyClipEasing,
@@ -49,6 +54,12 @@ export interface TimelineProps {
   activeBoneName?: string
   bones: T.Bone[]
   lang: Lang
+  ghostsEnabled?: boolean
+  trailEnabled?: boolean
+  onToggleGhosts?: () => void
+  onToggleTrail?: () => void
+  onApplyTween?: (weight: number) => void
+  onApplyNekoEase?: (ease: Ease) => void
   onSelectClip: (index: number) => void
   onPlayToggle: () => void
   onSeek: (time: number) => void
@@ -74,6 +85,12 @@ export function Timeline({
   activeBoneName,
   bones,
   lang,
+  ghostsEnabled,
+  trailEnabled,
+  onToggleGhosts,
+  onToggleTrail,
+  onApplyTween,
+  onApplyNekoEase,
   onSelectClip,
   onPlayToggle,
   onSeek,
@@ -89,7 +106,9 @@ export function Timeline({
   const t = (th: string, en: string) => translate(lang, th, en)
   const [expanded, setExpanded] = useState(false)
   const [fps, setFps] = useState(30)
-  const [easeMode, setEaseMode] = useState<ClipEasingMode>('linear')
+  const [easeMode, setEaseMode] = useState<ClipEasingMode | Ease>('linear')
+  const [tweenPct, setTweenPct] = useState(50)
+  const [copiedPose, setCopiedPose] = useState<Array<{ name: string; q: T.Quaternion; p: T.Vector3 }> | null>(null)
   const mixamoFile = useRef<HTMLInputElement>(null)
   const trackArea = useRef<HTMLDivElement>(null)
 
@@ -141,12 +160,34 @@ export function Timeline({
     onUpdateClips(next, clipIndex)
   }
 
-  const handleApplyEasing = (mode: ClipEasingMode) => {
+  const handleApplyEasing = (mode: ClipEasingMode | Ease) => {
     setEaseMode(mode)
     if (!currentClip) return
+    if (onApplyNekoEase && ['auto', 'smooth', 'in', 'out', 'linear', 'hold'].includes(mode)) {
+      onApplyNekoEase(mode as Ease)
+      return
+    }
     const next = clips.slice()
-    next[clipIndex] = applyClipEasing(currentClip, mode)
+    next[clipIndex] = applyClipEasing(currentClip, (mode === 'hold' ? 'step' : mode === 'smooth' ? 'smooth' : 'linear'))
     onUpdateClips(next, clipIndex)
+  }
+
+  const handleCopyFramePose = () => {
+    if (!bones.length) return
+    setCopiedPose(bones.map((b) => ({ name: b.name, q: b.quaternion.clone(), p: b.position.clone() })))
+  }
+
+  const handlePasteFramePose = () => {
+    if (!copiedPose || !bones.length) return
+    const byName = new Map(copiedPose.map((c) => [c.name, c]))
+    bones.forEach((b) => {
+      const src = byName.get(b.name)
+      if (!src) return
+      b.quaternion.copy(src.q)
+      b.position.copy(src.p)
+      b.updateMatrix()
+    })
+    ensureClipAndKeyframe(true)
   }
 
   const handleRenameClip = (name: string) => {
@@ -370,6 +411,24 @@ export function Timeline({
             </button>
             <button
               type="button"
+              className={'tlAction ' + (ghostsEnabled ? 'on' : '')}
+              title={t('เงาเฟรมก่อน-ถัดไป (Onion-skin)', 'Onion-skin ghosts')}
+              onClick={onToggleGhosts}
+            >
+              <Ghost />
+              <span>{t('เงาเฟรม', 'Ghosts')}</span>
+            </button>
+            <button
+              type="button"
+              className={'tlAction ' + (trailEnabled ? 'on' : '')}
+              title={t('เส้นทางเคลื่อนไหว (Motion Trail)', 'Motion trail')}
+              onClick={onToggleTrail}
+            >
+              <Route />
+              <span>{t('เส้นทาง', 'Trail')}</span>
+            </button>
+            <button
+              type="button"
               className="tlAction"
               title={t('นำเข้าแอนิเมชัน Mixamo', 'Import Mixamo animation')}
               onClick={() => mixamoFile.current?.click()}
@@ -454,16 +513,61 @@ export function Timeline({
                   <FlipHorizontal2 />
                   {t('สะท้อนคลิป', 'Mirror clip')}
                 </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  title={t('คัดลอกท่าเฟรมนี้', 'Copy frame pose')}
+                  disabled={!bones.length}
+                  onClick={handleCopyFramePose}
+                >
+                  <ClipboardCopy />
+                  {t('คัดลอกท่า', 'Copy key')}
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  title={t('วางท่าที่คัดลอกลงเฟรมนี้', 'Paste frame pose')}
+                  disabled={!copiedPose || !bones.length}
+                  onClick={handlePasteFramePose}
+                >
+                  <ClipboardPaste />
+                  {t('วางท่า', 'Paste key')}
+                </button>
+                {onApplyTween && (
+                  <label className="tlMeta tlTweenBox" title={t('แทรกท่ากึ่งกลางระหว่างคีย์เฟรม (-20% ถอยหลัง / 120% เลยเป้าหมาย)', 'In-between breakdown pose (-20% anticipation / 120% overshoot)')}>
+                    <span>Tween {tweenPct}%</span>
+                    <input
+                      type="range"
+                      min={-20}
+                      max={120}
+                      step={5}
+                      value={tweenPct}
+                      disabled={!currentClip}
+                      onChange={(e) => setTweenPct(+e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={!currentClip}
+                      onClick={() => onApplyTween(tweenPct / 100)}
+                    >
+                      {t('ใช้ Tween', 'Apply')}
+                    </button>
+                  </label>
+                )}
                 <label className="tlMeta" title={t('รูปแบบการเคลื่อนไหวระหว่างคีย์เฟรม', 'Easing curve')}>
                   <Spline size={14} />
                   <select
                     value={easeMode}
                     disabled={!currentClip}
-                    onChange={(e) => handleApplyEasing(e.target.value as ClipEasingMode)}
+                    onChange={(e) => handleApplyEasing(e.target.value as Ease)}
                   >
-                    <option value="linear">{t('เส้นตรง', 'Linear')}</option>
+                    <option value="auto">{t('อัตโนมัติ', 'Auto')}</option>
                     <option value="smooth">{t('นุ่มนวล', 'Smooth')}</option>
-                    <option value="step">{t('ขั้นบันได', 'Step')}</option>
+                    <option value="in">{t('เร่งเข้า', 'Ease In')}</option>
+                    <option value="out">{t('ชะลอออก', 'Ease Out')}</option>
+                    <option value="linear">{t('เส้นตรง', 'Linear')}</option>
+                    <option value="hold">{t('ขั้นบันได', 'Hold')}</option>
                   </select>
                 </label>
               </>

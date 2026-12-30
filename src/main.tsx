@@ -4,6 +4,20 @@ import { TextureEditor } from './components/TextureEditor'
 import { BoneMapper } from './components/BoneMapper'
 import { GcdBrowser } from './components/gcd/GcdBrowser'
 import { MotionPanel } from './components/gcd/MotionPanel'
+import { OpenPoseModal } from './components/OpenPoseModal'
+import {
+  applyNekoEasingToClip,
+  applyTweenToClip,
+  bakeNekoNinjaClips,
+  bakePinsOntoClip,
+  exportModelToFbx,
+  inspectModelLimbs,
+  sampleAdjacentKeyPoses,
+  sampleMotionTrail,
+  type Ease,
+  type NekoNinjaProject,
+  type Pin,
+} from './nekoBridge'
 import { HeaderBar } from './components/layout/HeaderBar'
 import { PartsSidebar } from './components/layout/PartsSidebar'
 import { ViewportOverlay } from './components/layout/ViewportOverlay'
@@ -82,6 +96,9 @@ import {
   demo,
   demoAnimeMale,
   demoAnimeFemale,
+  demoNekoNinja,
+  demoNekoSword,
+  demoNekoNinjaProject,
   concat,
   partition,
   Mode,
@@ -195,6 +212,11 @@ function App() {
     [wardrobeOpen, setWardrobeOpen] = useState(true),
     [gcdTab, setGcdTab] = useState<'' | 'characters' | 'poses' | 'animations'>(''),
     [localGcdAvailable, setLocalGcdAvailable] = useState(false),
+    [openPoseOpen, setOpenPoseOpen] = useState(false),
+    [ghostsEnabled, setGhostsEnabled] = useState(false),
+    [trailEnabled, setTrailEnabled] = useState(false),
+    [nekoPins, setNekoPins] = useState<Pin[]>([]),
+    [nekoCustomTips, setNekoCustomTips] = useState<string[]>([]),
     [ex, how] = useState('all')
   const poseBridgeRef = useRef<PoseBridge | null>(null)
   const dirtyProjectRef = useRef(false)
@@ -445,9 +467,97 @@ function App() {
     })
     commit(nextParts, nextHidden ? combine(sel, target.ids, m!.count, 'sub') : sel)
   }
-  async function loadBuiltinCharacter(kind: 'knight' | 'animeMale' | 'animeFemale') {
+  async function loadBuiltinCharacter(kind: 'knight' | 'animeMale' | 'animeFemale' | 'ninja') {
     if (kind === 'knight') {
       await load()
+      return
+    }
+    if (kind === 'ninja') {
+      work(t('กำลังโหลด Neko Ninja', 'Loading Neko Ninja'))
+      percentage(0)
+      show('')
+      pop('')
+      try {
+        const v = view.current!
+        const [raw, swordRaw, ninjaProj] = await Promise.all([
+          demoNekoNinja(),
+          demoNekoSword(),
+          demoNekoNinjaProject() as Promise<NekoNinjaProject>,
+        ])
+        const modelData = await readModel(raw, 'Neko_Ninja.glb', v.renderer)
+        captureRestPose(modelData)
+        const bakedClips = bakeNekoNinjaClips(
+          modelData,
+          ninjaProj,
+          restPoseRef.current.initial,
+          restPoseRef.current.home,
+        )
+        modelData.gltf.animations = bakedClips
+        modelData.stats.animations = bakedClips.length
+        const swordAtt = await loadEquipmentAsset(
+          swordRaw,
+          'Sword.glb',
+          'rightHand',
+          modelData,
+          'mixamorigRightHand',
+          v.renderer,
+        )
+        v.selected = empty()
+        v.configure(defaults)
+        v.setModel(modelData)
+        v.playbackSpeed = 1
+        v.setLoop(true)
+        path.current = []
+        future.current = []
+        setRestoredCustomRig(null)
+        setRestoredPoseState(null)
+        setEquipment([swordAtt])
+        setRestGhost(false)
+        setGhostsEnabled(false)
+        setTrailEnabled(false)
+        setNekoPins([])
+        setNekoCustomTips([])
+        setShowOpenEdges(false)
+        setOpenEdgeCount(0)
+        setSequencePlaying(false)
+        setFootSlide(null)
+        dirtyProjectRef.current = false
+        model(modelData)
+        original(modelData)
+        setRightTab('pose')
+        setAutoKey(false)
+        setTexEditorOpen(false)
+        setTexEditMat(null)
+        reload((n) => n + 1)
+        set({ parts: modelData.parts, sel: empty() })
+        search('')
+        expand(true)
+        preferences(defaults)
+        play(false)
+        setSpeed(1)
+        setLoop(true)
+        timeSet(0)
+        index(0)
+        setShowTimeline(true)
+        dest('new')
+        open('')
+        point(undefined)
+        setPivot('original')
+        keep(true)
+        include(true)
+        chooseClips(bakedClips.map((c) => c.name))
+        if (bakedClips.length) v.clip(0, 0)
+        flash(
+          t(
+            'โหลด Neko Ninja แล้ว • ดาบ + 7 แอนิเมชันพร้อมเล่น (MIT)',
+            'Loaded Neko Ninja • Sword + 7 animations ready (MIT)',
+          ),
+        )
+      } catch (e) {
+        fail(formatErr(e))
+      } finally {
+        work('')
+      }
       return
     }
     const isFemale = kind === 'animeFemale'
@@ -480,6 +590,10 @@ function App() {
       setRestoredPoseState(null)
       setEquipment([])
       setRestGhost(false)
+      setGhostsEnabled(false)
+      setTrailEnabled(false)
+      setNekoPins([])
+      setNekoCustomTips([])
       setShowOpenEdges(false)
       setOpenEdgeCount(0)
       setSequencePlaying(false)
@@ -551,6 +665,10 @@ function App() {
     setRestoredPoseState(null)
     setEquipment([])
     setRestGhost(false)
+    setGhostsEnabled(false)
+    setTrailEnabled(false)
+    setNekoPins([])
+    setNekoCustomTips([])
     setShowOpenEdges(false)
     setOpenEdgeCount(0)
     setSequencePlaying(false)
@@ -857,6 +975,196 @@ function App() {
     setOpenEdgeCount(rep.edgeCount)
     v.setOpenEdges(rep.positions)
   }, [showOpenEdges, m, sel, parts])
+  // Sync Onion-Skin Ghosts overlay when paused on Timeline
+  useEffect(() => {
+    const v = view.current
+    if (!v || !m) return
+    const curClip = m.gltf.animations[clip]
+    if (!ghostsEnabled || playing || !curClip) {
+      v.clearOnionGhosts()
+      return
+    }
+    const rest = restPoseRef.current
+    const adj = sampleAdjacentKeyPoses(
+      m,
+      curClip,
+      time,
+      rest.initial.length ? rest.initial : undefined,
+      rest.home.length ? rest.home : undefined,
+    )
+    v.setOnionGhosts(true, adj.prevPose, adj.nextPose)
+  }, [ghostsEnabled, playing, m, clip, Math.round(time * 20)])
+
+  // Sync 3D Motion Trail for active bone across current clip
+  useEffect(() => {
+    const v = view.current
+    if (!v || !m) return
+    const curClip = m.gltf.animations[clip]
+    if (!trailEnabled || !curClip) {
+      v.clearMotionTrail()
+      return
+    }
+    const rest = restPoseRef.current
+    const pts = sampleMotionTrail(
+      m,
+      curClip,
+      activeBoneName || 'RightHand',
+      48,
+      rest.initial.length ? rest.initial : undefined,
+      rest.home.length ? rest.home : undefined,
+    )
+    const curIdx = curClip.duration > 0 ? Math.min(pts.length - 1, Math.round((time / curClip.duration) * (pts.length - 1))) : 0
+    v.setMotionTrail(true, pts, curIdx)
+  }, [trailEnabled, m, clip, activeBoneName, Math.round(time * 10)])
+
+  // Sync 3D Pin markers in viewport
+  useEffect(() => {
+    const v = view.current
+    if (!v) return
+    const fps = 30
+    const f = Math.round(time * fps)
+    v.setPinMarkers(
+      nekoPins.map((p) => ({
+        pos: p.pos as [number, number, number],
+        active: f >= p.start && (p.end === null || f < p.end),
+      })),
+    )
+  }, [nekoPins, m, Math.round(time * 10)])
+
+  const nekoLimbs = useMemo(() => {
+    if (!m || !m.stats.bones) return []
+    try {
+      const rest = restPoseRef.current
+      return inspectModelLimbs(
+        m,
+        nekoCustomTips,
+        rest.initial.length ? rest.initial : undefined,
+        rest.home.length ? rest.home : undefined,
+      )
+    } catch {
+      return []
+    }
+  }, [m, nekoCustomTips, session])
+
+  function handlePinLimb(limbId: string) {
+    if (!m) return
+    try {
+      const rest = restPoseRef.current
+      const liveLimbs = inspectModelLimbs(
+        m,
+        nekoCustomTips,
+        rest.initial.length ? rest.initial : undefined,
+        rest.home.length ? rest.home : undefined,
+      )
+      const found = liveLimbs.find((l) => l.id === limbId)
+      if (!found) return
+      const pin: Pin = {
+        id: 'pin_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+        limb: found.id,
+        start: Math.round(time * 30),
+        end: null,
+        pos: found.worldPos,
+        rot: found.worldRot,
+        lockRot: found.kind === 'leg',
+        ease: 4,
+      }
+      setNekoPins((prev) => [...prev.filter((x) => x.limb !== limbId), pin])
+      flash(t('ปักหมุดแล้ว • ', 'Pinned • ') + found.label)
+    } catch (e) {
+      fail(formatErr(e))
+    }
+  }
+
+  function handleBakePins() {
+    if (!m) return
+    const cur = m.gltf.animations[clip]
+    if (!cur || !nekoPins.length) return
+    try {
+      const rest = restPoseRef.current
+      const baked = bakePinsOntoClip(
+        m,
+        cur,
+        nekoPins,
+        nekoCustomTips,
+        rest.initial.length ? rest.initial : undefined,
+        rest.home.length ? rest.home : undefined,
+      )
+      const nextClips = m.gltf.animations.slice()
+      nextClips[clip] = baked
+      updateClips(nextClips, clip)
+      flash(t('เบกหมุดยึดลงคลิปเรียบร้อย (กันเท้าลื่น)', 'Baked limb pins into clip'))
+    } catch (e) {
+      fail(formatErr(e))
+    }
+  }
+
+  function handleApplyTween(weight: number) {
+    if (!m) return
+    const cur = m.gltf.animations[clip]
+    if (!cur) return
+    try {
+      const rest = restPoseRef.current
+      const nextClip = applyTweenToClip(
+        m,
+        cur,
+        time,
+        weight,
+        rest.initial.length ? rest.initial : undefined,
+        rest.home.length ? rest.home : undefined,
+      )
+      const nextClips = m.gltf.animations.slice()
+      nextClips[clip] = nextClip
+      updateClips(nextClips, clip)
+      flash(t('แทรกท่า Tween แล้ว • ', 'Applied Tween • ') + Math.round(weight * 100) + '%')
+    } catch (e) {
+      fail(formatErr(e))
+    }
+  }
+
+  function handleApplyNekoEase(ease: Ease) {
+    if (!m) return
+    const cur = m.gltf.animations[clip]
+    if (!cur) return
+    try {
+      const rest = restPoseRef.current
+      const nextClip = applyNekoEasingToClip(
+        m,
+        cur,
+        ease,
+        rest.initial.length ? rest.initial : undefined,
+        rest.home.length ? rest.home : undefined,
+      )
+      const nextClips = m.gltf.animations.slice()
+      nextClips[clip] = nextClip
+      updateClips(nextClips, clip)
+      flash(t('ปรับเส้นโค้ง Easing แล้ว • ', 'Applied easing • ') + ease)
+    } catch (e) {
+      fail(formatErr(e))
+    }
+  }
+
+  async function handleExportFbx(includeMesh: boolean) {
+    if (!m || !m.stats.bones) return
+    work(t('กำลังส่งออกไฟล์ FBX', 'Exporting FBX'))
+    percentage(0)
+    try {
+      const rest = restPoseRef.current
+      const fbxBuf = await exportModelToFbx(m, {
+        includeMesh,
+        restInitial: rest.initial.length ? rest.initial : undefined,
+        restHome: rest.home.length ? rest.home : undefined,
+      })
+      const stem = m.name.replace(/\.(glb|fbx|vrm|glbs)$/i, '') || 'character'
+      const fileName = includeMesh ? `${stem}.fbx` : `${stem}_animations.fbx`
+      downloadFile(new Uint8Array(fbxBuf), fileName)
+      flash(t('ส่งออกไฟล์ FBX แล้ว • ', 'Exported FBX • ') + fileName)
+    } catch (e) {
+      fail(formatErr(e))
+    } finally {
+      work('')
+    }
+  }
+
   // Sync rest-pose ghost overlay
   useEffect(() => {
     view.current?.setRestGhost(restGhost, restPoseRef.current.initial, restPoseRef.current.home)
@@ -1396,7 +1704,8 @@ function App() {
   ]
   const flip = (s: string) => pop(popup === s ? '' : s)
   const esc = () => {
-    if (texEditorOpen) setTexEditorOpen(false)
+    if (openPoseOpen) setOpenPoseOpen(false)
+    else if (texEditorOpen) setTexEditorOpen(false)
     else if (gcdTab) setGcdTab('')
     else if (dialog) show('')
     else if (drawer) open('')
@@ -1690,6 +1999,12 @@ function App() {
                 activeBoneName={activeBoneName}
                 bones={view.current?.joints ?? []}
                 lang={lang}
+                ghostsEnabled={ghostsEnabled}
+                trailEnabled={trailEnabled}
+                onToggleGhosts={() => setGhostsEnabled((g) => !g)}
+                onToggleTrail={() => setTrailEnabled((tr) => !tr)}
+                onApplyTween={handleApplyTween}
+                onApplyNekoEase={handleApplyNekoEase}
                 onSelectClip={(i) => {
                   index(i)
                   timeSet(0)
@@ -1802,7 +2117,22 @@ function App() {
                 onOpenBoneMapper={handleOpenBoneMapper}
                 onOpenGcdPoses={() => openMotionPanel('poses')}
                 onOpenGcdAnimations={() => openMotionPanel('animations')}
+                onOpenOpenPose={() => setOpenPoseOpen(true)}
                 onExportTurnaround={handleExportTurnaround}
+                onExportFbx={(inc) => void handleExportFbx(inc)}
+                nekoLimbs={nekoLimbs}
+                nekoPins={nekoPins}
+                onPinLimb={handlePinLimb}
+                onRemovePin={(id) => setNekoPins((prev) => prev.filter((p) => p.id !== id))}
+                onTogglePinRot={(id) =>
+                  setNekoPins((prev) => prev.map((p) => (p.id === id ? { ...p, lockRot: !p.lockRot } : p)))
+                }
+                onAddCustomIk={(bn) => {
+                  setNekoCustomTips((prev) => (prev.includes(bn) ? prev : [...prev, bn]))
+                  flash(t('เพิ่ม IK Chain แล้ว • ', 'Added IK chain • ') + bn)
+                }}
+                onBakePins={handleBakePins}
+                onClearPins={() => setNekoPins([])}
                 onAttachEquipment={handleAttachEquipment}
                 onUpdateEquipment={handleUpdateEquipment}
                 onRemoveEquipment={handleRemoveEquipment}
@@ -1938,6 +2268,7 @@ function App() {
         optDedupeVerts={optDedupeVerts}
         onToggleOptDedupeVerts={() => setOptDedupeVerts(!optDedupeVerts)}
         onExportNow={exportNow}
+        onExportFbx={(inc) => void handleExportFbx(inc)}
         drag={drag}
         onDragLeave={() => dragging(false)}
         busy={busy}
@@ -1986,15 +2317,39 @@ function App() {
               ? animeGender === 'female'
                 ? 'animeFemale'
                 : 'animeMale'
-              : m?.name === 'Aether_Knight.glb'
-                ? 'knight'
-                : ''
+              : m?.name === 'Neko_Ninja.glb'
+                ? 'ninja'
+                : m?.name === 'Aether_Knight.glb'
+                  ? 'knight'
+                  : ''
           }
           onLoadBuiltin={(kind) => {
             setGcdTab('')
             void loadBuiltinCharacter(kind)
           }}
           onClose={() => setGcdTab('')}
+        />
+      )}
+      {openPoseOpen && m && (
+        <OpenPoseModal
+          model={m}
+          lang={lang}
+          restInitial={restPoseRef.current.initial.length ? restPoseRef.current.initial : undefined}
+          restHome={restPoseRef.current.home.length ? restPoseRef.current.home : undefined}
+          onApplyPose={(rotations, positions) => {
+            setPlaying(false)
+            if (view.current) view.current.playing = false
+            setRightTab('pose')
+            poseBridgeRef.current?.applyExternalPose({
+              id: 'openpose_' + Date.now(),
+              name: 'OpenPose',
+              rotations,
+              positions: Object.keys(positions).length ? positions : undefined,
+            })
+          }}
+          onClose={() => setOpenPoseOpen(false)}
+          flash={flash}
+          fail={fail}
         />
       )}
     </div>

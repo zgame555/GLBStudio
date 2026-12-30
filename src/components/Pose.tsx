@@ -39,7 +39,10 @@ import {
   Hand,
   Globe,
   Camera,
+  Pin as PinIcon,
+  ScanLine,
 } from 'lucide-react'
+import type { Pin } from '../nekoBridge'
 import { Model, Part } from '../model'
 import { AccordionSection } from './ui/Primitives'
 import { Joint, humanoid, rigModel } from '../rig'
@@ -129,7 +132,17 @@ type Params = {
   onOpenBoneMapper: (file: File) => void
   onOpenGcdPoses?: () => void
   onOpenGcdAnimations?: () => void
+  onOpenOpenPose?: () => void
   onExportTurnaround?: () => void
+  onExportFbx?: (includeMesh: boolean) => void
+  nekoLimbs?: Array<{ id: string; label: string; kind: 'arm' | 'leg' | 'custom'; endName: string }>
+  nekoPins?: Pin[]
+  onPinLimb?: (limbId: string) => void
+  onRemovePin?: (pinId: string) => void
+  onTogglePinRot?: (pinId: string) => void
+  onAddCustomIk?: (boneName: string) => void
+  onBakePins?: () => void
+  onClearPins?: () => void
   onAttachEquipment: (file: File, slot: EquipmentSlotId) => void
   onUpdateEquipment: (id: string, patch: Partial<EquipmentAttachment>) => void
   onRemoveEquipment: (id: string) => void
@@ -173,7 +186,17 @@ export function Pose({
   onOpenBoneMapper,
   onOpenGcdPoses,
   onOpenGcdAnimations,
+  onOpenOpenPose,
   onExportTurnaround,
+  onExportFbx,
+  nekoLimbs = [],
+  nekoPins = [],
+  onPinLimb,
+  onRemovePin,
+  onTogglePinRot,
+  onAddCustomIk,
+  onBakePins,
+  onClearPins,
   onAttachEquipment,
   onUpdateEquipment,
   onRemoveEquipment,
@@ -1342,6 +1365,17 @@ export function Pose({
                     {t('OpenGame GCD (168 ท่าทาง)', 'OpenGame GCD (168 poses)')}
                   </button>
                 )}
+                {onOpenOpenPose && (
+                  <button
+                    className="secondary block"
+                    style={{ marginBottom: 6 }}
+                    disabled={pending}
+                    onClick={onOpenOpenPose}
+                  >
+                    <ScanLine />
+                    {t('OpenPose & ดัดท่าจากภาพ', 'OpenPose & pose from picture')}
+                  </button>
+                )}
                 {m.gltf.animations.length > 0 && (
                   <button
                     className="secondary block"
@@ -1908,6 +1942,89 @@ export function Pose({
                     )}
                   </AccordionSection>
                 )}
+                {onPinLimb && bones.length > 0 && (
+                  <AccordionSection
+                    title={t('IK & หมุดยึดแขนขา', 'IK & limb pins')}
+                    icon={<PinIcon />}
+                    badge={nekoPins.length || undefined}
+                    defaultOpen={false}
+                  >
+                    <div className="nekoPinList">
+                      {nekoLimbs.map((limb) => {
+                        const pin = nekoPins.find((p) => p.limb === limb.id)
+                        return (
+                          <div key={limb.id} className="nekoLimbRow">
+                            <div className="nekoLimbInfo">
+                              <b>{limb.label}</b>
+                              <small>{limb.endName}</small>
+                            </div>
+                            <button
+                              type="button"
+                              className={'secondary ' + (pin ? 'accent' : '')}
+                              onClick={() => (pin ? onRemovePin?.(pin.id) : onPinLimb(limb.id))}
+                            >
+                              <PinIcon />
+                              {pin ? t('ปลดหมุด', 'Unpin') : t('ปักหมุด', 'Pin')}
+                            </button>
+                            {pin && onTogglePinRot && (
+                              <button
+                                type="button"
+                                className={'secondary ' + (pin.lockRot ? 'accent' : '')}
+                                title={t('ล็อกมุมหมุนของข้อต่อ', 'Lock rotation')}
+                                onClick={() => onTogglePinRot(pin.id)}
+                              >
+                                {pin.lockRot ? t('ล็อกมุม', 'Rot ON') : t('ไม่ล็อกมุม', 'Rot OFF')}
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })}
+                      {!nekoLimbs.length && (
+                        <small className="muted">
+                          {t(
+                            'ไม่พบแขนขาอัตโนมัติ — เลือกกระดูกปลายแล้วกดเพิ่ม IK Chain',
+                            'No auto limbs detected — pick a tip bone and add an IK chain.',
+                          )}
+                        </small>
+                      )}
+                    </div>
+                    {onAddCustomIk && bone && (
+                      <button
+                        type="button"
+                        className="secondary block"
+                        style={{ marginTop: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                        title={`${t('เพิ่ม IK Chain จากข้อต่อนี้', 'Add IK chain from joint')} (${bone.name})`}
+                        onClick={() => onAddCustomIk(bone.name)}
+                      >
+                        <Plus style={{ flexShrink: 0 }} />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {t('เพิ่ม IK Chain จากข้อต่อนี้', 'Add IK chain from joint')} ({bone.name})
+                        </span>
+                      </button>
+                    )}
+                    {nekoPins.length > 0 && (
+                      <div className="pair" style={{ marginTop: 6 }}>
+                        {onBakePins && (
+                          <button
+                            type="button"
+                            className="primary"
+                            disabled={!m.gltf.animations.length}
+                            onClick={onBakePins}
+                          >
+                            <Check />
+                            {t('เบกหมุดลงคลิป', 'Bake pins')}
+                          </button>
+                        )}
+                        {onClearPins && (
+                          <button type="button" className="secondary" onClick={onClearPins}>
+                            <Trash2 />
+                            {t('ล้างหมุด', 'Clear pins')}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </AccordionSection>
+                )}
               </>
             )}
           </div>
@@ -1936,6 +2053,12 @@ export function Pose({
               <Download />
               {t('ทั้งตัวตรึงท่านี้', 'Bake static pose')} .glb
             </button>
+            {onExportFbx && (
+              <button className="secondary block" disabled={pending} onClick={() => onExportFbx(true)}>
+                <Download />
+                {t('ส่งออกโมเดลและแอนิเมชัน', 'Export rigged')} .fbx
+              </button>
+            )}
           </div>
         </>
       )}

@@ -90,6 +90,6 @@ function localGcdPlugin() {
 export default defineConfig({
   plugins: [localGcdPlugin(), viteSingleFile()],
   esbuild: { jsx: 'automatic' },
-  build: { target: 'es2022', assetsInlineLimit: 60000000, chunkSizeWarningLimit: 15000 },
+  build: { target: 'es2022', assetsInlineLimit: 60000000, chunkSizeWarningLimit: 25000 },
   assetsInclude: ['**/*.glb'],
 })

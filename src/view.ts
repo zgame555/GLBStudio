@@ -133,6 +133,9 @@ export class View {
   skel?: T.SkeletonHelper
   openEdgeLines?: T.LineSegments
   restGhostGroup?: T.Group
+  onionGhostGroup?: T.Group
+  trailGroup?: T.Group
+  pinGroup?: T.Group
   equipGroup = new T.Group()
   equipMounts: Array<{ node: T.Group; boneName: string; localMatrix: T.Matrix4 }> = []
   resize: ResizeObserver
@@ -401,6 +404,9 @@ export class View {
     this.stage.add(floor, sh, this.equipGroup)
     this.clearOpenEdges()
     this.clearRestGhost()
+    this.clearOnionGhosts()
+    this.clearMotionTrail()
+    this.clearPinMarkers()
     this.setEquipment([])
     this.stage.fog = new T.Fog(0x272934, this.size * 2.65, this.size * 4.4)
     this.fit()
@@ -614,6 +620,179 @@ export class View {
     ghostMat.dispose()
     this.restGhostGroup = ghost
     this.stage.add(ghost)
+    this.dirty = true
+  }
+  clearOnionGhosts() {
+    if (this.onionGhostGroup) {
+      this.stage.remove(this.onionGhostGroup)
+      this.onionGhostGroup.traverse((o) => {
+        if (o instanceof T.Mesh) {
+          ;(o.geometry as T.BufferGeometry).dispose()
+          ;(o.material as T.Material).dispose()
+        }
+      })
+      this.onionGhostGroup = undefined
+      this.dirty = true
+    }
+  }
+  setOnionGhosts(
+    active: boolean,
+    prevPose?: { quats: T.Quaternion[]; pos: T.Vector3[] },
+    nextPose?: { quats: T.Quaternion[]; pos: T.Vector3[] },
+  ) {
+    this.clearOnionGhosts()
+    if (!active || !this.model || (!prevPose && !nextPose)) return
+    const group = new T.Group()
+    const buildGhost = (pose: { quats: T.Quaternion[]; pos: T.Vector3[] }, colorHex: number) => {
+      const sub = new T.Group()
+      const mat = new T.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+        side: T.DoubleSide,
+      })
+      const gScene = clone(this.model!.gltf.scene)
+      let bi = 0
+      gScene.traverse((o) => {
+        if (o instanceof T.Bone) {
+          if (pose.quats[bi]) o.quaternion.copy(pose.quats[bi])
+          if (pose.pos[bi]) o.position.copy(pose.pos[bi])
+          bi++
+        }
+      })
+      gScene.updateMatrixWorld(true)
+      gScene.traverse((o) => {
+        if (o instanceof T.SkinnedMesh) {
+          const srcPos = o.geometry.getAttribute('position')
+          if (!srcPos) return
+          const out = new Float32Array(srcPos.count * 3)
+          const p = new T.Vector3()
+          for (let i = 0; i < srcPos.count; i++) {
+            o.getVertexPosition(i, p).applyMatrix4(o.matrixWorld)
+            out[i * 3] = p.x
+            out[i * 3 + 1] = p.y
+            out[i * 3 + 2] = p.z
+          }
+          const geo = new T.BufferGeometry()
+          geo.setAttribute('position', new T.BufferAttribute(out, 3))
+          if (o.geometry.getIndex()) geo.setIndex(o.geometry.getIndex()!.clone())
+          const m = new T.Mesh(geo, mat.clone())
+          m.renderOrder = 5
+          sub.add(m)
+        } else if (o instanceof T.Mesh) {
+          const geo = o.geometry.clone()
+          geo.applyMatrix4(o.matrixWorld)
+          const m = new T.Mesh(geo, mat.clone())
+          m.renderOrder = 5
+          sub.add(m)
+        }
+      })
+      mat.dispose()
+      group.add(sub)
+    }
+    if (prevPose) buildGhost(prevPose, 0xff7a9c)
+    if (nextPose) buildGhost(nextPose, 0x4fd1c5)
+    this.onionGhostGroup = group
+    this.stage.add(group)
+    this.dirty = true
+  }
+  clearMotionTrail() {
+    if (this.trailGroup) {
+      this.stage.remove(this.trailGroup)
+      this.trailGroup.traverse((o) => {
+        if (o instanceof T.Line || o instanceof T.Mesh || o instanceof T.Points) {
+          ;(o.geometry as T.BufferGeometry).dispose()
+          ;(o.material as T.Material).dispose()
+        }
+      })
+      this.trailGroup = undefined
+      this.dirty = true
+    }
+  }
+  setMotionTrail(active: boolean, points: T.Vector3[], currentIdx = -1) {
+    this.clearMotionTrail()
+    if (!active || points.length < 2) return
+    const group = new T.Group()
+    const lineGeo = new T.BufferGeometry().setFromPoints(points)
+    const lineMat = new T.LineBasicMaterial({
+      color: 0xa28aff,
+      transparent: true,
+      opacity: 0.9,
+      depthTest: false,
+    })
+    const line = new T.Line(lineGeo, lineMat)
+    line.renderOrder = 24
+    group.add(line)
+
+    const dotGeo = new T.BufferGeometry().setFromPoints(points)
+    const dotMat = new T.PointsMaterial({
+      color: 0x4fd1c5,
+      size: Math.max(0.015, this.size * 0.014),
+      sizeAttenuation: true,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.85,
+    })
+    const dots = new T.Points(dotGeo, dotMat)
+    dots.renderOrder = 25
+    group.add(dots)
+
+    if (currentIdx >= 0 && currentIdx < points.length) {
+      const markerGeo = new T.SphereGeometry(Math.max(0.018, this.size * 0.018), 10, 10)
+      const markerMat = new T.MeshBasicMaterial({ color: 0xffd166, depthTest: false })
+      const marker = new T.Mesh(markerGeo, markerMat)
+      marker.position.copy(points[currentIdx]!)
+      marker.renderOrder = 26
+      group.add(marker)
+    }
+
+    this.trailGroup = group
+    this.stage.add(group)
+    this.dirty = true
+  }
+  clearPinMarkers() {
+    if (this.pinGroup) {
+      this.stage.remove(this.pinGroup)
+      this.pinGroup.traverse((o) => {
+        if (o instanceof T.Mesh) {
+          ;(o.geometry as T.BufferGeometry).dispose()
+          ;(o.material as T.Material).dispose()
+        }
+      })
+      this.pinGroup = undefined
+      this.dirty = true
+    }
+  }
+  setPinMarkers(pins: Array<{ pos: [number, number, number]; active: boolean }>) {
+    this.clearPinMarkers()
+    if (!pins.length) return
+    const group = new T.Group()
+    const r = Math.max(0.025, this.size * 0.026)
+    for (const pin of pins) {
+      const color = pin.active ? 0x4fd1c5 : 0xffb347
+      const ringGeo = new T.TorusGeometry(r, r * 0.16, 8, 24)
+      ringGeo.rotateX(Math.PI / 2)
+      const ringMat = new T.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: pin.active ? 0.95 : 0.65,
+        depthTest: false,
+      })
+      const ring = new T.Mesh(ringGeo, ringMat)
+      ring.position.set(pin.pos[0], pin.pos[1], pin.pos[2])
+      ring.renderOrder = 28
+      group.add(ring)
+
+      const gemGeo = new T.OctahedronGeometry(r * 0.42, 0)
+      const gemMat = new T.MeshBasicMaterial({ color, depthTest: false })
+      const gem = new T.Mesh(gemGeo, gemMat)
+      gem.position.set(pin.pos[0], pin.pos[1] + r * 0.55, pin.pos[2])
+      gem.renderOrder = 29
+      group.add(gem)
+    }
+    this.pinGroup = group
+    this.stage.add(group)
     this.dirty = true
   }
   sync() {

@@ -10,14 +10,15 @@ import {
   Search,
   Shield,
   Shirt,
+  Swords,
 } from 'lucide-react'
 import type { GcdCharacterSummary, GcdTypesResponse } from '../../gcd'
 
 export interface GcdCharactersTabProps {
   t: (th: string, en: string) => string
   types: GcdTypesResponse | null
-  activeBuiltin: 'animeMale' | 'animeFemale' | 'knight' | ''
-  onLoadBuiltin: (kind: 'animeMale' | 'animeFemale' | 'knight') => void
+  activeBuiltin: 'animeMale' | 'animeFemale' | 'knight' | 'ninja' | ''
+  onLoadBuiltin: (kind: 'animeMale' | 'animeFemale' | 'knight' | 'ninja') => void
   queryInput: string
   onQueryChange: (v: string) => void
   style: string
@@ -95,10 +96,10 @@ export function GcdCharactersTab({
         <div className="gcdBuiltinHead">
           <PersonStanding size={14} />
           <b>{t('ตัวละครในโปรแกรม', 'Built-in characters')}</b>
-          <span className="accBadge">3</span>
+          <span className="accBadge">4</span>
           <small>{t('พร้อมแต่งตัว & ออฟไลน์ 100%', 'Dress-up & 100% offline')}</small>
         </div>
-        <div className="gcdBuiltinRow">
+        <div className="gcdBuiltinRow four">
           <button
             type="button"
             className={'gcdBuiltinCard ' + (activeBuiltin === 'animeMale' ? 'active' : '')}
@@ -130,6 +131,17 @@ export function GcdCharactersTab({
             <div>
               <b>Aether Knight</b>
               <small>{t('อัศวินเกราะเต็มชุด', 'Armored knight')}</small>
+            </div>
+          </button>
+          <button
+            type="button"
+            className={'gcdBuiltinCard ' + (activeBuiltin === 'ninja' ? 'active' : '')}
+            onClick={() => onLoadBuiltin('ninja')}
+          >
+            <Swords />
+            <div>
+              <b>Neko Ninja</b>
+              <small>{t('นินจา 77 กระดูก • ดาบ + 7 แอนิเมชัน (MIT)', '77-bone Ninja • Sword + 7 clips (MIT)')}</small>
             </div>
           </button>
         </div>

@@ -10,6 +10,9 @@ import kb from 'three/examples/jsm/libs/basis/basis_transcoder.wasm?url'
 import knight from './knight.glb?url'
 import animeMale from './anime-male.glb?url'
 import animeFemale from './anime-female.glb?url'
+import nekoNinja from './neko/assets/ninja.glb?url'
+import nekoSword from './neko/assets/sword.glb?url'
+import nekoNinjaJson from './neko/assets/ninja.json?url'
 import { analyze, groupsByAttribute } from './topology'
 import { extractVrmInfo, isVrmJson, VRM_EXTENSIONS, type VrmInfo } from './vrm'
 import { isFbxBuffer, parseFbxScene } from './fbx'
@@ -17,6 +20,9 @@ export const demo = () => fetch(knight).then((r) => r.arrayBuffer())
 export const demoAnimeMale = () => fetch(animeMale).then((r) => r.arrayBuffer())
 export const demoAnimeFemale = () => fetch(animeFemale).then((r) => r.arrayBuffer())
 export const demoAnimeFantasy = demoAnimeMale
+export const demoNekoNinja = () => fetch(nekoNinja).then((r) => r.arrayBuffer())
+export const demoNekoSword = () => fetch(nekoSword).then((r) => r.arrayBuffer())
+export const demoNekoNinjaProject = () => fetch(nekoNinjaJson).then((r) => r.json())
 export type ModelFormat = 'glb' | 'fbx' | 'vrm'
 export type Part = {
   id: number

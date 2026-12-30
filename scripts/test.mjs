@@ -22,6 +22,7 @@ for (const name of [
   'character-anim-test',
   'roadmap-test',
   'gcd-test',
+  'neko-test',
 ]) {
   execFileSync(process.execPath, ['--import', 'tsx', 'scripts/' + name + '.mjs'], { stdio: 'inherit' })
 }

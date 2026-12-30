@@ -5,6 +5,7 @@ import type { Model } from './model'
 import type { Joint } from './rig'
 import type { VrmInfo } from './vrm'
 import { isFbxBuffer } from './fbx'
+import { readName } from './neko/names'
 
 export type CanonicalBone =
   | 'hips'
@@ -334,6 +335,53 @@ export function detectCanonicalBone(
     return side === 'left' ? 'leftLowerLeg' : 'rightLowerLeg'
   if (/^(foot|ankle)$/.test(norm)) return side === 'left' ? 'leftFoot' : 'rightFoot'
   if (/^(toebase|toes?|ball)$/.test(norm)) return side === 'left' ? 'leftToeBase' : 'rightToeBase'
+
+  // Fallback to Neko Animator's multi-rig name detector (Rigify, Unreal, 3ds Max Biped, VRoid, etc.)
+  const nekoInfo = readName(name)
+  if (nekoInfo.part) {
+    const s = nekoInfo.side
+    if (s === 'center') {
+      if (nekoInfo.part === 'hips') return 'hips'
+      if (nekoInfo.part === 'neck') return 'neck'
+      if (nekoInfo.part === 'head') return 'head'
+      if (nekoInfo.part === 'chest') return 'spine2'
+      if (nekoInfo.part === 'spine') {
+        if (nekoInfo.index === 1) return 'spine1'
+        if (nekoInfo.index !== undefined && nekoInfo.index >= 2) return 'spine2'
+        return 'spine'
+      }
+    } else if (s === 'left' || s === 'right') {
+      const cap = s === 'left' ? 'left' : 'right'
+      const pMap: Partial<Record<string, CanonicalBone>> = {
+        shoulder: (cap + 'Shoulder') as CanonicalBone,
+        upperArm: (cap + 'UpperArm') as CanonicalBone,
+        lowerArm: (cap + 'LowerArm') as CanonicalBone,
+        hand: (cap + 'Hand') as CanonicalBone,
+        upperLeg: (cap + 'UpperLeg') as CanonicalBone,
+        lowerLeg: (cap + 'LowerLeg') as CanonicalBone,
+        foot: (cap + 'Foot') as CanonicalBone,
+        toes: (cap + 'ToeBase') as CanonicalBone,
+      }
+      if (pMap[nekoInfo.part]) return pMap[nekoInfo.part]!
+      const fMap: Record<string, string> = {
+        thumb: 'Thumb',
+        index: 'Index',
+        middle: 'Middle',
+        ring: 'Ring',
+        little: 'Pinky',
+      }
+      const fName = fMap[nekoInfo.part]
+      if (fName) {
+        // 3ds Max Biped Finger0 -> seg 1, Finger01 -> seg 2, Finger02 -> seg 3
+        const idx = nekoInfo.index ?? 1
+        const isBiped = /^bip/i.test(name) && /finger\d/i.test(name)
+        const seg = isBiped
+          ? Math.max(1, Math.min(3, idx + 1))
+          : Math.max(1, Math.min(3, idx))
+        return (cap + 'Hand' + fName + seg) as CanonicalBone
+      }
+    }
+  }
 
   return null
 }

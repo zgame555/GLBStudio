@@ -75,6 +75,7 @@ export interface StudioModalsProps {
   optDedupeVerts: boolean
   onToggleOptDedupeVerts: () => void
   onExportNow: (which: string) => void
+  onExportFbx?: (includeMesh: boolean) => void
   drag: boolean
   onDragLeave: () => void
   busy: string
@@ -134,6 +135,7 @@ export function StudioModals({
   optDedupeVerts,
   onToggleOptDedupeVerts,
   onExportNow,
+  onExportFbx,
   drag,
   onDragLeave,
   busy,
@@ -526,6 +528,18 @@ export function StudioModals({
                   <Download />
                   {t('ดาวน์โหลด', 'Download')} {ex === 'all' || ex === 'selected' ? 'ZIP' : 'GLB'}
                 </button>
+                {onExportFbx && Boolean(m?.stats.bones) && (
+                  <div className="pair" style={{ marginTop: 8 }}>
+                    <button className="secondary" onClick={() => onExportFbx(true)}>
+                      <Download />
+                      {t('ส่งออก .fbx (โมเดล + แอนิเมชัน)', 'Export FBX (Full)')}
+                    </button>
+                    <button className="secondary" onClick={() => onExportFbx(false)}>
+                      <Download />
+                      {t('ส่งออก .fbx (เฉพาะแอนิเมชัน)', 'Export FBX (Anims)')}
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </section>

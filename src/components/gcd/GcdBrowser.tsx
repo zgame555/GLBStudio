@@ -62,8 +62,8 @@ export interface GcdBrowserProps {
   onApplyQuickPose?: (presetId: string) => void
   onGenerateBuiltinAnim: (id: CharacterAnimId) => void
   onLocalStatusChange?: (available: boolean) => void
-  activeBuiltin?: 'animeMale' | 'animeFemale' | 'knight' | ''
-  onLoadBuiltin: (kind: 'animeMale' | 'animeFemale' | 'knight') => void
+  activeBuiltin?: 'animeMale' | 'animeFemale' | 'knight' | 'ninja' | ''
+  onLoadBuiltin: (kind: 'animeMale' | 'animeFemale' | 'knight' | 'ninja') => void
   onClose: () => void
 }
 
@@ -621,8 +621,8 @@ export function GcdBrowser({
             <h2>{t('คลังตัวละคร', 'Character library')}</h2>
             <small>
               {displayTypes
-                ? `3 + ${displayTypes.characters.toLocaleString()} · ${displayTypes.animations}`
-                : '3 + 2,375 · 168'}
+                ? `4 + ${displayTypes.characters.toLocaleString()} · ${displayTypes.animations}`
+                : '4 + 2,375 · 168'}
             </small>
           </div>
           <div className="gcdTabs">
