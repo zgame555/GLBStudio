@@ -60,6 +60,7 @@ export interface TimelineProps {
   onToggleTrail?: () => void
   onApplyTween?: (weight: number) => void
   onApplyNekoEase?: (ease: Ease) => void
+  onOpenKimodo?: () => void
   onSelectClip: (index: number) => void
   onPlayToggle: () => void
   onSeek: (time: number) => void
@@ -91,6 +92,7 @@ export function Timeline({
   onToggleTrail,
   onApplyTween,
   onApplyNekoEase,
+  onOpenKimodo,
   onSelectClip,
   onPlayToggle,
   onSeek,
@@ -265,7 +267,7 @@ export function Timeline({
         ref={mixamoFile}
         hidden
         type="file"
-        accept=".fbx,.glb,.vrm"
+        accept=".fbx,.glb,.vrm,.bvh,.npz"
         onChange={(e) => {
           const f = e.target.files?.[0]
           if (f) onImportMixamo(f)
@@ -430,12 +432,23 @@ export function Timeline({
             <button
               type="button"
               className="tlAction"
-              title={t('นำเข้าแอนิเมชัน Mixamo', 'Import Mixamo animation')}
+              title={t('นำเข้าแอนิเมชัน Mixamo / BVH / Kimodo NPZ', 'Import Mixamo / BVH / Kimodo NPZ')}
               onClick={() => mixamoFile.current?.click()}
             >
               <Upload />
               <span>Mixamo</span>
             </button>
+            {onOpenKimodo && (
+              <button
+                type="button"
+                className="tlAction"
+                title={t('Kimodo AI · BVH / NPZ & แก้เท้าลื่น', 'Kimodo AI · BVH / NPZ & Foot Cleanup')}
+                onClick={onOpenKimodo}
+              >
+                <Sparkles />
+                <span>Kimodo</span>
+              </button>
+            )}
           </>
         )}
       </div>

@@ -5,6 +5,7 @@ import type { Model } from './model'
 import type { Joint } from './rig'
 import type { VrmInfo } from './vrm'
 import { isFbxBuffer } from './fbx'
+import { isNpzBuffer, loadBvhMotion, loadKimodoNpzMotion } from './kimodo'
 import { readName } from './neko/names'
 
 export type CanonicalBone =
@@ -934,11 +935,20 @@ export function retargetClipToModel(
   return { clip, matchedBones: dstToSrc.size }
 }
 
-/** Parse an animation file (FBX / GLB / VRM) into raw scene + clips for BoneMap inspection or retargeting. */
+/** Parse an animation file (FBX / GLB / VRM / BVH / Kimodo NPZ) into raw scene + clips for BoneMap inspection or retargeting. */
 export async function loadAnimationSourceFile(
   raw: ArrayBuffer,
   filename: string,
-): Promise<{ root: T.Object3D; clips: T.AnimationClip[] }> {
+): Promise<{ root: T.Object3D; clips: T.AnimationClip[]; footContacts?: Uint8Array }> {
+  if (/\.npz$/i.test(filename) || isNpzBuffer(raw)) {
+    const src = loadKimodoNpzMotion(raw, filename)
+    return { root: src.root, clips: src.clips, footContacts: src.footContacts }
+  }
+  if (/\.bvh$/i.test(filename)) {
+    const src = loadBvhMotion(raw, filename)
+    return { root: src.root, clips: src.clips }
+  }
+
   let sourceRoot: T.Object3D
   let sourceClips: T.AnimationClip[]
 
@@ -967,8 +977,8 @@ export async function loadAnimationSourceFile(
 }
 
 /**
- * Load a Mixamo (or any humanoid) FBX or GLB animation file and retarget its clips
- * onto the target rigged Model (with optional custom BoneMap).
+ * Load a Mixamo (or any humanoid) FBX, GLB, VRM, BVH, or Kimodo NPZ animation file
+ * and retarget its clips onto the target rigged Model (with optional custom BoneMap).
  */
 export async function importMixamoAnimation(
   raw: ArrayBuffer,
@@ -976,10 +986,10 @@ export async function importMixamoAnimation(
   targetModel: Model,
   customBoneMap?: Record<string, string>,
   rest?: { initial?: T.Quaternion[]; home?: T.Vector3[] },
-): Promise<{ clips: T.AnimationClip[]; matchedBones: number }> {
-  const { root: sourceRoot, clips: sourceClips } = await loadAnimationSourceFile(raw, filename)
+): Promise<{ clips: T.AnimationClip[]; matchedBones: number; footContacts?: Uint8Array }> {
+  const { root: sourceRoot, clips: sourceClips, footContacts } = await loadAnimationSourceFile(raw, filename)
 
-  const cleanFile = filename.replace(/\.(fbx|glb|vrm)$/i, '')
+  const cleanFile = filename.replace(/\.(fbx|glb|vrm|bvh|npz)$/i, '')
   const existingNames = new Set(targetModel.gltf.animations.map((c) => c.name))
   const retargeted: T.AnimationClip[] = []
   let maxMatched = 0
@@ -1005,5 +1015,5 @@ export async function importMixamoAnimation(
     maxMatched = Math.max(maxMatched, matchedBones)
   }
 
-  return { clips: retargeted, matchedBones: maxMatched }
+  return { clips: retargeted, matchedBones: maxMatched, footContacts }
 }

@@ -5,6 +5,12 @@ import { BoneMapper } from './components/BoneMapper'
 import { GcdBrowser } from './components/gcd/GcdBrowser'
 import { MotionPanel } from './components/gcd/MotionPanel'
 import { OpenPoseModal } from './components/OpenPoseModal'
+import { KimodoPanel } from './components/KimodoPanel'
+import {
+  cleanupFootSliding,
+  generateKimodoMotion,
+  type KimodoGenerateRequest,
+} from './kimodo'
 import {
   applyNekoEasingToClip,
   applyTweenToClip,
@@ -12,6 +18,7 @@ import {
   bakePinsOntoClip,
   exportModelToFbx,
   inspectModelLimbs,
+  resolveNekoPropPlacement,
   sampleAdjacentKeyPoses,
   sampleMotionTrail,
   type Ease,
@@ -213,6 +220,7 @@ function App() {
     [gcdTab, setGcdTab] = useState<'' | 'characters' | 'poses' | 'animations'>(''),
     [localGcdAvailable, setLocalGcdAvailable] = useState(false),
     [openPoseOpen, setOpenPoseOpen] = useState(false),
+    [kimodoOpen, setKimodoOpen] = useState(false),
     [ghostsEnabled, setGhostsEnabled] = useState(false),
     [trailEnabled, setTrailEnabled] = useState(false),
     [nekoPins, setNekoPins] = useState<Pin[]>([]),
@@ -494,14 +502,41 @@ function App() {
         )
         modelData.gltf.animations = bakedClips
         modelData.stats.animations = bakedClips.length
+        const swordProp = ninjaProj.props?.[0] ?? {
+          id: 'sword',
+          name: 'Sword',
+          bone: 'mixamorigRightHand',
+          source: 'sword',
+          at: [0, 0, 0] as const,
+          turn: [0, 0, 0] as const,
+          size: 1,
+        }
+        const swordPlacement = resolveNekoPropPlacement(
+          modelData,
+          swordProp,
+          ninjaProj.clips,
+          restPoseRef.current.initial,
+          restPoseRef.current.home,
+        )
         const swordAtt = await loadEquipmentAsset(
           swordRaw,
           'Sword.glb',
           'rightHand',
           modelData,
-          'mixamorigRightHand',
+          swordPlacement?.boneName ?? 'mixamorigRightHand',
           v.renderer,
         )
+        if (swordPlacement) {
+          swordAtt.offset = [...swordPlacement.offset]
+          swordAtt.rotation = [...swordPlacement.rotation]
+          swordAtt.scale = swordPlacement.scale
+          swordAtt.defaultOffset = [...swordPlacement.offset]
+          swordAtt.defaultRotation = [...swordPlacement.rotation]
+          swordAtt.defaultScale = swordPlacement.scale
+          if (swordPlacement.hiddenInClips.length) {
+            swordAtt.hiddenInClips = swordPlacement.hiddenInClips
+          }
+        }
         v.selected = empty()
         v.configure(defaults)
         v.setModel(modelData)
@@ -957,10 +992,14 @@ function App() {
   useLayoutEffect(() => {
     view.current?.configure(prefs)
   }, [prefs])
-  // Sync mounted equipment to viewport
+  // Sync mounted equipment to viewport (respecting per-clip hidden prop holds)
   useEffect(() => {
-    view.current?.setEquipment(equipment)
-  }, [equipment, m])
+    const activeClipName = m?.gltf.animations[clip]?.name ?? ''
+    const synced = equipment.map((eq) =>
+      eq.hiddenInClips?.includes(activeClipName) ? { ...eq, visible: false } : eq,
+    )
+    view.current?.setEquipment(synced)
+  }, [equipment, m, clip])
   // Sync open boundary edge overlay when enabled
   useEffect(() => {
     const v = view.current
@@ -1141,6 +1180,110 @@ function App() {
     } catch (e) {
       fail(formatErr(e))
     }
+  }
+
+  function handleRunFootCleanup(velThresh = 0.28, heightThresh = 0.08, providedContacts?: Uint8Array) {
+    if (!m) return
+    const cur = m.gltf.animations[clip]
+    if (!cur) {
+      flash(t('ยังไม่มีคลิปแอนิเมชันให้แก้', 'No animation clip to clean'))
+      return
+    }
+    try {
+      const rest = restPoseRef.current
+      const res = cleanupFootSliding(m, cur, {
+        velThresh,
+        heightThresh,
+        providedContacts,
+        restInitial: rest.initial.length ? rest.initial : undefined,
+        restHome: rest.home.length ? rest.home : undefined,
+      })
+      if (!res.intervals.length) {
+        flash(t('ไม่พบช่วงเท้าแตะพื้นในคลิปนี้', 'No grounded foot intervals detected'))
+        return
+      }
+      const nextClips = m.gltf.animations.slice()
+      nextClips[clip] = res.clip
+      setNekoPins(res.pins)
+      updateClips(nextClips, clip)
+      const beforeCm = (res.beforeSlideM * 100).toFixed(1)
+      const afterCm = (res.afterSlideM * 100).toFixed(1)
+      flash(
+        t('แก้เท้าลื่นแล้ว • ', 'Cleaned foot slide • ') +
+          `${beforeCm} → ${afterCm} cm (${res.intervals.length} ` +
+          t('ช่วงแตะพื้น)', 'contacts)'),
+      )
+    } catch (e) {
+      fail(formatErr(e))
+    }
+  }
+
+  async function handleImportMotionBuffer(raw: ArrayBuffer, fileName: string, autoCleanup: boolean) {
+    if (!m || !m.stats.bones) {
+      fail(t('กรุณาสร้างโครงกระดูกก่อนนำเข้าแอนิเมชัน', 'Create or load a skeleton before importing animations'))
+      return
+    }
+    work(t('กำลังนำเข้าแอนิเมชัน', 'Importing motion'))
+    percentage(0)
+    try {
+      const rest = restPoseRef.current
+      const { clips: imported, matchedBones, footContacts } = await importMixamoAnimation(
+        raw,
+        fileName,
+        m,
+        undefined,
+        {
+          initial: rest.initial.length ? rest.initial : undefined,
+          home: rest.home.length ? rest.home : undefined,
+        },
+      )
+      let finalClips = imported
+      let newPins: Pin[] = []
+      let cleanedNote = ''
+      if (autoCleanup && imported[0]) {
+        const res = cleanupFootSliding(m, imported[0], {
+          providedContacts: footContacts,
+          restInitial: rest.initial.length ? rest.initial : undefined,
+          restHome: rest.home.length ? rest.home : undefined,
+        })
+        if (res.intervals.length) {
+          finalClips = [res.clip, ...imported.slice(1)]
+          newPins = res.pins
+          cleanedNote = ` · ${(res.beforeSlideM * 100).toFixed(1)}→${(res.afterSlideM * 100).toFixed(1)} cm`
+        }
+      }
+      const nextClips = [...m.gltf.animations, ...finalClips]
+      const newIdx = m.gltf.animations.length
+      setShowTimeline(true)
+      setNekoPins(newPins)
+      resetLiveSkeletonToRest()
+      updateClips(nextClips, newIdx)
+      timeSet(0)
+      view.current?.clip(newIdx, 0)
+      setPlaying(true)
+      setKimodoOpen(false)
+      flash(
+        t('นำเข้าแอนิเมชันแล้ว • ', 'Imported motion • ') +
+          fileName +
+          ` (${matchedBones} ` +
+          t('กระดูก', 'bones') +
+          ')' +
+          cleanedNote,
+      )
+    } catch (e) {
+      fail(formatErr(e))
+    } finally {
+      work('')
+    }
+  }
+
+  async function handleGenerateKimodo(
+    serverUrl: string,
+    req: KimodoGenerateRequest,
+    autoCleanup: boolean,
+  ) {
+    const out = await generateKimodoMotion(serverUrl, req)
+    await handleImportMotionBuffer(out.buffer, out.fileName, autoCleanup)
   }
 
   async function handleExportFbx(includeMesh: boolean) {
@@ -1704,7 +1847,8 @@ function App() {
   ]
   const flip = (s: string) => pop(popup === s ? '' : s)
   const esc = () => {
-    if (openPoseOpen) setOpenPoseOpen(false)
+    if (kimodoOpen) setKimodoOpen(false)
+    else if (openPoseOpen) setOpenPoseOpen(false)
     else if (texEditorOpen) setTexEditorOpen(false)
     else if (gcdTab) setGcdTab('')
     else if (dialog) show('')
@@ -2005,6 +2149,7 @@ function App() {
                 onToggleTrail={() => setTrailEnabled((tr) => !tr)}
                 onApplyTween={handleApplyTween}
                 onApplyNekoEase={handleApplyNekoEase}
+                onOpenKimodo={() => setKimodoOpen(true)}
                 onSelectClip={(i) => {
                   index(i)
                   timeSet(0)
@@ -2088,6 +2233,7 @@ function App() {
               onExportPoseJson={handleExportGcdPoseJson}
               onApplyQuickPose={handleApplyQuickPose}
               onGenerateBuiltinAnim={(id) => handleGenerateCharacterAnim(id, 1)}
+              onOpenKimodo={() => setKimodoOpen(true)}
               onLocalStatusChange={setLocalGcdAvailable}
             />
           }
@@ -2118,6 +2264,8 @@ function App() {
                 onOpenGcdPoses={() => openMotionPanel('poses')}
                 onOpenGcdAnimations={() => openMotionPanel('animations')}
                 onOpenOpenPose={() => setOpenPoseOpen(true)}
+                onOpenKimodo={() => setKimodoOpen(true)}
+                onRunFootCleanup={() => handleRunFootCleanup(0.28, 0.08)}
                 onExportTurnaround={handleExportTurnaround}
                 onExportFbx={(inc) => void handleExportFbx(inc)}
                 nekoLimbs={nekoLimbs}
@@ -2350,6 +2498,20 @@ function App() {
           onClose={() => setOpenPoseOpen(false)}
           flash={flash}
           fail={fail}
+        />
+      )}
+      {kimodoOpen && (
+        <KimodoPanel
+          lang={lang}
+          hasSkeleton={Boolean(m?.stats.bones)}
+          hasCurrentClip={Boolean(m?.gltf.animations[clip])}
+          currentClipName={m?.gltf.animations[clip]?.name || ''}
+          onImportMotionFile={async (f, autoCleanup) => {
+            await handleImportMotionBuffer(await f.arrayBuffer(), f.name, autoCleanup)
+          }}
+          onGenerateKimodo={handleGenerateKimodo}
+          onRunFootCleanup={(vel, h) => handleRunFootCleanup(vel, h)}
+          onClose={() => setKimodoOpen(false)}
         />
       )}
     </div>

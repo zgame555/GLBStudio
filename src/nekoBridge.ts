@@ -5,6 +5,7 @@ import { bake, clipRate, importClip } from './neko/bake'
 import { keyFrames } from './neko/clip'
 import { worldPos, worldRot } from './neko/ik'
 import { applyPose, resetPose } from './neko/pose'
+import { placeProp, type Prop as NekoProp } from './neko/props'
 import { inBetween } from './neko/tween'
 import { exportFbx } from './neko/fbx'
 import {
@@ -24,7 +25,7 @@ import {
 } from './neko/openpose'
 import type { Clip, Ease, Pin, Track } from './neko/types'
 
-export type { Clip, Ease, Fit, Limb, Pin, PointName, Rig, Size, Skeleton }
+export type { Clip, Ease, Fit, Limb, NekoProp, Pin, PointName, Rig, Size, Skeleton }
 export { COLORS, HAND_LINES, LINES, POINTS, fromJson, toJson }
 
 export type NekoNinjaProject = {
@@ -258,6 +259,64 @@ export function threeClipToNekoClip(rig: Rig, threeClip: T.AnimationClip, fps?: 
   } finally {
     for (const [obj, orig] of map) obj.name = orig
   }
+}
+
+/** Resolve a Neko prop's bone-local seat transform (position/Euler XYZ deg/scale) and hidden clip names. */
+export function resolveNekoPropPlacement(
+  model: Model,
+  prop: NekoProp,
+  clips: readonly Clip[] = [],
+  restInitial?: T.Quaternion[],
+  restHome?: T.Vector3[],
+): {
+  boneName: string
+  offset: [number, number, number]
+  rotation: [number, number, number]
+  scale: number
+  hiddenInClips: string[]
+} | null {
+  return withNekoRig(
+    model,
+    (rig) => {
+      let i = rig.byKey.get(prop.bone)
+      if (i === undefined) {
+        const target = T.PropertyBinding.sanitizeNodeName(prop.bone)
+        const found = rig.nodes.findIndex(
+          (n) => T.PropertyBinding.sanitizeNodeName(n.object.name) === target,
+        )
+        if (found >= 0) i = found
+      }
+      if (i === undefined) return null
+      const metre = rig.height > 10 ? rig.height / 1.7 : 1
+      const dummy = new T.Group()
+      placeProp(rig, { ...prop, bone: rig.nodes[i]!.key }, dummy, metre)
+      dummy.removeFromParent()
+      const e = new T.Euler().setFromQuaternion(dummy.quaternion, 'XYZ')
+      const offset: [number, number, number] = [
+        Number(dummy.position.x.toFixed(5)),
+        Number(dummy.position.y.toFixed(5)),
+        Number(dummy.position.z.toFixed(5)),
+      ]
+      const rotation: [number, number, number] = [
+        Number(T.MathUtils.radToDeg(e.x).toFixed(2)),
+        Number(T.MathUtils.radToDeg(e.y).toFixed(2)),
+        Number(T.MathUtils.radToDeg(e.z).toFixed(2)),
+      ]
+      const scale = Number(((dummy.scale.x + dummy.scale.y + dummy.scale.z) / 3).toFixed(4))
+      const hiddenInClips = clips
+        .filter((c) => c.holds?.some((h) => h.prop === prop.id && h.bone === null))
+        .map((c) => c.name)
+      return {
+        boneName: rig.nodes[i]!.object.name,
+        offset,
+        rotation,
+        scale,
+        hiddenInClips,
+      }
+    },
+    restInitial,
+    restHome,
+  )
 }
 
 /** Bake all 7 clips from Neko Animator's `ninja.json` (honoring all Foot/Hand Pins!). */

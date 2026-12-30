@@ -8,8 +8,10 @@ import {
   bakePinsOntoClip,
   createCustomIkLimb,
   exportModelToFbx,
+  resolveNekoPropPlacement,
   withNekoRig,
 } from '../src/nekoBridge.ts'
+import { buildAttachedEquipmentNode } from '../src/equipmentMount.ts'
 import { buildRig } from '../src/neko/rig.ts'
 import { applyPose, reach, resetPose } from '../src/neko/pose.ts'
 import { worldPos } from '../src/neko/ik.ts'
@@ -274,3 +276,55 @@ assert.equal(detectCanonicalBone('Bip01 L UpperArm'), 'leftUpperArm')
 assert.equal(detectCanonicalBone('Bip01 L Finger01'), 'leftHandThumb2')
 assert.equal(detectCanonicalBone('J_Bip_L_UpperArm'), 'leftUpperArm')
 console.log('Multi-rig bone auto-detection (Rigify/Unreal/Biped/VRoid) passed')
+
+// 8. Neko Ninja sword hand-grip seat alignment & clip visibility
+const rhBefore = ninjaGltf.scene.getObjectByName('mixamorigRightHand')
+assert.ok(rhBefore, 'mixamorigRightHand not found in Neko Ninja')
+const rhChildCountBefore = rhBefore.children.length
+const swordPlacement = resolveNekoPropPlacement(ninjaModel, ninjaJson.props[0], ninjaJson.clips)
+assert.ok(swordPlacement, 'resolveNekoPropPlacement returned null for Neko Ninja sword')
+assert.equal(swordPlacement.boneName, 'mixamorigRightHand')
+assert.equal(
+  rhBefore.children.length,
+  rhChildCountBefore,
+  'resolveNekoPropPlacement must not leave dummy nodes under mixamorigRightHand',
+)
+assert.ok(swordPlacement.hiddenInClips.includes('Count to five'))
+assert.ok(swordPlacement.hiddenInClips.includes('Greeting'))
+assert.ok(!swordPlacement.hiddenInClips.includes('Idle'))
+assert.ok(!swordPlacement.hiddenInClips.includes('Slash'))
+
+// Mount via buildAttachedEquipmentNode during Idle at t=0 and confirm grip & blade orientation
+const idleMixer = new T.AnimationMixer(ninjaGltf.scene)
+const idleAction = idleMixer.clipAction(idleClip)
+idleAction.play()
+idleMixer.setTime(0)
+ninjaGltf.scene.updateMatrixWorld(true)
+
+const testEqNode = buildAttachedEquipmentNode({
+  id: 'test-sword',
+  name: 'Sword',
+  slot: 'rightHand',
+  boneName: swordPlacement.boneName,
+  raw: new ArrayBuffer(0),
+  assetScene: new T.Group(),
+  offset: swordPlacement.offset,
+  rotation: swordPlacement.rotation,
+  scale: swordPlacement.scale,
+  visible: true,
+})
+rhBefore.add(testEqNode)
+ninjaGltf.scene.updateMatrixWorld(true)
+const mid2 = ninjaGltf.scene.getObjectByName('mixamorigRightHandMiddle2')
+assert.ok(mid2, 'mixamorigRightHandMiddle2 not found in Neko Ninja')
+const gripWorld = new T.Vector3().setFromMatrixPosition(testEqNode.matrixWorld)
+const mid2World = new T.Vector3().setFromMatrixPosition(mid2.matrixWorld)
+const gripDist = gripWorld.distanceTo(mid2World)
+assert.ok(gripDist < 0.035, `Sword grip too far from closed fist (dist=${gripDist.toFixed(4)}m)`)
+const tipWorld = new T.Vector3(0, 1, 0).applyMatrix4(testEqNode.matrixWorld)
+const bladeDir = tipWorld.sub(gripWorld).normalize()
+assert.ok(bladeDir.z > 0.8, `Sword blade should point forward (+Z), got ${bladeDir.toArray().map((n) => n.toFixed(3))}`)
+assert.ok(Math.abs(bladeDir.x) < 0.3, `Sword blade should not stick sideways, got x=${bladeDir.x.toFixed(3)}`)
+testEqNode.removeFromParent()
+idleMixer.stopAllAction()
+console.log('Neko Ninja sword grip alignment & clip visibility passed')

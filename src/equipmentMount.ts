@@ -18,6 +18,11 @@ export interface EquipmentAttachment {
   /** Uniform scale multiplier. */
   scale: number
   visible: boolean
+  defaultOffset?: [number, number, number]
+  defaultRotation?: [number, number, number]
+  defaultScale?: number
+  /** Clip names during which this prop is hidden (e.g., Neko clip holds with bone: null). */
+  hiddenInClips?: string[]
 }
 
 /** Build a Three.js Group carrying an equipment piece's local transform under its target bone. */

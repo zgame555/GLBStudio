@@ -40,6 +40,7 @@ export interface MotionPanelProps {
   ) => Promise<void>
   onApplyQuickPose?: (presetId: string) => void
   onGenerateBuiltinAnim: (id: CharacterAnimId) => void
+  onOpenKimodo?: () => void
   onLocalStatusChange?: (available: boolean) => void
 }
 
@@ -54,6 +55,7 @@ export function MotionPanel({
   onExportPoseJson,
   onApplyQuickPose,
   onGenerateBuiltinAnim,
+  onOpenKimodo,
   onLocalStatusChange,
 }: MotionPanelProps) {
   const t = (th: string, en: string) => translate(lang, th, en)
@@ -398,6 +400,18 @@ export function MotionPanel({
         >
           <FolderOpen />
         </button>
+        {onOpenKimodo && (
+          <button
+            type="button"
+            className="secondary"
+            style={{ height: 26, padding: '0 7px', fontSize: 11 }}
+            title={t('Kimodo AI · BVH / NPZ & แก้เท้าลื่น', 'Kimodo AI · BVH / NPZ & Foot Cleanup')}
+            onClick={onOpenKimodo}
+          >
+            <Sparkles size={12} />
+            Kimodo
+          </button>
+        )}
       </div>
 
       {busyLabel && (

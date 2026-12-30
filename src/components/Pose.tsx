@@ -133,6 +133,8 @@ type Params = {
   onOpenGcdPoses?: () => void
   onOpenGcdAnimations?: () => void
   onOpenOpenPose?: () => void
+  onOpenKimodo?: () => void
+  onRunFootCleanup?: () => void
   onExportTurnaround?: () => void
   onExportFbx?: (includeMesh: boolean) => void
   nekoLimbs?: Array<{ id: string; label: string; kind: 'arm' | 'leg' | 'custom'; endName: string }>
@@ -187,6 +189,8 @@ export function Pose({
   onOpenGcdPoses,
   onOpenGcdAnimations,
   onOpenOpenPose,
+  onOpenKimodo,
+  onRunFootCleanup,
   onExportTurnaround,
   onExportFbx,
   nekoLimbs = [],
@@ -903,7 +907,7 @@ export function Pose({
         ref={mixamoInput}
         hidden
         type="file"
-        accept=".fbx,.glb,.vrm"
+        accept=".fbx,.glb,.vrm,.bvh,.npz"
         onChange={(e) => {
           const f = e.target.files?.[0]
           if (f) onImportMixamo(f)
@@ -1750,9 +1754,9 @@ export function Pose({
                             onClick={() =>
                               onUpdateEquipment(eq.id, {
                                 boneName: resolveSlotBone(m, eq.slot),
-                                offset: [0, 0, 0],
-                                rotation: [0, 0, 0],
-                                scale: 1,
+                                offset: eq.defaultOffset ? [...eq.defaultOffset] : [0, 0, 0],
+                                rotation: eq.defaultRotation ? [...eq.defaultRotation] : [0, 0, 0],
+                                scale: eq.defaultScale ?? 1,
                               })
                             }
                           >
@@ -2022,6 +2026,29 @@ export function Pose({
                           </button>
                         )}
                       </div>
+                    )}
+                    {onRunFootCleanup && (
+                      <button
+                        type="button"
+                        className="secondary block"
+                        style={{ marginTop: 6 }}
+                        disabled={!m.gltf.animations.length}
+                        onClick={onRunFootCleanup}
+                      >
+                        <Footprints />
+                        {t('แก้เท้าลื่นอัตโนมัติ', 'Auto foot-skate cleanup')}
+                      </button>
+                    )}
+                    {onOpenKimodo && (
+                      <button
+                        type="button"
+                        className="secondary block"
+                        style={{ marginTop: 6 }}
+                        onClick={onOpenKimodo}
+                      >
+                        <Sparkles />
+                        {t('Kimodo AI · BVH / NPZ', 'Kimodo AI · BVH / NPZ')}
+                      </button>
                     )}
                   </AccordionSection>
                 )}
